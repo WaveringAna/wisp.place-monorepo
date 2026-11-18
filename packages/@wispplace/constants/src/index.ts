@@ -3,6 +3,7 @@
  */
 
 export { isPreviewHostname, PREVIEW_RKEY_PREFIX, type PreviewSite, parsePreviewHostname } from './preview-host'
+export * from './site-address'
 
 // Domain configuration
 export const BASE_HOST =

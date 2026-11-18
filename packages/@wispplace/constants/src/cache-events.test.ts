@@ -53,6 +53,13 @@ describe('cache invalidation wire contract', () => {
 		expect(decodeCacheInvalidationMessage(JSON.stringify({ action: 'unknown' }))).toBeNull()
 		expect(decodeCacheInvalidationMessage(JSON.stringify({ action: 'update', did: 'did:plc:test' }))).toBeNull()
 		expect(decodeCacheInvalidationMessage(JSON.stringify({ action: 'domain', domainKind: 'wisp' }))).toBeNull()
+		expect(decodeCacheInvalidationMessage(JSON.stringify({ action: 'addresses' }))).toBeNull()
+	})
+
+	test('an address change names only the account', () => {
+		expect(
+			decodeCacheInvalidationMessage(JSON.stringify({ action: 'addresses', did: 'did:plc:test', streamId: '1-0' })),
+		).toMatchObject({ action: 'addresses', did: 'did:plc:test', streamId: '1-0' })
 	})
 
 	test('preserves old field layouts and XADD-before-PUBLISH ordering', async () => {

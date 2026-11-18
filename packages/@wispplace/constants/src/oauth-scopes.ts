@@ -80,6 +80,7 @@ export const WISP_HOSTING_LXMS = [
 	'place.wisp.v2.domain.delete',
 	'place.wisp.v2.domain.getList',
 	'place.wisp.v2.domain.getStatus',
+	'place.wisp.v2.domain.setDefault',
 	'place.wisp.v2.domain.verify',
 	'place.wisp.v2.privateSite.create',
 	'place.wisp.v2.privateSite.createShare',
@@ -90,16 +91,29 @@ export const WISP_HOSTING_LXMS = [
 	'place.wisp.v2.site.delete',
 	'place.wisp.v2.site.getDomains',
 	'place.wisp.v2.site.getList',
+	'place.wisp.v2.site.setAddress',
 ] as const
 
 /**
- * The subset of {@link WISP_HOSTING_LXMS} the CLI actually calls today.
+ * Methods the sets grant that a CLI session does not *require*: getDomains it never
+ * calls, and the address methods added after permission sets shipped. Sessions minted
+ * before them still pass the check; only the commands that set an address ask for a
+ * fresh login when the grant lacks them.
+ */
+const WISP_CLI_OPTIONAL_LXMS: readonly string[] = [
+	'place.wisp.v2.site.getDomains',
+	'place.wisp.v2.site.setAddress',
+	'place.wisp.v2.domain.setDefault',
+]
+
+/**
+ * The subset of {@link WISP_HOSTING_LXMS} the CLI requires of a session.
  *
- * The set grants more than this, but the CLI only *requires* what it uses, so
+ * The set grants more than this, but the CLI only *requires* what it always uses, so
  * a session minted before the permission sets existed still satisfies the
  * check and upgrading does not force everyone through a re-login.
  */
-export const WISP_CLI_USED_LXMS = WISP_HOSTING_LXMS.filter((lxm) => lxm !== 'place.wisp.v2.site.getDomains')
+export const WISP_CLI_USED_LXMS = WISP_HOSTING_LXMS.filter((lxm) => !WISP_CLI_OPTIONAL_LXMS.includes(lxm))
 
 /** XRPC methods for webhook signing secrets. */
 export const WISP_SECRET_LXMS = [

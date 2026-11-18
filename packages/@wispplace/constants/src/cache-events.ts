@@ -4,7 +4,8 @@ export const DEFAULT_CACHE_INVALIDATION_STREAM_MAX_LEN = 10_000
 const MAX_STREAM_LEN = 1_000_000
 
 export type CacheInvalidationSiteAction = 'updating' | 'update' | 'delete' | 'settings'
-export type CacheInvalidationAction = CacheInvalidationSiteAction | 'domain'
+/** `addresses` names a DID whose claims, default claim or site pins changed, so every site address it owns may have moved. */
+export type CacheInvalidationAction = CacheInvalidationSiteAction | 'domain' | 'addresses'
 export type CacheInvalidationDomainKind = 'wisp' | 'custom'
 
 export interface CacheInvalidationMessage {
@@ -23,7 +24,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value)
 const isKind = (value: unknown): value is CacheInvalidationDomainKind => value === 'wisp' || value === 'custom'
 const isString = (value: unknown): value is string => typeof value === 'string'
-const ACTIONS = new Set<CacheInvalidationAction>(['updating', 'update', 'delete', 'settings', 'domain'])
+const ACTIONS = new Set<CacheInvalidationAction>(['updating', 'update', 'delete', 'settings', 'domain', 'addresses'])
 
 /** Decode the legacy-compatible JSON payload without dropping unknown keys. */
 export function decodeCacheInvalidationMessage(message: string): CacheInvalidationMessage | null {
@@ -35,6 +36,9 @@ export function decodeCacheInvalidationMessage(message: string): CacheInvalidati
 			!ACTIONS.has(parsed.action as CacheInvalidationAction)
 		)
 			return null
+		if (parsed.action === 'addresses') {
+			return isString(parsed.did) ? (parsed as CacheInvalidationMessage) : null
+		}
 		if (parsed.action === 'domain') {
 			if (!isString(parsed.domain) || (parsed.domainKind !== undefined && !isKind(parsed.domainKind))) return null
 		} else if (!isString(parsed.did) || !isString(parsed.rkey)) {
