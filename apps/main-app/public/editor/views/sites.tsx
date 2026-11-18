@@ -4,6 +4,8 @@ import { confirmAction } from '../confirm'
 import { expiresIn, formatBytes, plural, timeAgo } from '../format'
 import { type RowProps, rowActions, useRovingList } from '../keys'
 import {
+	addressSuffix,
+	defaultClaim,
 	defaultSiteAddress,
 	isPreviewSite,
 	type PrivateSite,
@@ -11,8 +13,9 @@ import {
 	type Site,
 	siteAddress,
 	siteStatus,
+	suffixForLabel,
 } from '../model'
-import { expectSiteChange, keys, useAction, usePdsSync, useSites } from '../queries'
+import { expectSiteChange, keys, useAction, useDomains, usePdsSync, useSites } from '../queries'
 import { notify } from '../store'
 import {
 	Button,
@@ -30,7 +33,9 @@ import {
 	SkeletonRows,
 	Status,
 	Tag,
+	TextField,
 } from '../ui'
+import { ClaimHint, FREE_SUBDOMAINS, useSubdomainClaim } from './domains'
 import { PrivateShares } from './private-shares'
 import { SiteSettingsDialog } from './site-settings'
 
@@ -173,6 +178,107 @@ export function SitesView({ user, onDeploy }: SitesViewProps) {
 	)
 }
 
+/** A dismissal kept in localStorage, so a callout shows until it is closed once. */
+function useDismissal(key: string) {
+	const [dismissed, setDismissed] = useState(() => {
+		try {
+			return localStorage.getItem(key) !== null
+		} catch {
+			// Without storage there is no way to remember the dismissal; better never than every visit.
+			return true
+		}
+	})
+	const dismiss = () => {
+		setDismissed(true)
+		try {
+			localStorage.setItem(key, new Date().toISOString())
+		} catch {}
+	}
+	return [dismissed, dismiss] as const
+}
+
+/** Above the site list: tells a subdomain holder once where their sites live; offers anyone else a subdomain until they say not now. */
+export function SubdomainCallout({ user, onDomains }: { user: UserInfo | undefined; onDomains: () => void }) {
+	const domains = useDomains()
+	const [announced, closeAnnouncement] = useDismissal('wisp:subdomain-sites-announced')
+	const [nudged, closeNudge] = useDismissal('wisp:subdomain-sites-nudged')
+	const [explaining, setExplaining] = useState(false)
+	if (!domains.isSuccess) return null
+	const claim = defaultClaim(domains.data.wisp)
+
+	if (!claim) return nudged ? null : <ClaimNudge supporter={user?.isSupporter ?? false} onClose={closeNudge} />
+	if (announced) return null
+	return (
+		<div className="callout callout-quiet" role="status">
+			<span>
+				your sites now live at{' '}
+				<strong>
+					<i>site</i>
+					{addressSuffix(claim.domain)}
+				</strong>
+			</span>
+			<span className="ml-auto flex gap-1">
+				<Button aria-expanded={explaining} onClick={() => setExplaining((open) => !open)}>
+					why?
+				</Button>
+				<Button onClick={onDomains}>change</Button>
+				<Button variant="ghost" onClick={closeAnnouncement}>
+					got it
+				</Button>
+			</span>
+			{explaining && (
+				<p className="hint basis-full">
+					each subdomain is its own origin, so your sites keep their cookies and storage away from everyone else's. a
+					domain you map to a site still comes first.
+				</p>
+			)}
+		</div>
+	)
+}
+
+function ClaimNudge({ supporter, onClose }: { supporter: boolean; onClose: () => void }) {
+	const claim = useSubdomainClaim()
+	return (
+		<form onSubmit={claim.submit} aria-label="claim a subdomain" className="callout callout-quiet callout-form">
+			<span className="grow basis-[calc(100%-2rem)]">
+				give your sites their own origin: a subdomain puts them at{' '}
+				<strong>
+					<i>site</i>
+					{suffixForLabel('name')}
+				</strong>
+				, away from everyone else's cookies.
+			</span>
+			<TextField
+				label="pick a subdomain"
+				className="ml-5 min-w-0 flex-[1_1_18rem]"
+				suffix=".sites.wisp.place"
+				value={claim.handle}
+				onChange={(event) => claim.setHandle(event.target.value)}
+				placeholder="mysite"
+				autoCapitalize="none"
+				autoComplete="off"
+				spellCheck={false}
+				hint={
+					<ClaimHint
+						claim={claim}
+						note={
+							<>
+								also claims {claim.name}.wisp.place{supporter ? '' : ` · 1 of your ${FREE_SUBDOMAINS} free`}
+							</>
+						}
+					/>
+				}
+			/>
+			<Button variant="primary" type="submit" disabled={!claim.available} busy={claim.claiming} className="mb-5">
+				claim
+			</Button>
+			<Button variant="ghost" className="mb-5" onClick={onClose}>
+				not now
+			</Button>
+		</form>
+	)
+}
+
 interface SiteRowProps {
 	site: Site
 	handle: string
@@ -262,7 +368,7 @@ function SiteRow({
 }
 
 function PublicSiteDetail({ site, handle }: { site: PublicSite; handle: string }) {
-	const fallback = defaultSiteAddress(handle, site.rkey)
+	const address = site.address?.text ?? defaultSiteAddress(handle, site.rkey)
 	return (
 		<dl className="detail-grid">
 			<div>
@@ -278,9 +384,9 @@ function PublicSiteDetail({ site, handle }: { site: PublicSite; handle: string }
 				</dd>
 			</div>
 			<div>
-				<dt>default address</dt>
+				<dt>address</dt>
 				<dd>
-					<ExternalLink href={`https://${fallback}`}>{fallback}</ExternalLink>
+					<ExternalLink href={`https://${address}`}>{address}</ExternalLink>
 				</dd>
 			</div>
 			<div>

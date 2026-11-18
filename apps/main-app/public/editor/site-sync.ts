@@ -1,4 +1,4 @@
-import type { PublicSite, Site } from './model'
+import type { PublicSite, Site, SiteAddress } from './model'
 import type { UploadResult } from './upload-progress'
 
 /**
@@ -8,7 +8,9 @@ import type { UploadResult } from './upload-progress'
  */
 export type SiteChange =
 	| { kind: 'deleted'; key: string; name: string }
-	| { kind: 'deployed'; rkey: string; cid: string; at: number }
+	| { kind: 'deployed'; rkey: string; cid: string; at: number; address?: SiteAddress }
+
+type DeployedChange = Extract<SiteChange, { kind: 'deployed' }>
 
 export const changedSiteName = (change: SiteChange) => (change.kind === 'deleted' ? change.name : change.rkey)
 
@@ -19,13 +21,15 @@ const landed = (sites: readonly Site[], change: SiteChange): boolean =>
 		: sites.some((site) => site.kind === 'public' && site.rkey === change.rkey && site.recordCid === change.cid)
 
 /** The deployed site as it will be listed, keeping what the list already knew about it. */
-const deployingSite = (change: Extract<SiteChange, { kind: 'deployed' }>, listed?: PublicSite): PublicSite => ({
+const deployingSite = (change: DeployedChange, listed?: PublicSite): PublicSite => ({
 	kind: 'public',
 	key: `public:${change.rkey}`,
 	rkey: change.rkey,
 	name: change.rkey,
 	createdAt: change.at,
 	domains: [],
+	// A new site has no listing yet, so it shows the address the upload chose; a listed one keeps its own.
+	...(change.address ? { address: change.address } : {}),
 	...listed,
 	updatedAt: change.at,
 	recordCid: undefined,
@@ -47,7 +51,7 @@ export const overlayChanges = (server: readonly Site[], changes: readonly SiteCh
 })
 
 /** The site a finished public upload wrote, or null when it did not write one (private uploads). */
-export function deployedChange(result: UploadResult, at: number): SiteChange | null {
+export function deployedChange(result: UploadResult, at: number): DeployedChange | null {
 	const rkey = result.uri?.match(/^at:\/\/[^/]+\/place\.wisp\.fs\/([^/]+)$/)?.[1]
 	return rkey && result.cid ? { kind: 'deployed', rkey, cid: result.cid, at } : null
 }

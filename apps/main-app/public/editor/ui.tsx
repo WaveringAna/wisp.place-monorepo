@@ -130,7 +130,12 @@ export const TextField = ({ label, hint, className, suffix, inline = false, ...i
 	<label className={cx(inline ? 'field-inline' : 'block', className)}>
 		<FieldText label={label} hint={hint}>
 			<span className="relative block">
-				<input {...input} className={cx('input', suffix && 'pr-28')} />
+				{/* The font is monospace, so the suffix is exactly its length in ch wide. */}
+				<input
+					{...input}
+					className="input"
+					style={suffix ? { paddingRight: `calc(${suffix.length}ch + 1.5rem)` } : undefined}
+				/>
 				{suffix && (
 					<span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-ink-soft">{suffix}</span>
 				)}

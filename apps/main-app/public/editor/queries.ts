@@ -40,12 +40,22 @@ export const useUser = () =>
 /** Deploys and deletes made here that the server's site list does not show yet. */
 let waitingChanges: readonly SiteChange[] = []
 
+/**
+ * When the dashboard last changed a domain or a site's address. Lists are normally
+ * read from a nearby replica, which can lag that change, so for a while afterwards
+ * they are read from the primary instead.
+ */
+let domainsChangedAt = Number.NEGATIVE_INFINITY
+let sitesChangedAt = Number.NEGATIVE_INFINITY
+const FRESH_READ_MS = 60_000
+const changedRecently = (at: number) => Date.now() - at < FRESH_READ_MS
+
 async function fetchSites(): Promise<Site[]> {
 	const changes = waitingChanges
 	// Private sites are an extra; a failure there must not hide the public list. While a
 	// change is on its way the list is read from the primary, so replica lag cannot hold it up.
 	const [publicSites, privateSites] = await Promise.all([
-		api.sites(changes.length > 0),
+		api.sites(changes.length > 0 || changedRecently(sitesChangedAt)),
 		api.privateSites().catch(() => ({ sites: [] })),
 	])
 	const server = [...(publicSites.sites ?? []).map(toPublicSite), ...(privateSites.sites ?? []).map(toPrivateSite)]
@@ -98,20 +108,11 @@ export const sitesQuery = { queryKey: keys.sites, queryFn: fetchSites }
 
 export const useSites = () => useQuery(sitesQuery)
 
-/**
- * When the dashboard last changed a domain. The list is normally read from a
- * nearby replica, which can lag that change, so for a while afterwards it is
- * read from the primary instead.
- */
-let domainsChangedAt = Number.NEGATIVE_INFINITY
-const FRESH_DOMAINS_MS = 60_000
-
 export const useDomains = () =>
 	useQuery({
 		queryKey: keys.domains,
 		queryFn: async () => {
-			const fresh = Date.now() - domainsChangedAt < FRESH_DOMAINS_MS
-			const { wispDomains = [], customDomains = [] } = await api.domains(fresh)
+			const { wispDomains = [], customDomains = [] } = await api.domains(changedRecently(domainsChangedAt))
 			return { wisp: wispDomains, custom: customDomains }
 		},
 	})
@@ -153,6 +154,7 @@ export function useAction<V, R>(run: (variables: V) => Promise<R>, options: Acti
 		mutationFn: run,
 		onSuccess: async (result, variables) => {
 			if (options.invalidates?.includes(keys.domains)) domainsChangedAt = Date.now()
+			if (options.invalidates?.includes(keys.sites)) sitesChangedAt = Date.now()
 			await Promise.all((options.invalidates ?? []).map((queryKey) => client.invalidateQueries({ queryKey })))
 			const { success } = options
 			if (success) notify.ok(typeof success === 'function' ? success(result, variables) : success)

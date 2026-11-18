@@ -9,7 +9,7 @@ import { useTheme } from './theme'
 import { Button, cx, ExternalLink, Kbd, Notice, Tag } from './ui'
 import { CliView } from './views/cli'
 import { DomainsView } from './views/domains'
-import { SitesView } from './views/sites'
+import { SitesView, SubdomainCallout } from './views/sites'
 import { UploadView } from './views/upload'
 import { WebhooksView } from './views/webhooks'
 
@@ -19,7 +19,10 @@ const MOVE: Hint = ['j k', 'move']
 
 const TABS = [
 	{ id: 'sites', hints: [MOVE, ['⏎', 'expand'], ['o', 'open'], ['c', 'configure'], ['d', 'delete']] },
-	{ id: 'domains', hints: [MOVE, ['⏎', 'visit · dns'], ['o', 'open'], ['v', 'verify'], ['d', 'remove']] },
+	{
+		id: 'domains',
+		hints: [MOVE, ['⏎', 'visit · dns'], ['o', 'open'], ['m', 'make default'], ['v', 'verify'], ['d', 'remove']],
+	},
 	{ id: 'upload', hints: [['tab', 'next field']] },
 	{ id: 'webhooks', hints: [MOVE, ['⏎', 'expand'], ['n', 'new'], ['r', 'rotate'], ['d', 'delete']] },
 	{ id: 'cli', label: 'cli & ci', hints: [MOVE, ['⏎', 'set up'], ['tab', 'next field']] },
@@ -50,7 +53,12 @@ const tabFromHash = (): TabId => TABS.find((tab) => `#${tab.id}` === window.loca
 const panelFor = (tab: TabId, user: UserInfo | undefined, select: (tab: TabId) => void): ReactNode => {
 	switch (tab) {
 		case 'sites':
-			return <SitesView user={user} onDeploy={() => select('upload')} />
+			return (
+				<>
+					<SubdomainCallout user={user} onDomains={() => select('domains')} />
+					<SitesView user={user} onDeploy={() => select('upload')} />
+				</>
+			)
 		case 'domains':
 			return <DomainsView user={user} />
 		case 'upload':

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FormEvent, Fragment, useEffect, useRef, useState } from 'react'
+import { type FormEvent, Fragment, type ReactNode, useEffect, useRef, useState } from 'react'
 import {
 	api,
 	type CustomDomain,
@@ -13,6 +13,7 @@ import {
 import { confirmAction } from '../confirm'
 import { plural } from '../format'
 import { rowActions, useRovingList } from '../keys'
+import { addressSuffix, suffixForLabel } from '../model'
 import { keys, useAction, useDomains } from '../queries'
 import { notify } from '../store'
 import {
@@ -30,10 +31,11 @@ import {
 	Sheet,
 	SkeletonRows,
 	Status,
+	Tag,
 	TextField,
 } from '../ui'
 
-const FREE_SUBDOMAINS = 3
+export const FREE_SUBDOMAINS = 3
 
 /** Regional hosting nodes, for providers that cannot point a CNAME at the apex. */
 const HOSTING_NODES = [
@@ -140,6 +142,22 @@ function WispDomains({ supporter }: { supporter: boolean }) {
 		failure: 'could not remove domain',
 	})
 
+	const makeDefault = useAction((domain: WispDomain) => api.setDefaultWispDomain(domain.domain), {
+		invalidates: [keys.domains, keys.sites],
+		success: ({ domain }) => `${domain} is the default now`,
+		failure: 'could not change the default',
+	})
+
+	const askDefault = async (domain: WispDomain) => {
+		if (domain.sitesDefault) return
+		const confirmed = await confirmAction({
+			title: `make ${domain.domain} the default?`,
+			body: `New sites, and every site that has not chosen its own subdomain, move to ${domain.domain}. Sites you pointed at another subdomain stay where they are.`,
+			action: 'make default',
+		})
+		if (confirmed) makeDefault.mutate(domain)
+	}
+
 	const askRelease = async (domain: WispDomain) => {
 		const confirmed = await confirmAction({
 			title: `release ${domain.domain}?`,
@@ -151,7 +169,7 @@ function WispDomains({ supporter }: { supporter: boolean }) {
 
 	const rowProps = useRovingList(
 		wisp.length,
-		rowActions(wisp, { o: (domain) => openDomain(domain.domain), d: askRelease }),
+		rowActions(wisp, { o: (domain) => openDomain(domain.domain), m: askDefault, d: askRelease }),
 	)
 	const canClaim = wisp.length < FREE_SUBDOMAINS || supporter
 
@@ -171,10 +189,29 @@ function WispDomains({ supporter }: { supporter: boolean }) {
 				>
 					{wisp.map((domain, index) => (
 						<Row key={domain.domain} rowProps={rowProps(index)} onActivate={() => openDomain(domain.domain)}>
-							<td className="name">{domain.domain}</td>
+							<td className="name">
+								{domain.domain}
+								<span className="cell-note">
+									<span>
+										+ <i>site</i>
+										{addressSuffix(domain.domain)}
+									</span>
+									{domain.sitesDefault && <Tag tone="pink">default</Tag>}
+								</span>
+							</td>
 							<Serves site={domain.rkey} />
 							<td>{domain.rkey ? <Status tone="ok">serving</Status> : <Status tone="muted">not mapped</Status>}</td>
 							<RowActions>
+								{!domain.sitesDefault && (
+									<Button
+										variant="ghost"
+										tabIndex={-1}
+										busy={makeDefault.isPending && makeDefault.variables?.domain === domain.domain}
+										onClick={() => askDefault(domain)}
+									>
+										make default
+									</Button>
+								)}
 								<Button variant="ghost" tabIndex={-1} onClick={() => openDomain(domain.domain)}>
 									open
 								</Button>
@@ -305,7 +342,8 @@ function useDebouncedValue<T>(value: T, delay: number): T {
 	return debounced
 }
 
-function ClaimForm() {
+/** A subdomain name as it is typed, checked once typing pauses, and the action that claims it. */
+export function useSubdomainClaim() {
 	const [handle, setHandle] = useState('')
 	const name = handle.trim().toLowerCase()
 	const checked = useDebouncedValue(name, 300)
@@ -315,46 +353,70 @@ function ClaimForm() {
 		enabled: checked !== '',
 		staleTime: 10_000,
 	})
+	// Sites gain their subdomain address with a first claim, so the site list is refetched too.
 	const claim = useAction(api.claimWispDomain, {
-		invalidates: [keys.domains],
+		invalidates: [keys.domains, keys.sites],
 		success: (_, claimed) => `claimed ${claimed}.wisp.place ✦`,
 		failure: 'could not claim',
 	})
 
 	const settled = name === checked && availability.isSuccess && !availability.isFetching
 	const available = settled && availability.data.available
+	const invalid = settled && availability.data.reason === 'invalid'
 
 	const submit = (event: FormEvent) => {
 		event.preventDefault()
 		if (available) claim.mutate(name, { onSuccess: () => setHandle('') })
 	}
 
+	return { handle, setHandle, name, settled, available, invalid, claiming: claim.isPending, submit }
+}
+
+export type SubdomainClaim = ReturnType<typeof useSubdomainClaim>
+
+/** checking…, available or taken; `note` follows "available" with what the claim gives. */
+export const ClaimHint = ({ claim, note }: { claim: SubdomainClaim; note: ReactNode }) => (
+	<span aria-live="polite">
+		{claim.name && !claim.settled && 'checking…'}
+		{claim.available && (
+			<>
+				<span className="text-ok">✓ available</span> · {note}
+			</>
+		)}
+		{claim.settled && !claim.available && (
+			<span className="text-bad">{claim.invalid ? '✗ not a valid name' : '✗ taken'}</span>
+		)}
+		{!claim.name && '\u00a0'}
+	</span>
+)
+
+function ClaimForm() {
+	const claim = useSubdomainClaim()
 	return (
-		<form onSubmit={submit} className="contents">
+		<form onSubmit={claim.submit} className="contents">
 			<TextField
 				label={<AddLabel>claim a subdomain</AddLabel>}
 				className="field"
 				suffix=".wisp.place"
-				value={handle}
-				onChange={(event) => setHandle(event.target.value)}
+				value={claim.handle}
+				onChange={(event) => claim.setHandle(event.target.value)}
 				placeholder="mysite"
 				autoCapitalize="none"
 				autoComplete="off"
 				spellCheck={false}
 				hint={
-					<span aria-live="polite">
-						{name && !settled && 'checking…'}
-						{settled && available && <span className="text-ok">✓ available</span>}
-						{settled && !available && (
-							<span className="text-bad">
-								{availability.data.reason === 'invalid' ? '✗ not a valid name' : '✗ taken'}
-							</span>
-						)}
-						{!name && '\u00a0'}
-					</span>
+					<ClaimHint
+						claim={claim}
+						note={
+							<>
+								your sites can live at <i>site</i>
+								{suffixForLabel(claim.name)} too
+							</>
+						}
+					/>
 				}
 			/>
-			<Button variant="primary" type="submit" disabled={!available} busy={claim.isPending} className="mb-5">
+			<Button variant="primary" type="submit" disabled={!claim.available} busy={claim.claiming} className="mb-5">
 				claim
 			</Button>
 		</form>

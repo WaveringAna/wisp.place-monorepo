@@ -26,6 +26,17 @@ export interface PublicSite {
 	deploying?: boolean
 	/** The host could not fetch its files and serves errors for the missing ones until a redeploy. */
 	needsAttention?: boolean
+	/** Its address on one of the owner's subdomains; unset while the account holds none. */
+	address?: SiteAddress
+}
+
+export interface SiteAddress {
+	/** The wisp claim it lives under, e.g. `bunny.wisp.place`. */
+	domain: string
+	/** As the address column shows it: `my-blog--bunny.sites.wisp.place`. */
+	text: string
+	/** Chosen for this site rather than following the account default. */
+	pinned: boolean
 }
 
 export interface PrivateSite {
@@ -57,6 +68,9 @@ export const toPublicSite = (record: PublicSiteRecord): PublicSite => ({
 	domains: [...(record.domains ?? [])].sort(byDomainPreference),
 	recordCid: record.record_cid,
 	...(record.needs_attention ? { needsAttention: true } : {}),
+	...(record.address
+		? { address: { domain: record.address.domain, text: bareUrl(record.address.url), pinned: record.address.pinned } }
+		: {}),
 })
 
 export const toPrivateSite = (record: PrivateSiteRecord): PrivateSite => ({
@@ -80,9 +94,43 @@ export const isPreviewSite = (site: Site): boolean => site.kind === 'public' && 
 
 export const defaultSiteAddress = (handle: string, rkey: string) => `${SITES_HOST}/${handle}/${rkey}`
 
-/** What a visitor types: the preferred mapped domain, else the shared sites host. */
+/** A url the way addresses are shown: no scheme, no trailing slash. */
+const bareUrl = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/+$/, '')
+
+/** What a visitor types: the preferred mapped domain, else its subdomain address, else the shared sites host. */
 export const siteAddress = (site: PublicSite, handle: string) =>
-	site.domains[0]?.domain ?? defaultSiteAddress(handle, site.rkey)
+	site.domains[0]?.domain ?? site.address?.text ?? defaultSiteAddress(handle, site.rkey)
+
+/** The label of a claim, `bunny` for `bunny.wisp.place`. */
+export const labelOf = (domain: string) => domain.split('.')[0] ?? domain
+
+/** What a site's address adds after its rkey for a claim label: `--bunny.sites.wisp.place`. */
+export const suffixForLabel = (label: string) => `--${label}.${SITES_HOST}`
+
+/** What a site's address adds after its rkey under a claim: `--bunny.sites.wisp.place`. */
+export const addressSuffix = (domain: string) => suffixForLabel(labelOf(domain))
+
+/** Where a site lands under a claim, e.g. `my-blog--bunny.sites.wisp.place`. */
+export const subdomainAddress = (claim: Pick<WispDomain, 'domain'>, rkey: string) =>
+	`${rkey}${addressSuffix(claim.domain)}`
+
+/**
+ * What to send when a claim is picked for a site: undefined when nothing changes, null to follow
+ * the account default again, or the claim to pin. Picking the default never pins (a site pinned
+ * to the claim that is now the default is unpinned), so `default` keeps meaning "moves with it".
+ */
+export function addressChange(
+	current: Pick<SiteAddress, 'domain' | 'pinned'>,
+	picked: string,
+	accountDefault: string,
+): string | null | undefined {
+	if (picked === accountDefault) return current.pinned ? null : undefined
+	return picked === current.domain ? undefined : picked
+}
+
+/** The claim sites follow when they have not chosen one, or undefined while there are no claims. */
+export const defaultClaim = (wisp: readonly WispDomain[]): WispDomain | undefined =>
+	wisp.find((domain) => domain.sitesDefault) ?? wisp[0]
 
 export type SiteStatusTone = 'ok' | 'warn' | 'muted' | 'lock'
 

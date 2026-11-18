@@ -48,6 +48,16 @@ describe('site list overlay', () => {
 		expect(waiting).toHaveLength(1)
 	})
 
+	test('shows a new site at the address its upload chose, but a listed site keeps its own', () => {
+		const chosen = { domain: 'zines.wisp.place', text: 'fresh--zines.sites.wisp.place', pinned: true }
+		const change: SiteChange = { kind: 'deployed', rkey: 'fresh', cid: 'c9', at: 5_000, address: chosen }
+		expect(overlayChanges([], [change]).sites[0]).toMatchObject({ rkey: 'fresh', address: chosen })
+
+		const listed = { domain: 'bunny.wisp.place', text: 'fresh--bunny.sites.wisp.place', pinned: false }
+		const [updated] = overlayChanges([site('fresh', 'old', { address: listed })], [change]).sites
+		expect(updated).toMatchObject({ address: listed, deploying: true })
+	})
+
 	test('is idempotent, so a refetch while waiting does not stack placeholders', () => {
 		const changes = [deployed('fresh', 'c9'), deleted('zine')]
 		const once = overlayChanges([site('zine', 'c2')], changes).sites

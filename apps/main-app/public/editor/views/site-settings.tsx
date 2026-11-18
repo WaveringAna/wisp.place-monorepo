@@ -1,14 +1,17 @@
 import { type FormEvent, type ReactNode, useId, useState } from 'react'
 import { api, type CustomDomain, errorText, type SiteSettings, type WispDomain } from '../api'
 import {
+	addressChange,
 	customKey,
 	type DomainKey,
+	defaultClaim,
 	domainMappingChanges,
 	fromSettingsDraft,
 	mappedDomainKeys,
 	type PublicSite,
 	type RoutingMode,
 	type SettingsDraft,
+	subdomainAddress,
 	toSettingsDraft,
 	wispKey,
 } from '../model'
@@ -20,13 +23,16 @@ interface SiteConfigChange {
 	map: DomainKey[]
 	unmap: DomainKey[]
 	settings: SiteSettings
+	/** The claim to pin the site to, null to follow the default, unset when the address did not change. */
+	address: string | null | undefined
 }
 
 const pointDomain = (key: DomainKey, rkey: string | null) =>
 	key.startsWith('wisp:') ? api.mapWispDomain(key.slice(5), rkey) : api.mapCustomDomain(key.slice(7), rkey)
 
-async function saveSiteConfig({ rkey, map, unmap, settings }: SiteConfigChange) {
+async function saveSiteConfig({ rkey, map, unmap, settings, address }: SiteConfigChange) {
 	await Promise.all([...unmap.map((key) => pointDomain(key, null)), ...map.map((key) => pointDomain(key, rkey))])
+	if (address !== undefined) await api.setSiteAddress(rkey, address)
 	await api.saveSiteSettings(rkey, settings)
 }
 
@@ -145,6 +151,10 @@ function SettingsForm({
 }: SettingsFormProps & { settings: SiteSettings; wisp: WispDomain[]; custom: CustomDomain[] }) {
 	const current = mappedDomainKeys(site.rkey, wisp, custom)
 	const [selected, setSelected] = useState<ReadonlySet<DomainKey>>(current)
+	// A site the list has not given an address yet lives at the default, so that is what it starts on.
+	const accountDefault = defaultClaim(wisp)?.domain
+	const currentAddress = site.address ?? (accountDefault && { domain: accountDefault, pinned: false })
+	const [address, setAddress] = useState(currentAddress ? currentAddress.domain : null)
 	const [draft, setDraft] = useState(() => toSettingsDraft(settings))
 	const patch = (change: Partial<SettingsDraft>) => setDraft((previous) => ({ ...previous, ...change }))
 	const choices = domainChoices(site.rkey, wisp, custom)
@@ -163,11 +173,36 @@ function SettingsForm({
 			rkey: site.rkey,
 			...domainMappingChanges(current, selected),
 			settings: fromSettingsDraft(draft, settings),
+			address:
+				currentAddress && accountDefault && address
+					? addressChange(currentAddress, address, accountDefault)
+					: undefined,
 		})
 	}
 
 	return (
 		<form id={formId} onSubmit={submit}>
+			{wisp.length > 0 && (
+				<Group legend="address">
+					{wisp.map((claim) => (
+						<Toggle
+							key={claim.domain}
+							type="radio"
+							name="address"
+							className="flex"
+							checked={address === claim.domain}
+							onChange={() => setAddress(claim.domain)}
+							label={
+								<span className="inline-flex flex-wrap items-center gap-2">
+									{subdomainAddress(claim, site.rkey)}
+									{claim.sitesDefault && <Tag tone="pink">default</Tag>}
+								</span>
+							}
+						/>
+					))}
+				</Group>
+			)}
+
 			<Group legend="domains">
 				{choices.length === 0 && (
 					<p className="text-ink-soft">no domains yet, claim a wisp.place subdomain or verify a custom one first</p>

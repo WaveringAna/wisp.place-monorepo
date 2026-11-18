@@ -53,6 +53,14 @@ export interface SiteDomain {
 	id?: string
 }
 
+/** Where a site lives on its owner's subdomain, e.g. `https://my-blog--bunny.sites.wisp.place/`. */
+export interface SiteAddressRecord {
+	domain: string
+	url: string
+	/** Chosen for this site rather than following the account default. */
+	pinned: boolean
+}
+
 export interface PublicSiteRecord {
 	did: string
 	rkey: string
@@ -63,6 +71,8 @@ export interface PublicSiteRecord {
 	domains?: SiteDomain[]
 	/** The host gave up fetching this site's files from the PDS; a redeploy fixes it. */
 	needs_attention?: boolean
+	/** Null while the account holds no wisp subdomain. */
+	address?: SiteAddressRecord | null
 }
 
 export interface PrivateSiteRecord {
@@ -107,6 +117,10 @@ export interface SiteSettings {
 export interface WispDomain {
 	domain: string
 	rkey: string | null
+	/** The claim sites follow unless they chose their own; exactly one claim has it. */
+	sitesDefault: boolean
+	/** The host every claim's sites answer under, `sites.wisp.place`; a site's label adds `--<claim label>`. */
+	sitesHost: string
 }
 
 export interface CustomDomain {
@@ -217,6 +231,9 @@ export const api = {
 	openPrivateSite: (siteId: string) => post<{ url: string }>(`/api/user/private-sites/${segment(siteId)}/open`),
 	siteSettings: (rkey: string) => request<SiteSettings>(`/api/site/${segment(rkey)}/settings`),
 	saveSiteSettings: (rkey: string, settings: SiteSettings) => post(`/api/site/${segment(rkey)}/settings`, settings),
+	/** A null domain makes the site follow the account default again. */
+	setSiteAddress: (rkey: string, domain: string | null) =>
+		post<{ siteRkey: string; address: SiteAddressRecord | null }>(`/api/site/${segment(rkey)}/address`, { domain }),
 
 	shares: (siteId: string) => request<{ shares?: PrivateShare[] }>(`/api/user/private-sites/${segment(siteId)}/shares`),
 	createShare: (siteId: string, input: { label?: string; audienceDid?: string }) =>
@@ -235,6 +252,8 @@ export const api = {
 	claimWispDomain: (handle: string) => post('/api/domain/claim', { handle }),
 	deleteWispDomain: (domain: string) => remove(`/api/domain/wisp/${segment(domain)}`),
 	mapWispDomain: (domain: string, siteRkey: string | null) => post('/api/domain/wisp/map-site', { domain, siteRkey }),
+	setDefaultWispDomain: (domain: string) =>
+		post<{ domain: string; sitesHost: string }>('/api/domain/wisp/default', { domain }),
 	addCustomDomain: (domain: string) => post<{ id: string }>('/api/domain/custom/add', { domain }),
 	verifyCustomDomain: (id: string) => post<VerifyResult>('/api/domain/custom/verify', { id }),
 	deleteCustomDomain: (id: string) => remove(`/api/domain/custom/${segment(id)}`),

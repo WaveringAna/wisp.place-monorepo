@@ -1,9 +1,19 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { type DragEvent, type FormEvent, useId, useRef, useState } from 'react'
-import type { UserInfo } from '../api'
+import { api, errorText, type UserInfo, type WispDomain } from '../api'
 import { formatBytes, plural } from '../format'
-import { defaultSiteAddress, isPreviewSite, type PublicSite, siteAddress } from '../model'
-import { expectSiteChange, keys, useSites } from '../queries'
+import {
+	addressSuffix,
+	defaultClaim,
+	defaultSiteAddress,
+	isPreviewSite,
+	labelOf,
+	type PublicSite,
+	type SiteAddress,
+	siteAddress,
+	subdomainAddress,
+} from '../model'
+import { expectSiteChange, keys, useDomains, useSites } from '../queries'
 import { deployedChange } from '../site-sync'
 import { notify } from '../store'
 import { Button, cx, Input, Section, Segmented } from '../ui'
@@ -99,21 +109,32 @@ interface Destination {
 	pending: boolean
 }
 
+interface DestinationInput {
+	mode: Mode
+	name: string
+	sites: readonly PublicSite[]
+	/** The subdomain a new site goes under; unset while the account holds none. */
+	claim: WispDomain | undefined
+	handle: string
+	expiry: Expiry
+	minutes: string
+}
+
 /** Where the upload will land, shown beside the submit button before anything is sent. */
-function destinationFor(
-	mode: Mode,
-	name: string,
-	sites: readonly PublicSite[],
-	handle: string,
-	expiry: Expiry,
-	minutes: string,
-): Destination {
+function destinationFor({ mode, name, sites, claim, handle, expiry, minutes }: DestinationInput): Destination {
 	if (mode === 'private') return { text: `private link · ${expiryText(expiry, minutes)}`, pending: false }
 	if (mode === 'update') {
 		const site = sites.find((candidate) => candidate.rkey === name)
 		return site ? { text: siteAddress(site, handle), pending: false } : { text: 'pick a site', pending: true }
 	}
-	return { text: defaultSiteAddress(handle, name || '…'), pending: !name }
+	const rkey = name || '…'
+	return { text: claim ? subdomainAddress(claim, rkey) : defaultSiteAddress(handle, rkey), pending: !name }
+}
+
+/** A new site's address, to show while it deploys, and the claim to pin it to if it is not the default. */
+interface NewSiteAddress {
+	address: SiteAddress
+	pin: string | undefined
 }
 
 export function UploadView({ user }: { user: UserInfo | undefined }) {
@@ -127,14 +148,34 @@ export function UploadView({ user }: { user: UserInfo | undefined }) {
 	const [minutes, setMinutes] = useState('')
 	const [files, setFiles] = useState<File[]>([])
 	const [destination, setDestination] = useState<string | null>(null)
+	const claims = useDomains().data?.wisp ?? []
+	// Null follows the account default, which may change while the form is open.
+	const [chosenClaim, setClaim] = useState<string | null>(null)
+	const accountDefault = defaultClaim(claims)
+	const claim = claims.find((candidate) => candidate.domain === chosenClaim) ?? accountDefault
+	const newSite = useRef<NewSiteAddress | null>(null)
 	const client = useQueryClient()
+
+	const pinNewSite = async (rkey: string, domain: string) => {
+		try {
+			await api.setSiteAddress(rkey, domain)
+			await client.invalidateQueries({ queryKey: keys.sites })
+		} catch (error) {
+			notify.error(`deployed ${rkey}, but could not move it to ${domain}: ${errorText(error)}`)
+		}
+	}
+
 	// Files and fields are kept when an upload fails, so retrying is one click.
 	const upload = useUpload((result) => {
+		const placed = newSite.current
+		newSite.current = null
 		const change = deployedChange(result, Date.now())
-		if (change) void expectSiteChange(change)
+		if (change) void expectSiteChange(placed ? { ...change, address: placed.address } : change)
 		else client.invalidateQueries({ queryKey: keys.sites })
+		if (change && placed?.pin) void pinNewSite(change.rkey, placed.pin)
 		setFiles([])
 		setName('')
+		setClaim(null)
 	})
 
 	// Nothing to update yet: start people on a new site instead of an empty picker.
@@ -142,7 +183,7 @@ export function UploadView({ user }: { user: UserInfo | undefined }) {
 	const busy = upload.state.running
 	const handle = user?.handle ?? '…'
 	const siteName = name.trim()
-	const target = destinationFor(mode, siteName, publicSites, handle, expiry, minutes)
+	const target = destinationFor({ mode, name: siteName, sites: publicSites, claim, handle, expiry, minutes })
 
 	const chooseMode = (next: Mode) => {
 		setMode(next)
@@ -156,6 +197,12 @@ export function UploadView({ user }: { user: UserInfo | undefined }) {
 			return
 		}
 		setDestination(mode === 'private' ? null : target.text)
+		// A new site starts out following the default, so picking another claim is the only change.
+		const pin = claim && accountDefault && claim.domain !== accountDefault.domain ? claim.domain : undefined
+		newSite.current =
+			mode === 'create' && claim
+				? { address: { domain: claim.domain, text: target.text, pinned: pin !== undefined }, pin }
+				: null
 		const size = files.length ? ` · ${plural(files.length, 'file')}, ${formatBytes(totalBytes(files))}` : ''
 		upload.start({
 			title: `${mode === 'private' ? 'upload --private' : 'deploy'} ${siteName}${size}`,
@@ -174,6 +221,9 @@ export function UploadView({ user }: { user: UserInfo | undefined }) {
 					<span className="upload-label">mode</span>
 					<Segmented label="what to upload" options={MODES} value={mode} onChange={chooseMode} />
 					<SiteField mode={mode} sites={sites.isSuccess ? publicSites : null} name={name} onName={setName} />
+					{mode === 'create' && claim && (
+						<AddressField claims={claims} claim={claim} name={siteName} onClaim={setClaim} />
+					)}
 					{mode === 'private' && (
 						<>
 							<span className="upload-label">expires</span>
@@ -275,6 +325,38 @@ function SiteField({ mode, sites, name, onName }: SiteFieldProps) {
 				value={name}
 				onChange={(event) => onName(event.target.value)}
 			/>
+		</>
+	)
+}
+
+interface AddressFieldProps {
+	claims: readonly WispDomain[]
+	claim: WispDomain
+	name: string
+	onClaim: (domain: string) => void
+}
+
+/** Which subdomain a new site goes under, with the rest of its address beside the picker. */
+function AddressField({ claims, claim, name, onClaim }: AddressFieldProps) {
+	const id = useId()
+	return (
+		<>
+			<label htmlFor={id} className="upload-label">
+				address
+			</label>
+			<span className="address-field">
+				<select id={id} className="input" value={claim.domain} onChange={(event) => onClaim(event.target.value)}>
+					{claims.map((candidate) => (
+						<option key={candidate.domain} value={candidate.domain}>
+							{labelOf(candidate.domain)}
+						</option>
+					))}
+				</select>
+				<span className="min-w-0 truncate text-ink-soft">
+					{name || '…'}
+					{addressSuffix(claim.domain)}
+				</span>
+			</span>
 		</>
 	)
 }

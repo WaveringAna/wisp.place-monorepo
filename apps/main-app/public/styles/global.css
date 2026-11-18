@@ -399,6 +399,19 @@
 		}
 	}
 
+	/* A claim picker followed by the rest of the address it builds. */
+	.address-field {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		min-width: 0;
+	}
+
+	.address-field select {
+		flex: none;
+		width: auto;
+	}
+
 	/* Top-aligned, for a field taller than one line. */
 	.upload-label-top {
 		align-self: start;
@@ -744,6 +757,37 @@
 		content: "!";
 		color: var(--warn);
 		font-weight: 700;
+	}
+
+	/* News rather than a problem: nothing is wrong, so no warning colour. */
+	.callout-quiet {
+		border-left-color: var(--rose);
+	}
+
+	.callout-quiet::before {
+		content: "✦";
+		color: var(--rose);
+	}
+
+	/* A callout holding a form: its buttons line up with the field, its mark with the first line. */
+	.callout-form {
+		align-items: flex-end;
+	}
+
+	.callout-form::before {
+		align-self: flex-start;
+	}
+
+	/* A second, quieter line under a cell's main text. */
+	.cell-note {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+		margin-top: 0.1rem;
+		font-size: 0.75rem;
+		font-weight: 400;
+		color: var(--ink-soft);
 	}
 
 	/* The numbers that answer "is anything wrong" before the lists do. */

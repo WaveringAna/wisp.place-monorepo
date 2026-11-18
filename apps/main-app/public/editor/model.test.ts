@@ -1,15 +1,21 @@
 import { describe, expect, test } from 'bun:test'
 import {
+	addressChange,
+	addressSuffix,
 	buildScope,
+	defaultClaim,
 	domainMappingChanges,
 	eventsFilter,
 	fromSettingsDraft,
 	isPreviewSite,
+	labelOf,
 	mappedDomainKeys,
 	type ScopeDraft,
 	scopePath,
 	siteAddress,
 	siteStatus,
+	subdomainAddress,
+	suffixForLabel,
 	toPublicSite,
 	toSettingsDraft,
 	toWebhook,
@@ -80,8 +86,8 @@ describe('site settings', () => {
 
 describe('domain mapping', () => {
 	const wisp = [
-		{ domain: 'a.wisp.place', rkey: 'blog' },
-		{ domain: 'b.wisp.place', rkey: 'other' },
+		{ domain: 'a.wisp.place', rkey: 'blog', sitesDefault: true, sitesHost: 'a.sites.wisp.place' },
+		{ domain: 'b.wisp.place', rkey: 'other', sitesDefault: false, sitesHost: 'b.sites.wisp.place' },
 	]
 	const custom = [
 		{
@@ -126,6 +132,22 @@ describe('sites', () => {
 		expect(siteAddress({ ...site, domains: [] }, 'me.bsky.social')).toBe('sites.wisp.place/me.bsky.social/blog')
 	})
 
+	test('a subdomain address comes before the shared host but after a mapped domain', () => {
+		const record = { did: 'did:x', rkey: 'blog', display_name: null, created_at: 1, updated_at: 2 }
+		const site = toPublicSite({
+			...record,
+			address: { domain: 'bunny.wisp.place', url: 'https://blog--bunny.sites.wisp.place/', pinned: false },
+		})
+		expect(site.address).toEqual({ domain: 'bunny.wisp.place', text: 'blog--bunny.sites.wisp.place', pinned: false })
+		expect(siteAddress(site, 'me.bsky.social')).toBe('blog--bunny.sites.wisp.place')
+		expect(siteAddress({ ...site, domains: [{ type: 'custom', domain: 'blog.example' }] }, 'me.bsky.social')).toBe(
+			'blog.example',
+		)
+		const unclaimed = toPublicSite({ ...record, address: null })
+		expect(unclaimed).not.toHaveProperty('address')
+		expect(siteAddress(unclaimed, 'me.bsky.social')).toBe('sites.wisp.place/me.bsky.social/blog')
+	})
+
 	test('a site the host could not fetch shows needs attention until a redeploy is under way', () => {
 		const record = { did: 'did:x', rkey: 'blog', display_name: null, created_at: 1, updated_at: 2 }
 		const fenced = toPublicSite({ ...record, needs_attention: true })
@@ -134,6 +156,45 @@ describe('sites', () => {
 		expect(siteStatus({ ...fenced, deploying: true })).toEqual({ tone: 'muted', label: 'deploying' })
 		expect(toPublicSite(record)).not.toHaveProperty('needsAttention')
 		expect(siteStatus(toPublicSite(record))).toEqual({ tone: 'ok', label: 'live' })
+	})
+})
+
+describe('subdomain addresses', () => {
+	const claim = (domain: string, sitesDefault: boolean) => ({
+		domain,
+		rkey: null,
+		sitesDefault,
+		sitesHost: 'sites.wisp.place',
+	})
+
+	test('builds a new site address under a claim and names a claim not made yet', () => {
+		expect(subdomainAddress(claim('bunny.wisp.place', true), 'garden-notes')).toBe(
+			'garden-notes--bunny.sites.wisp.place',
+		)
+		expect(suffixForLabel('hopper')).toBe('--hopper.sites.wisp.place')
+		expect(addressSuffix('bunny.wisp.place')).toBe('--bunny.sites.wisp.place')
+		expect(labelOf('bunny.wisp.place')).toBe('bunny')
+		expect(labelOf('localhost')).toBe('localhost')
+	})
+
+	test('the default is the claim marked so, else the first, else none', () => {
+		const zines = claim('zines.wisp.place', true)
+		expect(defaultClaim([claim('bunny.wisp.place', false), zines])).toBe(zines)
+		expect(defaultClaim([claim('bunny.wisp.place', false)])?.domain).toBe('bunny.wisp.place')
+		expect(defaultClaim([])).toBeUndefined()
+	})
+
+	test('picking the default follows it, picking another pins, and an unchanged pick sends nothing', () => {
+		const bunny = 'bunny.wisp.place'
+		const zines = 'zines.wisp.place'
+		const following = { domain: bunny, pinned: false }
+		const pinnedElsewhere = { domain: zines, pinned: true }
+		expect(addressChange(following, bunny, bunny)).toBeUndefined()
+		expect(addressChange(following, zines, bunny)).toBe(zines)
+		expect(addressChange(pinnedElsewhere, bunny, bunny)).toBeNull()
+		expect(addressChange(pinnedElsewhere, zines, bunny)).toBeUndefined()
+		// Pinned to the claim that has since become the default: picking it unpins.
+		expect(addressChange({ domain: bunny, pinned: true }, bunny, bunny)).toBeNull()
 	})
 })
 
