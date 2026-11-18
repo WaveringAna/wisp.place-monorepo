@@ -18,7 +18,8 @@ pub async fn run(args: ListArgs) -> Result<()> {
                 "What do you want to list?",
                 vec![
                     Choice::new(true, "Domains").hint("Claimed, pending, and mapped domains"),
-                    Choice::new(false, "Sites").hint("Sites with mapped domains"),
+                    Choice::new(false, "Sites")
+                        .hint("Sites with their addresses and mapped domains"),
                 ],
                 "List cancelled",
                 "Pass `list sites` or `list domains`",
@@ -44,6 +45,9 @@ pub fn domain_line(domain: &Value, prefix: &str, mapped: bool) -> Line<'static> 
             s::warn(status)
         },
     ];
+    if mapped && domain["sitesDefault"] == true {
+        spans.push(s::muted(" (default)"));
+    }
     if mapped && let Some(site) = domain["siteRkey"].as_str().filter(|s| !s.is_empty()) {
         spans.push(s::plain(format!(" -> {site}")));
     }
@@ -86,6 +90,9 @@ pub async fn sites(handle: Option<&str>, opts: &XrpcOptions) -> Result<()> {
     wispplace_ui::out(s::bold(format!("Sites ({})", sites.len())));
     for site in sites {
         wispplace_ui::out(Line::from(vec![s::plain("- "), s::bold(site_title(site))]));
+        if let Some(url) = site["address"]["url"].as_str() {
+            wispplace_ui::out(Line::from(vec![s::plain("  "), s::link(url.to_owned())]));
+        }
         let domains = items(site, "domains");
         if domains.is_empty() {
             wispplace_ui::out(s::muted("  (no mapped domains)"));
@@ -118,6 +125,15 @@ mod tests {
         );
         assert_eq!(
             domain_line(&domain, "  ", false).to_string(),
+            "  alice.wisp.place [wisp] verified"
+        );
+        let default = json!({"domain": "alice.wisp.place", "kind": "wisp", "status": "verified", "sitesDefault": true});
+        assert_eq!(
+            domain_line(&default, "- ", true).to_string(),
+            "- alice.wisp.place [wisp] verified (default)"
+        );
+        assert_eq!(
+            domain_line(&default, "  ", false).to_string(),
             "  alice.wisp.place [wisp] verified"
         );
         assert_eq!(

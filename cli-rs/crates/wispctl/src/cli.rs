@@ -241,6 +241,9 @@ pub struct DeployArgs {
     /// Wisp subdomain claim for pull-request preview URLs
     #[arg(long, env = "WISPCTL_PREVIEW_CLAIM", value_name = "label")]
     pub preview_claim: Option<String>,
+    /// Your wisp subdomain the site lives under: <site>--<label>.sites.wisp.place
+    #[arg(long, value_name = "label|domain")]
+    pub subdomain: Option<String>,
     /// Service DID to proxy through
     #[arg(long, env = "WISPCTL_SERVICE", value_name = "did:...")]
     pub service: Option<String>,
@@ -372,6 +375,15 @@ pub enum DomainCommand {
         #[command(flatten)]
         xrpc: XrpcOptions,
     },
+    /// Set the wisp subdomain sites live under unless they choose their own
+    Default {
+        handle: Option<String>,
+        /// Wisp subdomain, as a label or a full domain
+        #[arg(short = 'n', long, value_name = "label|domain")]
+        subdomain: Option<String>,
+        #[command(flatten)]
+        xrpc: XrpcOptions,
+    },
     /// Run DNS verification for a claimed custom domain
     Verify {
         handle: Option<String>,
@@ -409,6 +421,26 @@ pub enum SiteCommand {
         /// Skip delete confirmation
         #[arg(short, long)]
         yes: bool,
+        #[command(flatten)]
+        xrpc: XrpcOptions,
+    },
+    /// Choose which of your wisp subdomains a site lives under
+    Address {
+        handle: Option<String>,
+        /// Site rkey
+        #[arg(short, long, value_name = "rkey")]
+        site: Option<String>,
+        /// Wisp subdomain, as a label or a full domain
+        #[arg(
+            short = 'n',
+            long,
+            value_name = "label|domain",
+            conflicts_with = "default"
+        )]
+        subdomain: Option<String>,
+        /// Follow the account's default subdomain instead
+        #[arg(long)]
+        default: bool,
         #[command(flatten)]
         xrpc: XrpcOptions,
     },
@@ -668,6 +700,47 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    #[test]
+    fn address_commands_take_a_label_or_the_default() {
+        let Some(Command::Site(SiteArgs {
+            command:
+                Some(SiteCommand::Address {
+                    site,
+                    subdomain,
+                    default,
+                    ..
+                }),
+            ..
+        })) = parse(&["site", "address", "-s", "docs", "-n", "zines"]).command
+        else {
+            panic!("expected site address");
+        };
+        assert_eq!(
+            (site.as_deref(), subdomain.as_deref(), default),
+            (Some("docs"), Some("zines"), false)
+        );
+        let error = Cli::try_parse_from(["wispctl", "site", "address", "-n", "zines", "--default"])
+            .unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        assert!(matches!(
+            parse(&["domain", "default", "-n", "zines.wisp.place"]).command,
+            Some(Command::Domain(DomainArgs {
+                command: Some(DomainCommand::Default {
+                    subdomain: Some(_),
+                    ..
+                }),
+                ..
+            }))
+        ));
+        assert_eq!(
+            parse(&["alice.test", "--subdomain", "zines"])
+                .deploy
+                .subdomain
+                .as_deref(),
+            Some("zines")
+        );
     }
 
     #[test]

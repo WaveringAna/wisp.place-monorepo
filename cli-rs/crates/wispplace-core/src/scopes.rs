@@ -14,6 +14,7 @@ pub const WISP_HOSTING_LXMS: &[&str] = &[
     "place.wisp.v2.domain.delete",
     "place.wisp.v2.domain.getList",
     "place.wisp.v2.domain.getStatus",
+    "place.wisp.v2.domain.setDefault",
     "place.wisp.v2.domain.verify",
     "place.wisp.v2.privateSite.create",
     "place.wisp.v2.privateSite.createShare",
@@ -24,6 +25,15 @@ pub const WISP_HOSTING_LXMS: &[&str] = &[
     "place.wisp.v2.site.delete",
     "place.wisp.v2.site.getDomains",
     "place.wisp.v2.site.getList",
+    "place.wisp.v2.site.setAddress",
+];
+/// Methods the sets grant that a CLI session does not *require*: getDomains it never
+/// calls, and the address methods added after permission sets shipped. Older sessions
+/// still pass the check; only the commands that set an address ask for a fresh login.
+pub const WISP_CLI_OPTIONAL_LXMS: &[&str] = &[
+    "place.wisp.v2.site.getDomains",
+    "place.wisp.v2.site.setAddress",
+    "place.wisp.v2.domain.setDefault",
 ];
 pub const WISP_SECRET_LXMS: &[&str] = &[
     "place.wisp.v2.secret.create",
@@ -289,7 +299,7 @@ pub fn wisp_cli_required_capabilities() -> Vec<WispCapability> {
     let rpc = WISP_HOSTING_LXMS
         .iter()
         .copied()
-        .filter(|lxm| *lxm != "place.wisp.v2.site.getDomains")
+        .filter(|lxm| !WISP_CLI_OPTIONAL_LXMS.contains(lxm))
         .collect::<Vec<_>>();
     [
         repo_capabilities(&["place.wisp.fs", "place.wisp.subfs", "place.wisp.settings"]),
@@ -334,6 +344,14 @@ mod tests {
         assert_eq!(scopes.preferred, fixture["preferred"].as_str().unwrap());
         assert_eq!(scopes.legacy, fixture["legacy"].as_str().unwrap());
         assert_eq!(scopes.metadata, fixture["metadata"].as_str().unwrap());
+        let required: Vec<_> = wisp_cli_required_capabilities()
+            .iter()
+            .map(describe_capability)
+            .collect();
+        assert_eq!(
+            serde_json::to_value(required).unwrap(),
+            fixture["cliRequired"]
+        );
     }
     #[test]
     fn sets_stay_in_authority_and_use_any_audience() {
@@ -567,7 +585,7 @@ mod tests {
             "atproto repo:place.wisp.fs repo:place.wisp.subfs repo:place.wisp.settings blob:*/* {}",
             WISP_HOSTING_LXMS
                 .iter()
-                .filter(|s| **s != "place.wisp.v2.site.getDomains")
+                .filter(|s| !WISP_CLI_OPTIONAL_LXMS.contains(s))
                 .map(|s| format!("rpc:{s}?aud=*"))
                 .collect::<Vec<_>>()
                 .join(" ")

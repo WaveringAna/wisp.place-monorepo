@@ -1,10 +1,12 @@
 use crate::{
-    cli::{DomainArgs, DomainCommand},
+    cli::{DomainArgs, DomainCommand, XrpcOptions},
+    commands::address,
     prompts,
     xrpc::{self, text},
 };
 use anyhow::Result;
 use serde_json::{Value, json};
+use wispplace_core::address::{find_claim, site_suffix};
 use wispplace_lexicons::place_wisp::v2::domain;
 use wispplace_ui::{Choice, Line, s};
 
@@ -20,6 +22,7 @@ pub async fn run(args: DomainArgs) -> Result<()> {
                     Choice::new("claim-subdomain", "Claim wisp subdomain"),
                     Choice::new("status", "Get domain status"),
                     Choice::new("add-site", "Map domain to site"),
+                    Choice::new("default", "Set default site address"),
                     Choice::new("verify", "Verify domain"),
                     Choice::new("delete", "Delete domain"),
                 ],
@@ -50,6 +53,11 @@ pub async fn run(args: DomainArgs) -> Result<()> {
                     site: None,
                     xrpc: args.xrpc,
                 },
+                "default" => DomainCommand::Default {
+                    handle: None,
+                    subdomain: None,
+                    xrpc: args.xrpc,
+                },
                 "verify" => DomainCommand::Verify {
                     handle: None,
                     domain: None,
@@ -64,6 +72,11 @@ pub async fn run(args: DomainArgs) -> Result<()> {
         }
     };
     let (action, handle, value, site, opts) = match command {
+        DomainCommand::Default {
+            handle,
+            subdomain,
+            xrpc,
+        } => return set_default(handle.as_deref(), subdomain, &xrpc).await,
         DomainCommand::Claim {
             handle,
             domain,
@@ -185,6 +198,51 @@ pub async fn run(args: DomainArgs) -> Result<()> {
         return xrpc::json(&data);
     }
     render(action, &data);
+    Ok(())
+}
+
+async fn set_default(
+    handle: Option<&str>,
+    subdomain: Option<String>,
+    opts: &XrpcOptions,
+) -> Result<()> {
+    let (agent, service, _) = xrpc::authenticate_for_xrpc(handle, opts).await?;
+    let claims = address::held_claims(&agent, &service, subdomain.as_deref()).await?;
+    let domain = match subdomain {
+        Some(requested) => find_claim(&claims, &requested)?.domain.clone(),
+        None => prompts::select(
+            "Default subdomain for your sites",
+            claims
+                .iter()
+                .map(|claim| {
+                    let choice = Choice::new(
+                        claim.domain.clone(),
+                        site_suffix(claim).unwrap_or_else(|| claim.domain.clone()),
+                    );
+                    if claim.sites_default {
+                        choice.hint("current")
+                    } else {
+                        choice
+                    }
+                })
+                .collect(),
+            "Default change cancelled",
+            "Pass --subdomain <label>",
+        )?,
+    };
+    let spinner = wispplace_ui::spinner(format!("Setting default to {domain}..."));
+    let data = match address::set_default(&agent, &service, &domain).await {
+        Ok(data) => data,
+        Err(error) => {
+            spinner.fail(format!("Could not set default to {domain}"));
+            return Err(error);
+        }
+    };
+    spinner.succeed(format!("Sites now default to {}", text(&data, "sitesHost")));
+    if opts.json {
+        return xrpc::json(&data);
+    }
+    wispplace_ui::info("Sites that have not chosen a subdomain of their own moved there");
     Ok(())
 }
 

@@ -138,10 +138,38 @@ where
         )
     })?;
     // Decode the generated output before returning the original JSON to renderers.
-    response
-        .parse::<String>()
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    response.parse::<String>().map_err(|e| Refused {
+        status: response.status().as_u16(),
+        message: e.to_string(),
+    })?;
     Ok(serde_json::from_slice(response.buffer())?)
+}
+
+/// A call the service or the PDS answered with an error. Displays as the
+/// error alone, so messages read as they did before the status was kept.
+#[derive(Debug)]
+pub struct Refused {
+    pub status: u16,
+    pub message: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Whether a call was refused for want of a grant, as a session minted before
+/// a method existed is refused it.
+pub fn is_permission_error(error: &anyhow::Error) -> bool {
+    let denied = |status: u16| matches!(status, 401 | 403);
+    error.chain().any(|cause| {
+        cause.downcast_ref::<Refused>().is_some_and(|refused| {
+            denied(refused.status) || refused.message.to_ascii_lowercase().contains("scope")
+        })
+    }) || crate::deploy::repo::http_status(error).is_some_and(denied)
 }
 
 pub fn json(data: &Value) -> Result<()> {
@@ -193,5 +221,30 @@ mod tests {
         assert!(swallowed_handle(None, Some("alice.test")));
         assert!(!swallowed_handle(Some("alice.test"), Some("alice.test")));
         assert!(!swallowed_handle(None, Some("aaaa-bbbb-cccc-dddd")));
+    }
+    #[test]
+    fn permission_errors_are_told_apart() {
+        let refused = |status, message: &str| {
+            anyhow::Error::new(Refused {
+                status,
+                message: message.into(),
+            })
+            .context("request via service did:web:wisp.place failed")
+        };
+        assert!(is_permission_error(&refused(403, "Forbidden")));
+        assert!(is_permission_error(&refused(401, "AuthenticationRequired")));
+        assert!(is_permission_error(&refused(
+            400,
+            "ScopeMissingError: Missing required scope"
+        )));
+        assert!(!is_permission_error(&refused(
+            404,
+            "NotFound: not your domain"
+        )));
+        assert!(!is_permission_error(&anyhow::anyhow!("connection reset")));
+        assert_eq!(
+            format!("{:#}", refused(404, "NotFound")),
+            "request via service did:web:wisp.place failed: NotFound"
+        );
     }
 }

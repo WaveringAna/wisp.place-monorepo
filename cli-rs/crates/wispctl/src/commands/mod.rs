@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod address;
 pub mod deploy;
 pub mod domain;
 pub mod list;

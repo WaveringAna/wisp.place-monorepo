@@ -1,6 +1,6 @@
 use crate::{
     cli::{SiteArgs, SiteCommand, XrpcOptions},
-    commands::{deploy::fetch_existing, list},
+    commands::{address, deploy::fetch_existing, list},
     deploy::repo::SiteRepo,
     prompts,
     xrpc::{self, items, text},
@@ -9,6 +9,7 @@ use anyhow::{Result, bail};
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use wispplace_core::address::{claim_label, default_claim, find_claim, site_host};
 use wispplace_lexicons::place_wisp::{fs::Fs, settings::Settings, subfs::SubfsRecord, v2::site};
 use wispplace_ui::{Choice, Line, s};
 
@@ -33,21 +34,30 @@ pub async fn run(args: SiteArgs) -> Result<()> {
             yes,
             xrpc,
         }) => prune(handle.as_deref(), &prefix, older_than, dry_run, yes, &xrpc).await,
+        Some(SiteCommand::Address {
+            handle,
+            site,
+            subdomain,
+            default,
+            xrpc,
+        }) => set_address(handle.as_deref(), site, subdomain, default, &xrpc).await,
         None => {
             wispplace_ui::intro("site");
-            let listing = prompts::select(
+            let action = prompts::select(
                 "Choose site action",
                 vec![
-                    Choice::new(true, "List sites").hint("Show sites and mapped domains"),
-                    Choice::new(false, "Delete site").hint("Remove site mapping metadata"),
+                    Choice::new("list", "List sites").hint("Show sites and mapped domains"),
+                    Choice::new("address", "Change site address")
+                        .hint("Choose the subdomain a site lives under"),
+                    Choice::new("delete", "Delete site").hint("Remove site mapping metadata"),
                 ],
                 "Site command cancelled",
                 "Pass a site subcommand",
             )?;
-            if listing {
-                list::sites(None, &args.xrpc).await
-            } else {
-                delete(None, Vec::new(), false, false, false, &args.xrpc).await
+            match action {
+                "list" => list::sites(None, &args.xrpc).await,
+                "address" => set_address(None, None, None, false, &args.xrpc).await,
+                _ => delete(None, Vec::new(), false, false, false, &args.xrpc).await,
             }
         }
     }
@@ -58,6 +68,62 @@ async fn fetch_sites(agent: &crate::auth::WispAgent, service: &str) -> Result<Ve
     let data = xrpc::send(agent, service, site::get_list::GetList, None).await?;
     spinner.succeed("Fetched sites".to_owned());
     Ok(items(&data, "sites").to_vec())
+}
+
+async fn set_address(
+    handle: Option<&str>,
+    rkey: Option<String>,
+    subdomain: Option<String>,
+    follow_default: bool,
+    opts: &XrpcOptions,
+) -> Result<()> {
+    let (agent, service, _) = xrpc::authenticate_for_xrpc(handle, opts).await?;
+    let claims = address::held_claims(&agent, &service, subdomain.as_deref()).await?;
+    let rkey = match rkey {
+        Some(rkey) => rkey,
+        None => choose_site(
+            &fetch_sites(&agent, &service).await?,
+            "Select site",
+            "Address change cancelled",
+        )?,
+    };
+    let domain = match (subdomain, follow_default) {
+        (_, true) => None,
+        (Some(requested), false) => Some(find_claim(&claims, &requested)?.domain.clone()),
+        (None, false) => {
+            let mut choices: Vec<_> = claims
+                .iter()
+                .map(|claim| {
+                    let shown = site_host(claim, &rkey).unwrap_or_else(|| claim.domain.clone());
+                    Choice::new(Some(claim.domain.clone()), shown)
+                })
+                .collect();
+            let default = default_claim(&claims).map_or("", |claim| claim_label(&claim.domain));
+            choices.push(Choice::new(None, "Follow the account default").hint(default));
+            prompts::select(
+                "Subdomain",
+                choices,
+                "Address change cancelled",
+                "Pass --subdomain <label> or --default",
+            )?
+        }
+    };
+    let spinner = wispplace_ui::spinner(format!("Moving {rkey}..."));
+    let data = match address::set(&agent, &service, &rkey, domain.as_deref()).await {
+        Ok(data) => data,
+        Err(error) => {
+            spinner.fail(format!("Could not move {rkey}"));
+            return Err(error);
+        }
+    };
+    match data["address"]["url"].as_str() {
+        Some(url) => spinner.succeed(format!("{rkey} now lives at {url}")),
+        None => spinner.succeed(format!("{rkey} follows the account default")),
+    }
+    if opts.json {
+        return xrpc::json(&data);
+    }
+    Ok(())
 }
 
 async fn delete(
@@ -71,7 +137,11 @@ async fn delete(
     let (agent, service, did) = xrpc::authenticate_for_xrpc(handle, opts).await?;
     let sites = fetch_sites(&agent, &service).await?;
     let rkeys = if rkeys.is_empty() {
-        vec![choose_site(&sites)?]
+        vec![choose_site(
+            &sites,
+            "Select site to delete",
+            "Site deletion cancelled",
+        )?]
     } else {
         rkeys
     };
@@ -166,7 +236,7 @@ fn describe(rkeys: &[String]) -> String {
     }
 }
 
-fn choose_site(sites: &[Value]) -> Result<String> {
+fn choose_site(sites: &[Value], message: &str, cancel_message: &str) -> Result<String> {
     if sites.is_empty() {
         bail!("No sites found for this account");
     }
@@ -182,12 +252,7 @@ fn choose_site(sites: &[Value]) -> Result<String> {
             }
         })
         .collect();
-    prompts::select(
-        "Select site to delete",
-        choices,
-        "Site deletion cancelled",
-        "Pass --site <rkey>",
-    )
+    prompts::select(message, choices, cancel_message, "Pass --site <rkey>")
 }
 
 /// Unmap through the service (for sites it knows), then optionally remove the

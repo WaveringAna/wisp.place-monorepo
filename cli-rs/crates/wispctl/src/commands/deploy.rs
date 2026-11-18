@@ -4,6 +4,7 @@ use crate::deploy::{repo, repo::SiteRepo, upload};
 use crate::{
     auth::{self, AuthOptions},
     cli::DeployArgs,
+    commands::address,
     prompts,
     xrpc::{self, bind_auth_status, items},
 };
@@ -11,6 +12,10 @@ use anyhow::{Result, bail};
 use jacquard::types::{string::Datetime, tid::Tid};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use wispplace_core::{
+    address::{
+        AddressClaim, address_choices, deploy_url, display_address, find_claim, pinned_to,
+        shared_site_url, should_prompt_for_address,
+    },
     blob::{is_text_mime, mime_for, should_compress},
     constants::{MAX_FILE_COUNT, MAX_FILE_SIZE, MAX_SITE_SIZE},
     convert::subfs_to_fs,
@@ -234,6 +239,7 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
     if args.headers.len() > MAX_HEADERS {
         bail!("At most {MAX_HEADERS} --header values are allowed");
     }
+    let service = xrpc::parse_service_did(args.service.as_deref())?;
     let mut spinner = wispplace_ui::spinner("Authenticating...");
     let authenticated = auth::authenticate(
         args.handle.as_deref(),
@@ -253,7 +259,6 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
             (Some(claim), _) => claim.to_owned(),
             (None, Some(hook)) => crate::commands::preview::hook_claim(&agent, &did, hook).await?,
             (None, None) => {
-                let service = xrpc::parse_service_did(args.service.as_deref())?;
                 let data = xrpc::send(&agent, &service, domain::get_list::GetList, None).await?;
                 let claims = wisp_claims(items(&data, "domains"));
                 match claims.as_slice() {
@@ -270,6 +275,20 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
     } else {
         None
     };
+    // `None` when the service cannot say, so the output claims nothing about subdomains.
+    let claims = match (
+        address::claims(&agent, &service).await,
+        args.subdomain.is_some(),
+    ) {
+        (Ok(claims), _) => Some(claims),
+        (Err(error), true) => return Err(error.context("could not check --subdomain")),
+        (Err(_), false) => None,
+    };
+    let requested = args
+        .subdomain
+        .as_deref()
+        .map(|requested| find_claim(claims.as_deref().unwrap_or_default(), requested).cloned())
+        .transpose()?;
     wispplace_ui::blank();
     wispplace_ui::note(wispplace_ui::Line::from(vec![
         s::accent("Deploying "),
@@ -385,6 +404,24 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
             .to_owned(),
         );
     }
+    let held = claims.as_deref().unwrap_or_default();
+    // Where an existing site lives now, and whether it chose that itself.
+    let listed = if existing.is_some() && !held.is_empty() {
+        address::listed(&agent, &service, &site)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let interactive = !args.yes && wispplace_ui::can_prompt() && !is_preview_site(&site);
+    let pin = if let Some(claim) = &requested {
+        (!pinned_to(listed.as_ref(), &claim.domain)).then(|| claim.domain.clone())
+    } else if should_prompt_for_address(existing.is_some(), interactive, held) {
+        choose_address(held, &site)?
+    } else {
+        None
+    };
     let empty = BTreeMap::new();
     let blobs = existing.as_ref().map(|site| &site.blobs).unwrap_or(&empty);
     let mut uploads = upload::process(
@@ -447,6 +484,29 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
         agent.put(&site, settings).await?;
         spinner.succeed("Created settings record".to_owned());
     }
+    let mut reported = listed
+        .as_ref()
+        .and_then(|address| address["url"].as_str())
+        .map(str::to_owned);
+    if let Some(domain) = pin {
+        // The files are live either way; a refused address change must not fail the deploy.
+        match address::set(&agent, &service, &site, Some(&domain)).await {
+            Ok(data) => {
+                let url = data["address"]["url"].as_str().map(str::to_owned);
+                if let (Some(old), Some(new)) = (&reported, &url)
+                    && old != new
+                {
+                    wispplace_ui::info(format!(
+                        "Address changed: {} → {}",
+                        display_address(old),
+                        display_address(new)
+                    ));
+                }
+                reported = url.or(reported);
+            }
+            Err(error) => wispplace_ui::warning(format!("{error:#}")),
+        }
+    }
     wispplace_ui::blank();
     if let Some(url) = preview_url {
         wispplace_ui::out(labelled("Preview URL", s::link(url)));
@@ -455,19 +515,23 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
         "URI",
         s::muted(format!("at://{did}/place.wisp.fs/{site}")),
     ));
-    if let Some(handle) = args
-        .handle
-        .or_else(|| known.and_then(|account| account.handle))
-    {
+    if let Some(url) = deploy_url(reported.as_deref(), held, &site) {
+        wispplace_ui::out(labelled("URL", s::link(url)));
+    } else {
+        let identifier = args
+            .handle
+            .or_else(|| known.and_then(|account| account.handle))
+            .unwrap_or_else(|| did.clone());
         wispplace_ui::out(labelled(
             "URL",
-            s::link(format!("https://sites.wisp.place/{handle}/{site}")),
+            s::link(shared_site_url(&identifier, &site)),
         ));
+        if claims.as_ref().is_some_and(Vec::is_empty) {
+            wispplace_ui::note(s::muted(
+                "  Tip: claim a subdomain to give your sites their own origin: wispctl domain claim-subdomain -n <name>",
+            ));
+        }
     }
-    wispplace_ui::out(labelled(
-        "URL",
-        s::link(format!("https://sites.wisp.place/{did}/{site}")),
-    ));
     if prompted {
         wispplace_ui::outro("Deployed successfully!");
     } else {
@@ -475,6 +539,27 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
         wispplace_ui::success("Deployed successfully!");
     }
     Ok(())
+}
+
+/// The address prompt for a new site; `None` follows the account default.
+fn choose_address(claims: &[AddressClaim], site: &str) -> Result<Option<String>> {
+    let choices = address_choices(claims, site)
+        .into_iter()
+        .map(|choice| {
+            let row = wispplace_ui::Choice::new(choice.pin, choice.address);
+            if choice.default {
+                row.hint("default")
+            } else {
+                row
+            }
+        })
+        .collect();
+    prompts::select(
+        "Address",
+        choices,
+        "Deploy cancelled",
+        "Pass --subdomain <label>",
+    )
 }
 
 async fn put_manifest(

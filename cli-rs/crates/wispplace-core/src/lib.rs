@@ -2,6 +2,7 @@
 //! Network and filesystem effects live in `wispctl`; functions here take
 //! data (or small fetch callbacks) and return data.
 
+pub mod address;
 pub mod blob;
 pub mod constants;
 pub mod convert;
