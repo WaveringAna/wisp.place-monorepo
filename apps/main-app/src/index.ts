@@ -44,10 +44,17 @@ import { ensureServiceIdentityKeypair } from './lib/service-identity'
 import { closeSiteUploadLockDatabase } from './lib/site-upload-lock'
 import type { Config } from './lib/types'
 import { SESSION_COOKIE_NAME } from './lib/wisp-auth'
-import { authRoutes, domainRoutes, previewRoutes, secretRoutes, userRoutes, webhookRoutes } from './routes/live'
+import {
+	authRoutes,
+	domainRoutes,
+	previewRoutes,
+	secretRoutes,
+	siteRoutes,
+	userRoutes,
+	webhookRoutes,
+} from './routes/live'
 import { privateRedeemRoutes } from './routes/private-redeem'
 import { privateSiteApiRoutes } from './routes/private-site-api'
-import { siteRoutes } from './routes/site'
 import { wispRoutes } from './routes/wisp'
 import { xrpcRoutes } from './routes/xrpc'
 

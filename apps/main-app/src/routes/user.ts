@@ -9,6 +9,7 @@ import { createLogger } from '@wispplace/observability'
 import { Elysia } from 'elysia'
 import type * as database from '../lib/db'
 import type { BackfillSitesFromPds } from '../lib/pds-backfill'
+import type { SiteAddresses } from '../lib/site-addresses'
 import { flagSitesNeedingAttention, type SiteFenceReader } from '../lib/site-attention'
 import { requireAuth, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
 
@@ -33,6 +34,7 @@ export type UserRouteDeps = Pick<typeof database, 'getDomainsForDid' | 'getSites
 	>
 	backfillSitesFromPds: BackfillSitesFromPds
 	connectSiteFenceReader: () => Promise<SiteFenceReader | null>
+	siteAddresses: Pick<SiteAddresses, 'read' | 'addressOf' | 'defaultClaim' | 'sitesHost'>
 }
 
 export const createUserRoutes =
@@ -42,6 +44,7 @@ export const createUserRoutes =
 		getSitesWithDomainsForDid,
 		backfillSitesFromPds,
 		connectSiteFenceReader,
+		siteAddresses,
 	}: UserRouteDeps) =>
 	(client: NodeOAuthClient, cookieSecret: string, identityGet: IdentityGetFetcher = presentationIdentityGet) =>
 		new Elysia({
@@ -109,15 +112,17 @@ export const createUserRoutes =
 			/**
 			 * GET /api/user/sites
 			 * Success: { sites } — each site carries its own `domains` array, so the
-			 * list view needs one request rather than one per site, and
+			 * list view needs one request rather than one per site, its `address`
+			 * ({ domain, url, pinned }, null without a wisp subdomain), and
 			 * `needs_attention: true` when its repairs were dead-lettered.
 			 * `?fresh=1` reads the primary, for a dashboard waiting on a deploy or delete it just made.
 			 */
 			.get('/sites', async ({ auth, query }) => {
 				try {
 					const read = query.fresh === '1' ? getSitesWithDomainsForDid : eventualRead.getSitesWithDomainsForDid
-					const sites = await flagSitesNeedingAttention(await read(auth.did), connectSiteFenceReader)
-					return { sites }
+					const [listed, account] = await Promise.all([read(auth.did), siteAddresses.read(auth.did)])
+					const sites = await flagSitesNeedingAttention(listed, connectSiteFenceReader)
+					return { sites: sites.map((site) => ({ ...site, address: siteAddresses.addressOf(account, site.rkey) })) }
 				} catch {
 					logger.error('[User] Sites error')
 					throw new Error('Failed to get sites')
@@ -125,18 +130,25 @@ export const createUserRoutes =
 			})
 			/**
 			 * GET /api/user/domains
-			 * Success: { wispDomains: [{ domain, rkey }], customDomains }
+			 * Success: { wispDomains: [{ domain, rkey, sitesDefault, sitesHost }], customDomains }
+			 * `sitesDefault` marks the claim the account's unpinned sites live under.
 			 * `?fresh=1` reads the primary: a replica can still lag a change the user just made.
 			 */
 			.get('/domains', async ({ auth, query }) => {
 				try {
 					const read = query.fresh === '1' ? getDomainsForDid : eventualRead.getDomainsForDid
-					const { wispDomains, customDomains } = await read(auth.did)
+					const [{ wispDomains, customDomains }, account] = await Promise.all([
+						read(auth.did),
+						siteAddresses.read(auth.did),
+					])
+					const sitesDefault = siteAddresses.defaultClaim(account)
 
 					return {
 						wispDomains: wispDomains.map((d) => ({
 							domain: d.domain,
 							rkey: d.rkey || null,
+							sitesDefault: d.domain === sitesDefault,
+							sitesHost: siteAddresses.sitesHost(d.domain),
 						})),
 						customDomains,
 					}

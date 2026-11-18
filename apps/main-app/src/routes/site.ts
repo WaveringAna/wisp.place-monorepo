@@ -3,11 +3,16 @@ import type { NodeOAuthClient } from '@atproto/oauth-client-node'
 import { walkOwnedSubfs } from '@wispplace/atproto-utils'
 import { createLogger } from '@wispplace/observability'
 import { Elysia } from 'elysia'
+import { SiteAddressError, type SiteAddresses } from '../lib/site-addresses'
+import { isValidSiteName } from '../lib/site-name'
 import { requireAuth, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
 
 const logger = createLogger('main-app')
 
-export const siteRoutes = (client: NodeOAuthClient, cookieSecret: string) =>
+/** Where a site answers, and forgetting that when the site goes. */
+export type SiteRouteDeps = { siteAddresses: Pick<SiteAddresses, 'setSiteAddress' | 'forgetSite'> }
+
+export const createSiteRoutes = (deps: SiteRouteDeps) => (client: NodeOAuthClient, cookieSecret: string) =>
 	new Elysia({
 		prefix: '/api/site',
 		cookie: {
@@ -112,6 +117,13 @@ export const siteRoutes = (client: NodeOAuthClient, cookieSecret: string) =>
 					)
 
 					logger.info(`[Site] Deleted ${subfsRkeys.length} subfs records for ${rkey}`)
+				}
+
+				try {
+					await deps.siteAddresses.forgetSite(auth.did, rkey)
+				} catch (err) {
+					// The pin is harmless without its site; a new site with this rkey would inherit it.
+					logger.warn('[Site] Could not drop the site address pin', { error: err })
 				}
 
 				logger.info(`[Site] Successfully deleted site ${rkey} for ${auth.did}`)
@@ -246,5 +258,35 @@ export const siteRoutes = (client: NodeOAuthClient, cookieSecret: string) =>
 					success: false,
 					error: 'Failed to save settings',
 				}
+			}
+		})
+		/**
+		 * POST /api/site/:rkey/address  body { domain: string | null }
+		 * Pins the site to one of the caller's wisp subdomains; null follows the account default.
+		 * Success: { siteRkey, address }  (address null only when the account holds no subdomain)
+		 * Failure: { success: false, error } with 400 for a malformed domain, 404 for one that is not theirs.
+		 */
+		.post('/:rkey/address', async ({ params, body, auth, set }) => {
+			const { rkey } = params
+			const domain = (body as { domain?: unknown } | null)?.domain
+			if (!isValidSiteName(rkey) || (domain !== null && typeof domain !== 'string')) {
+				set.status = 400
+				return { success: false, error: 'Expected { domain: string | null } for a valid site' }
+			}
+
+			try {
+				const address = await deps.siteAddresses.setSiteAddress(auth.did, rkey, domain)
+				return { siteRkey: rkey, address }
+			} catch (err) {
+				if (err instanceof SiteAddressError) {
+					set.status = err.kind === 'not_found' ? 404 : 400
+					return {
+						success: false,
+						error: err.kind === 'not_found' ? 'Not one of your wisp subdomains' : 'Not a wisp subdomain',
+					}
+				}
+				logger.error('[Site] Set address error', err)
+				set.status = 500
+				return { success: false, error: 'Failed to set the site address' }
 			}
 		})

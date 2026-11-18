@@ -748,6 +748,28 @@ export const runDatabaseMigrations = async (primaryDb: SQL): Promise<void> => {
 			`
 		})
 
+		// Site addresses (<claim>.sites.<base host>/<rkey>/). The default claim lives on the
+		// claim itself; a site's own choice is a pin. A pin may name a site that is not
+		// cached yet (it is set right after a deploy), so it does not reference site_cache.
+		// The (domain, did) key keeps a pin on its owner's claim, and releasing the claim
+		// drops its pins, so those sites fall back to the default.
+		await runMigration('add site addresses', async () => {
+			await db`ALTER TABLE domains ADD COLUMN IF NOT EXISTS sites_default BOOLEAN NOT NULL DEFAULT false`
+			await db`CREATE UNIQUE INDEX IF NOT EXISTS idx_domains_one_sites_default ON domains(did) WHERE sites_default`
+			await db`CREATE UNIQUE INDEX IF NOT EXISTS idx_domains_domain_did ON domains(domain, did)`
+			await db`
+				CREATE TABLE IF NOT EXISTS site_addresses (
+					did TEXT NOT NULL,
+					rkey TEXT NOT NULL,
+					domain TEXT NOT NULL,
+					updated_at BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW()),
+					PRIMARY KEY (did, rkey),
+					FOREIGN KEY (domain, did) REFERENCES domains(domain, did) ON DELETE CASCADE ON UPDATE CASCADE
+				)
+			`
+			await db`CREATE INDEX IF NOT EXISTS idx_site_addresses_domain ON site_addresses(domain)`
+		})
+
 		// Seed initial supporter DID
 		await runMigration('seed initial supporter', async () => {
 			await db`

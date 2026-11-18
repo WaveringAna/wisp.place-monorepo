@@ -13,6 +13,7 @@ import {
 	PlaceWispV2DomainDelete,
 	PlaceWispV2DomainGetList,
 	PlaceWispV2DomainGetStatus,
+	PlaceWispV2DomainSetDefault,
 	PlaceWispV2DomainVerify,
 	PlaceWispV2SecretCreate,
 	PlaceWispV2SecretDelete,
@@ -21,10 +22,11 @@ import {
 	PlaceWispV2SiteDelete,
 	PlaceWispV2SiteGetDomains,
 	PlaceWispV2SiteGetList,
+	PlaceWispV2SiteSetAddress,
 } from '@wispplace/lexicons/atcute'
 import { createLogger } from '@wispplace/observability'
 import { Elysia } from 'elysia'
-import { publishDomainCacheInvalidation } from '../lib/cache-invalidation'
+import { publishAddressesCacheInvalidation, publishDomainCacheInvalidation } from '../lib/cache-invalidation'
 import {
 	claimCustomDomain,
 	claimDomain,
@@ -46,6 +48,8 @@ import {
 } from '../lib/db'
 import { verifyCustomDomain } from '../lib/dns-verify'
 import { extractWispHandle, isValidHandle, normalizeDomain, toDomain, validateCustomDomain } from '../lib/domain-utils'
+import { type SiteAddress, SiteAddressError } from '../lib/site-addresses'
+import { siteAddresses } from './live'
 import { createXrpcServiceJwtVerifier } from './xrpc-auth'
 import { registerPrivateSiteMethods } from './xrpc-private-site'
 
@@ -76,6 +80,10 @@ const NSID_ALIASES: Record<string, string> = {
 	'place.wisp.v2.site.getdomains': 'place.wisp.v2.site.getDomains',
 	'place.wisp.v2.site.get-list': 'place.wisp.v2.site.getList',
 	'place.wisp.v2.site.getlist': 'place.wisp.v2.site.getList',
+	'place.wisp.v2.site.set-address': 'place.wisp.v2.site.setAddress',
+	'place.wisp.v2.site.setaddress': 'place.wisp.v2.site.setAddress',
+	'place.wisp.v2.domain.set-default': 'place.wisp.v2.domain.setDefault',
+	'place.wisp.v2.domain.setdefault': 'place.wisp.v2.domain.setDefault',
 }
 
 const XRPC_NSIDS = {
@@ -84,6 +92,8 @@ const XRPC_NSIDS = {
 	getList: 'place.wisp.v2.domain.getList',
 	siteGetDomains: 'place.wisp.v2.site.getDomains',
 	siteGetList: 'place.wisp.v2.site.getList',
+	siteSetAddress: 'place.wisp.v2.site.setAddress',
+	setDefault: 'place.wisp.v2.domain.setDefault',
 	claimSubdomain: 'place.wisp.v2.domain.claimSubdomain',
 	claim: 'place.wisp.v2.domain.claim',
 	delete: 'place.wisp.v2.domain.delete',
@@ -145,6 +155,18 @@ const mapSiteDomains = (
 }
 
 type DidString = `did:${string}:${string}`
+
+const siteAddressSummary = (siteRkey: string, address: SiteAddress | null) =>
+	address ? { siteRkey, domain: address.domain, url: address.url, pinned: address.pinned } : undefined
+
+/** A claim the caller cannot use, as the address methods report it. */
+const rethrowAddressError = (err: unknown): never => {
+	if (err instanceof SiteAddressError) {
+		if (err.kind === 'not_found') notFound('not one of your wisp subdomains')
+		invalidDomain('not a wisp subdomain')
+	}
+	throw err
+}
 
 const buildCustomDnsInstructions = (domain: string, did: DidString, challengeId: string) => {
 	return {
@@ -421,6 +443,7 @@ const claimWispSubdomain = async (did: DidString, input: { handle: string; siteR
 	}
 
 	await publishDomainCacheInvalidation(domain, 'wisp')
+	await publishAddressesCacheInvalidation(did)
 
 	return json({
 		domain,
@@ -575,6 +598,8 @@ const deleteSiteForDid = async (did: DidString, input: { siteRkey: string }) => 
 		}
 	}
 
+	await siteAddresses.forgetSite(did, siteRkey)
+
 	return json({
 		siteRkey,
 		deleted: true,
@@ -600,6 +625,8 @@ export const xrpcRoutes = () => {
 		XRPC_NSIDS.getStatus,
 		XRPC_NSIDS.getList,
 		XRPC_NSIDS.siteGetList,
+		XRPC_NSIDS.siteSetAddress,
+		XRPC_NSIDS.setDefault,
 		XRPC_NSIDS.claimSubdomain,
 		XRPC_NSIDS.claim,
 		XRPC_NSIDS.delete,
@@ -706,8 +733,12 @@ export const xrpcRoutes = () => {
 				const auth = requireAuthenticated(authByRequest.get(request))
 				const did = auth.did as DidString
 
-				// Query-only list may use the explicitly eventual presentation replica.
-				const { wispDomains, customDomains } = await eventualRead.getDomainsForDid(did)
+				// Query-only list may use the explicitly eventual presentation replica; addresses read the primary.
+				const [{ wispDomains, customDomains }, account] = await Promise.all([
+					eventualRead.getDomainsForDid(did),
+					siteAddresses.read(did),
+				])
+				const sitesDefault = siteAddresses.defaultClaim(account)
 
 				const domains: PlaceWispV2DomainGetList.DomainSummary[] = [
 					...wispDomains.map((entry: { domain: string; rkey: string | null }) => ({
@@ -716,6 +747,8 @@ export const xrpcRoutes = () => {
 						status: 'verified' as const,
 						verified: true,
 						siteRkey: entry.rkey ?? undefined,
+						sitesDefault: entry.domain === sitesDefault,
+						sitesHost: siteAddresses.sitesHost(entry.domain) ?? undefined,
 					})),
 					...customDomains.map(
 						(entry: {
@@ -766,13 +799,17 @@ export const xrpcRoutes = () => {
 
 				// Query-only site listing may use the explicitly eventual presentation replica.
 				// The repository batches site rows and domain badges into one read query.
-				const sites = await eventualRead.getSitesWithDomainsForDid(did)
+				const [sites, account] = await Promise.all([
+					eventualRead.getSitesWithDomainsForDid(did),
+					siteAddresses.read(did),
+				])
 				const siteSummaries = sites.map((site) => ({
 					siteRkey: site.rkey,
 					displayName: site.display_name ?? undefined,
 					createdAt: toIsoFromEpoch(site.created_at),
 					updatedAt: toIsoFromEpoch(site.updated_at),
 					domains: mapSiteDomains(site.domains),
+					address: siteAddressSummary(site.rkey, siteAddresses.addressOf(account, site.rkey)),
 				}))
 
 				return json({ sites: siteSummaries })
@@ -793,6 +830,33 @@ export const xrpcRoutes = () => {
 					handle: input.handle,
 					siteRkey: input.siteRkey,
 				})
+			},
+		},
+	)
+
+	addProcedureWithAliases(
+		router,
+		withNsid(PlaceWispV2SiteSetAddress.mainSchema as any, XRPC_NSIDS.siteSetAddress),
+		['place.wisp.v2.site.setaddress', 'place.wisp.v2.site.set-address'],
+		{
+			async handler({ input, request }) {
+				const auth = requireAuthenticated(authByRequest.get(request))
+				const address = await siteAddresses
+					.setSiteAddress(auth.did, input.siteRkey, input.domain ?? null)
+					.catch(rethrowAddressError)
+				return json({ siteRkey: input.siteRkey, address: siteAddressSummary(input.siteRkey, address) })
+			},
+		},
+	)
+
+	addProcedureWithAliases(
+		router,
+		withNsid(PlaceWispV2DomainSetDefault.mainSchema as any, XRPC_NSIDS.setDefault),
+		['place.wisp.v2.domain.setdefault', 'place.wisp.v2.domain.set-default'],
+		{
+			async handler({ input, request }) {
+				const auth = requireAuthenticated(authByRequest.get(request))
+				return json(await siteAddresses.setDefaultClaim(auth.did, input.domain).catch(rethrowAddressError))
 			},
 		},
 	)
@@ -831,6 +895,7 @@ export const xrpcRoutes = () => {
 			if (existing.type === 'wisp') {
 				await deleteWispDomain(domain)
 				await publishDomainCacheInvalidation(domain, 'wisp')
+				await publishAddressesCacheInvalidation(did)
 			} else {
 				const custom = await getCustomDomainInfo(domain)
 				if (!custom || custom.did !== did) {
@@ -976,6 +1041,8 @@ export const xrpcRoutes = () => {
 		siteGetDomains: (PlaceWispV2SiteGetDomains.mainSchema as any).nsid,
 		getList: (PlaceWispV2DomainGetList.mainSchema as any).nsid,
 		siteGetList: (PlaceWispV2SiteGetList.mainSchema as any).nsid,
+		siteSetAddress: (PlaceWispV2SiteSetAddress.mainSchema as any).nsid,
+		setDefault: (PlaceWispV2DomainSetDefault.mainSchema as any).nsid,
 		claimSubdomain: (PlaceWispV2DomainClaimSubdomain.mainSchema as any).nsid,
 		claim: (PlaceWispV2DomainClaim.mainSchema as any).nsid,
 		delete: (PlaceWispV2DomainDelete.mainSchema as any).nsid,

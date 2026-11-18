@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto'
 import { Agent } from '@atproto/api'
 import type { NodeOAuthClient } from '@atproto/oauth-client-node'
-import { isPreviewHostname, MARQUE_DNS_COLLECTION, parsePreviewHostname } from '@wispplace/constants'
+import {
+	BASE_HOST,
+	isPreviewHostname,
+	MARQUE_DNS_COLLECTION,
+	parsePreviewHostname,
+	parseSiteAddressHost,
+} from '@wispplace/constants'
 import { createLogger } from '@wispplace/observability'
 import { isValidSiteId, siteIdFromHostname } from '@wispplace/private-sites'
 import { Elysia } from 'elysia'
@@ -19,6 +25,7 @@ import {
 import { grantedAddOns } from '../lib/oauth-authorize'
 import { privateHostname } from '../lib/private-site-origin'
 import type { hasLivePrivateSite } from '../lib/private-sites-db'
+import { SiteAddressError, type SiteAddresses } from '../lib/site-addresses'
 import { type AuthenticatedContext, requireAuth, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
 
 const logger = createLogger('main-app')
@@ -79,7 +86,10 @@ const marquePorts = ({ did, session }: AuthenticatedContext): MarquePorts => {
 	}
 }
 
-/** The domain tables on the primary, and the private-site predicate Caddy's ask relies on. */
+/**
+ * The domain tables on the primary, the private-site predicate Caddy's ask relies on,
+ * and site addresses, which every claim and release can move.
+ */
 export type DomainRouteDeps = Pick<
 	typeof database,
 	| 'claimCustomDomain'
@@ -96,7 +106,11 @@ export type DomainRouteDeps = Pick<
 	| 'updateDomain'
 	| 'updateWispDomainSite'
 	| 'waitForSiteCache'
-> & { hasLivePrivateSite: typeof hasLivePrivateSite }
+> & {
+	hasLivePrivateSite: typeof hasLivePrivateSite
+	siteAddresses: Pick<SiteAddresses, 'setDefaultClaim'>
+	publishAddressesInvalidation: (did: string) => Promise<void>
+}
 
 export const createDomainRoutes =
 	({
@@ -115,6 +129,8 @@ export const createDomainRoutes =
 		updateWispDomainSite,
 		waitForSiteCache,
 		hasLivePrivateSite,
+		siteAddresses,
+		publishAddressesInvalidation,
 	}: DomainRouteDeps) =>
 	(client: NodeOAuthClient, cookieSecret: string) =>
 		new Elysia({
@@ -200,6 +216,17 @@ export const createDomainRoutes =
 						return { ...claim, domain, rkey: preview.rkey }
 					}
 
+					// A site address, <rkey>--<label>.sites.<base>, gets a certificate once its label is claimed.
+					const sitesAddress = parseSiteAddressHost(domain, `sites.${BASE_HOST}`)
+					if (sitesAddress) {
+						const claim = await isDomainRegistered(toDomain(sitesAddress.label))
+						if (!claim.registered || claim.type !== 'wisp') {
+							set.status = 404
+							return { registered: false }
+						}
+						return { ...claim, domain }
+					}
+
 					const result = await isDomainRegistered(domain)
 
 					// For Caddy on-demand TLS: 200 = allow, 404 = deny. An unverified custom
@@ -266,6 +293,7 @@ export const createDomainRoutes =
 						validate: false,
 					})
 					await publishDomainCacheInvalidation(domain, 'wisp')
+					await publishAddressesInvalidation(auth.did)
 
 					return { success: true, domain }
 				} catch (err) {
@@ -316,6 +344,7 @@ export const createDomainRoutes =
 					})
 					if (current) await publishDomainCacheInvalidation(current, 'wisp')
 					await publishDomainCacheInvalidation(domain, 'wisp')
+					await publishAddressesInvalidation(auth.did)
 
 					return { success: true, domain }
 				} catch (err) {
@@ -511,6 +540,7 @@ export const createDomainRoutes =
 					// Delete from database
 					await deleteWispDomain(domainLower)
 					await publishDomainCacheInvalidation(domainLower, 'wisp')
+					await publishAddressesInvalidation(auth.did)
 
 					// Delete from PDS
 					const agent = new Agent((url, init) => auth.session.fetchHandler(url, init))
@@ -534,6 +564,28 @@ export const createDomainRoutes =
 				} catch (err) {
 					logger.error('[Domain] Wisp domain delete error', err)
 					throw new Error(`Failed to delete domain: ${err instanceof Error ? err.message : 'Unknown error'}`)
+				}
+			})
+			/**
+			 * POST /api/domain/wisp/default  body { domain }
+			 * Makes one of the caller's wisp subdomains the address of every site that has not pinned its own.
+			 * Success: { domain, sitesHost }
+			 */
+			.post('/wisp/default', async ({ body, auth, set }) => {
+				const { domain } = (body ?? {}) as { domain?: unknown }
+				if (typeof domain !== 'string' || !domain) {
+					set.status = 400
+					throw new Error('Expected { domain }')
+				}
+				try {
+					return await siteAddresses.setDefaultClaim(auth.did, domain)
+				} catch (err) {
+					if (err instanceof SiteAddressError) {
+						set.status = err.kind === 'not_found' ? 404 : 400
+						throw new Error(err.kind === 'not_found' ? 'Not one of your wisp subdomains' : 'Not a wisp subdomain')
+					}
+					logger.error('[Domain] Set default error', err)
+					throw new Error('Failed to set the default subdomain')
 				}
 			})
 			/**

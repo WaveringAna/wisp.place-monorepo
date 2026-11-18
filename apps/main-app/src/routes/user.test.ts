@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { type AccountAddresses, NO_ADDRESSES } from '@wispplace/constants'
 import { signCookie } from 'elysia/utils'
 import { logsDuring } from '../lib/collected-logs'
+import { createSiteAddresses } from '../lib/site-addresses'
 import { clearSessionCache, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
 import { createUserRoutes } from './user'
 
@@ -12,11 +14,23 @@ const cookie = `${SESSION_COOKIE_NAME}=${await signCookie(DID, COOKIE_SECRET)}`
 
 afterEach(() => {
 	clearSessionCache()
+	account = NO_ADDRESSES
 })
+
+// The pure half of the address service; `read` is the boundary each test sets.
+const addresses = createSiteAddresses({
+	sql: (() => {
+		throw new Error('unexpected database call')
+	}) as never,
+	publishInvalidation: async () => {},
+	hosts: { baseHost: 'wisp.place', sharedSitesHost: 'sites.wisp.place' },
+	scheme: 'https',
+})
+let account: AccountAddresses = NO_ADDRESSES
 
 // The firehose has fenced `just-deployed`; nothing else.
 const mgets: string[][] = []
-const userRoutes = createUserRoutes({
+const userRouteDeps: Parameters<typeof createUserRoutes>[0] = {
 	eventualRead: {
 		getDomainsForDid: async () => ({ customDomains: [], wispDomains: [] }),
 		getDomainsForSite: async () => [],
@@ -56,7 +70,9 @@ const userRoutes = createUserRoutes({
 			return keys.map((key) => (key.endsWith('/just-deployed') ? '' : null))
 		},
 	}),
-})
+	siteAddresses: { ...addresses, read: async () => account },
+}
+const userRoutes = createUserRoutes(userRouteDeps)
 
 const signedIn = (path: string): Request => new Request(`http://localhost${path}`, { headers: { cookie } })
 
@@ -91,6 +107,7 @@ describe('user identity lookup transport', () => {
 					record_cid: 'bafy-site-a',
 					rkey: 'site-a',
 					updated_at: 1,
+					address: null,
 				},
 			],
 		})
@@ -150,6 +167,57 @@ describe('site attention', () => {
 		expect(mgets).toEqual([
 			['wisp:revalidate:quarantine:did%3Aweb%3Aexample.com/site-a'],
 			['wisp:revalidate:quarantine:did%3Aweb%3Aexample.com/just-deployed'],
+		])
+	})
+})
+
+describe('site addresses', () => {
+	const claims = {
+		claims: [
+			{ domain: 'bunny.wisp.place', sitesDefault: false, createdAt: 10 },
+			{ domain: 'zines.wisp.place', sitesDefault: true, createdAt: 20 },
+		],
+		pins: { 'site-a': 'bunny.wisp.place' },
+	}
+
+	test('each site carries the address it answers at', async () => {
+		account = claims
+		const app = userRoutes(client as never, COOKIE_SECRET, async () => new Response('{}'))
+		const body = (await responseJson(await app.handle(signedIn('/api/user/sites')))) as {
+			sites: { rkey: string; address: unknown }[]
+		}
+		expect(body.sites.map(({ rkey, address }) => [rkey, address])).toEqual([
+			['site-a', { domain: 'bunny.wisp.place', url: 'https://site-a--bunny.sites.wisp.place/', pinned: true }],
+		])
+		const fresh = (await responseJson(await app.handle(signedIn('/api/user/sites?fresh=1')))) as {
+			sites: { address: unknown }[]
+		}
+		expect(fresh.sites[0]?.address).toEqual({
+			domain: 'zines.wisp.place',
+			url: 'https://just-deployed--zines.sites.wisp.place/',
+			pinned: false,
+		})
+	})
+
+	test('wisp domains say which one is the default and which origin they name', async () => {
+		account = claims
+		const app = createUserRoutes({
+			...userRouteDeps,
+			getDomainsForDid: async () => ({
+				customDomains: [],
+				wispDomains: [
+					{ domain: 'bunny.wisp.place', rkey: 'site-a' },
+					{ domain: 'zines.wisp.place', rkey: null },
+				],
+			}),
+			siteAddresses: { ...addresses, read: async () => account },
+		})(client as never, COOKIE_SECRET, async () => new Response('{}'))
+		const body = (await responseJson(await app.handle(signedIn('/api/user/domains?fresh=1')))) as {
+			wispDomains: unknown[]
+		}
+		expect(body.wispDomains).toEqual([
+			{ domain: 'bunny.wisp.place', rkey: 'site-a', sitesDefault: false, sitesHost: 'sites.wisp.place' },
+			{ domain: 'zines.wisp.place', rkey: null, sitesDefault: true, sitesHost: 'sites.wisp.place' },
 		])
 	})
 })

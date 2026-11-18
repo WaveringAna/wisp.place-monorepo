@@ -19,6 +19,7 @@ import {
 } from '../lib/public-upload'
 import { publicUploadLifecycle } from '../lib/public-upload-lifecycle'
 import { type RetainedUploadLease, requestBodyAdmission } from '../lib/request-body-admission'
+import { isValidSiteName } from '../lib/site-name'
 import { withSiteUploadLock } from '../lib/site-upload-lock'
 import {
 	createUploadJob,
@@ -31,14 +32,6 @@ import {
 import { requireAuth, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
 
 const logger = createLogger('main-app')
-
-function isValidSiteName(siteName: string): boolean {
-	if (!siteName || typeof siteName !== 'string') return false
-	if (siteName.length < 1 || siteName.length > 512) return false
-	if (siteName === '.' || siteName === '..') return false
-	if (siteName.includes('/') || siteName.includes('\\') || siteName.includes('\0')) return false
-	return /^[a-zA-Z0-9._~:-]+$/.test(siteName)
-}
 
 function earlyWispRequest({ request }: { request: Request }): Response | undefined {
 	return requestBodyAdmission.admit(request)

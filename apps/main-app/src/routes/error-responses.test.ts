@@ -6,7 +6,7 @@ import { clearSessionCache } from '../lib/wisp-auth'
 import { createAuthRoutes } from './auth'
 import { createDomainRoutes, type DomainRouteDeps } from './domain'
 import { createSecretRoutes } from './secret'
-import { siteRoutes } from './site'
+import { createSiteRoutes } from './site'
 import { createWebhookRoutes } from './webhook'
 
 const COOKIE_SECRET = 'test-cookie-secret'
@@ -61,6 +61,8 @@ const domainApp = createDomainRoutes({
 	updateWispDomainSite: fail,
 	waitForSiteCache: fail,
 	hasLivePrivateSite,
+	siteAddresses: { setDefaultClaim: fail },
+	publishAddressesInvalidation: async () => {},
 })({} as never, COOKIE_SECRET)
 
 const authRoutes = createAuthRoutes({
@@ -180,7 +182,10 @@ describe('public error responses', () => {
 	})
 
 	test('does not expose PDS errors from site routes or write them directly to console', async () => {
-		const app = siteRoutes(pdsFailureClient as never, COOKIE_SECRET)
+		const app = createSiteRoutes({ siteAddresses: { setSiteAddress: fail, forgetSite: fail } })(
+			pdsFailureClient as never,
+			COOKIE_SECRET,
+		)
 		const cookie = await signedCookie('did', DID)
 		const consoleLog = spyOn(console, 'log').mockImplementation(() => undefined)
 

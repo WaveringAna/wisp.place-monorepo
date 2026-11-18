@@ -35,6 +35,8 @@ const app = createDomainRoutes({
 	updateWispDomainSite: fail,
 	waitForSiteCache: fail,
 	hasLivePrivateSite: async () => false,
+	siteAddresses: { setDefaultClaim: fail },
+	publishAddressesInvalidation: async () => {},
 })({ restore: async (did: string) => ({ did }) } as never, COOKIE_SECRET)
 
 const verifyAs = async (did: string): Promise<Response> =>
@@ -68,5 +70,16 @@ describe('custom domain ownership', () => {
 		expect((await ask('claimed.example')).status).toBe(404)
 		expect((await ask('verified.example')).status).toBe(200)
 		expect((await ask('sub.wisp.place')).status).toBe(200)
+	})
+
+	test('a sites origin gets a certificate only while its label is claimed', async () => {
+		registrations.set('bunny.wisp.place', { registered: true, type: 'wisp', domain: 'bunny.wisp.place', did: OTHER })
+		registrations.set('shop.example', { registered: true, type: 'custom', domain: 'shop.example', verified: true })
+		const ask = (domain: string) => app.handle(new Request(`http://localhost/api/domain/registered?domain=${domain}`))
+		// The sites origin itself is not a site address, so it gets no certificate of its own.
+		expect((await ask('bunny.sites.wisp.place')).status).toBe(404)
+		expect((await ask('zines.sites.wisp.place')).status).toBe(404)
+		expect((await ask('my-blog--bunny.sites.wisp.place')).status).toBe(200)
+		expect((await ask('my-blog--zines.sites.wisp.place')).status).toBe(404)
 	})
 })
