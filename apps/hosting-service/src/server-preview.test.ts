@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
+import { NO_ADDRESSES } from '@wispplace/constants'
 import { createApp, resolveHostConfig } from './server'
 
 const OWNER_DID = 'did:plc:alice'
@@ -18,6 +19,8 @@ const app = createApp({
 		return new Response('preview body')
 	},
 	serveFromCacheWithRewrite: async () => new Response('unexpected'),
+	serveFromCacheAtAddress: async () => new Response('unexpected'),
+	getSiteAddresses: async () => NO_ADDRESSES,
 	isTakenDown: () => false,
 	metrics: { recordHostingResponse: () => {}, recordHostingNotFound: () => {} },
 	notFoundLog: { record: () => {} },

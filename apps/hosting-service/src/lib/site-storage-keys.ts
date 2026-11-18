@@ -1,5 +1,12 @@
 import type { SiteCache } from '@wispplace/database'
-import { type FileObjects, normalizeFileCids, normalizeFileObjects } from '@wispplace/fs-utils'
+import {
+	type FileObjects,
+	normalizeFileCids,
+	normalizeFileObjects,
+	type RewrittenHtmlPrefix,
+	rewrittenHtmlPrefixOf,
+	SHARED_PATH_REWRITTEN_PREFIX,
+} from '@wispplace/fs-utils'
 
 /** What hosting knows about a site's files: the manifest CIDs and where each body lives in storage. */
 export interface SiteManifest {
@@ -7,8 +14,6 @@ export interface SiteManifest {
 	/** path -> CAS key. A manifest path with no entry has no stored body yet (see resolveStorageKey). */
 	readonly fileObjects: FileObjects | null
 }
-
-const REWRITTEN_PREFIX = '.rewritten/'
 
 /** The manifest file serving reads a site's bodies through, built from its `site_cache` row. */
 export function buildSiteManifest(siteCache: SiteCache): SiteManifest {
@@ -29,11 +34,16 @@ function stripLeadingSlash(path: string): string {
 }
 
 /**
- * Pre-rewritten HTML embeds the site's own path prefix, so it cannot be shared by content and lives
- * per site, under `{did}/{rkey}/.rewritten/{path}`.
+ * Pre-rewritten HTML embeds the base path of one address the site answers at, so it cannot be shared
+ * by content and lives per site, under `{did}/{rkey}/{prefix}{path}`.
  */
-export function rewrittenStorageKey(did: string, rkey: string, path: string): string {
-	return `${did}/${rkey}/${REWRITTEN_PREFIX}${stripLeadingSlash(path)}`
+export function rewrittenStorageKey(
+	did: string,
+	rkey: string,
+	path: string,
+	prefix: RewrittenHtmlPrefix = SHARED_PATH_REWRITTEN_PREFIX,
+): string {
+	return `${did}/${rkey}/${prefix}${stripLeadingSlash(path)}`
 }
 
 /**
@@ -49,7 +59,10 @@ export function resolveStorageKey(
 	fileObjects: FileObjects | null,
 ): string | null {
 	const path = stripLeadingSlash(filePath)
-	if (path.startsWith(REWRITTEN_PREFIX)) return rewrittenStorageKey(did, rkey, path.slice(REWRITTEN_PREFIX.length))
+	const rewrittenPrefix = rewrittenHtmlPrefixOf(path)
+	if (rewrittenPrefix !== null) {
+		return rewrittenStorageKey(did, rkey, path.slice(rewrittenPrefix.length), rewrittenPrefix)
+	}
 	// Own-property only: manifest paths are user data, so "constructor" must not find Object.prototype's.
 	if (fileObjects && Object.getOwnPropertyDescriptor(fileObjects, path) !== undefined) {
 		return fileObjects[path] as string

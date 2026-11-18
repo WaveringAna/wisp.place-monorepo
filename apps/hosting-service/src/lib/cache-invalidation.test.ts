@@ -401,6 +401,28 @@ describe('cache invalidation actions', () => {
 		expect(isSiteUpdating(DID, RKEY)).toBe(true)
 	})
 
+	test("an addresses event drops only that account's cached addresses, never a site's files", async () => {
+		markSiteUpdating(DID, RKEY, 'active-update')
+
+		await applyForTest({ action: 'addresses', did: DID, streamId: '4-0' }, 'replay')
+
+		expect(cacheDeletes).toEqual([['siteAddresses', DID]])
+		expect(cachePrefixDeletes).toEqual([])
+		expect(hotPrefixes).toEqual([])
+		expect(warmPrefixes).toEqual([])
+		expect(htmlWarmupResets).toEqual([])
+		expect(isSiteUpdating(DID, RKEY)).toBe(true)
+		expect(getLastProcessedStreamIdForTests()).toBe('4-0')
+	})
+
+	test('an addresses message parses without an rkey and stays an addresses event', () => {
+		expect(parseCacheInvalidationMessage(JSON.stringify({ action: 'addresses', did: DID }))).toEqual({
+			action: 'addresses',
+			did: DID,
+		})
+		expect(parseCacheInvalidationMessage(JSON.stringify({ action: 'addresses' }))).toBeNull()
+	})
+
 	test('site update purges file tiers and related memory caches', async () => {
 		await applyForTest(siteMessage('update'))
 

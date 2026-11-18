@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { computeCID } from '@wispplace/atproto-utils'
+import { NO_ADDRESSES } from '@wispplace/constants'
 import type { SiteCache } from '@wispplace/database'
 import { casKey } from '@wispplace/fs-utils'
 import { createApp, resolveHostConfig } from '../server'
@@ -119,6 +120,8 @@ const app = createApp({
 	getCustomDomainByHash: async () => null,
 	serveFromCache: serving.serveFromCache,
 	serveFromCacheWithRewrite: serving.serveFromCacheWithRewrite,
+	serveFromCacheAtAddress: serving.serveFromCacheAtAddress,
+	getSiteAddresses: async () => NO_ADDRESSES,
 	isTakenDown,
 	metrics: { recordHostingResponse: () => {}, recordHostingNotFound: () => {} },
 	notFoundLog: { record: () => {} },

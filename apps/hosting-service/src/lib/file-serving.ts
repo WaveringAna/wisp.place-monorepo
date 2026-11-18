@@ -8,7 +8,16 @@ import { computeCID } from '@wispplace/atproto-utils'
 import { shouldCompressMimeType } from '@wispplace/atproto-utils/compression'
 import { BACKFILL_REVALIDATE_REASON, MANIFEST_MISS_REVALIDATE_REASON, MAX_BLOB_SIZE } from '@wispplace/constants'
 import type { SiteCache } from '@wispplace/database'
-import { type FileObjects, hasEmptyPathSegment } from '@wispplace/fs-utils'
+import {
+	type FileObjects,
+	hasEmptyPathSegment,
+	originalOfRewrittenPath,
+	REWRITTEN_HTML_PREFIXES,
+	type RewrittenHtmlPrefix,
+	rewrittenHtmlPrefixOf,
+	SHARED_PATH_REWRITTEN_PREFIX,
+	SITE_ADDRESS_REWRITTEN_PREFIX,
+} from '@wispplace/fs-utils'
 import { isHtmlContent, rewriteHtmlPaths } from '@wispplace/fs-utils/html-rewriter'
 import type { Record as WispSettings } from '@wispplace/lexicons/types/place/wisp/settings'
 import { createLogger } from '@wispplace/observability'
@@ -125,6 +134,8 @@ interface FileServingStrategy {
 	readonly sharedOrigin: boolean
 	readonly adjustSharedPathRedirect: boolean
 	readonly basePath?: string
+	/** Which pre-rewritten HTML copy matches `basePath`. */
+	readonly rewrittenPrefix?: RewrittenHtmlPrefix
 }
 
 const ORIGINAL_FILE_STRATEGY: FileServingStrategy = {
@@ -134,13 +145,17 @@ const ORIGINAL_FILE_STRATEGY: FileServingStrategy = {
 	adjustSharedPathRedirect: false,
 }
 
-function createSharedOriginFileStrategy(basePath: string): FileServingStrategy {
+function createSharedOriginFileStrategy(
+	basePath: string,
+	rewrittenPrefix: RewrittenHtmlPrefix = SHARED_PATH_REWRITTEN_PREFIX,
+): FileServingStrategy {
 	return {
 		fileLookup: 'prefer-pre-rewritten-html',
 		rewriteMissingHtmlOnDemand: true,
 		sharedOrigin: true,
 		adjustSharedPathRedirect: true,
 		basePath,
+		rewrittenPrefix,
 	}
 }
 
@@ -173,13 +188,8 @@ function normalizeFilePath(filePath: string): string {
 	return filePath.startsWith('/') ? filePath.slice(1) : filePath
 }
 
-const REWRITTEN_PATH_PREFIX = '.rewritten/'
-
 function sourceManifestPath(filePath: string): string {
-	const normalizedPath = normalizeFilePath(filePath)
-	return normalizedPath.startsWith(REWRITTEN_PATH_PREFIX)
-		? normalizedPath.slice(REWRITTEN_PATH_PREFIX.length)
-		: normalizedPath
+	return originalOfRewrittenPath(normalizeFilePath(filePath))
 }
 
 function getExpectedSourceCid(fileCids: Record<string, string> | null, filePath: string): string | undefined {
@@ -263,7 +273,7 @@ function directoryPrefix(requestPath: string): string {
 }
 
 function addDirectoryEntry(entries: DirectoryEntryMap, relativePath: string): void {
-	if (!relativePath || relativePath.startsWith('.rewritten/')) return
+	if (!relativePath || rewrittenHtmlPrefixOf(relativePath) !== null) return
 
 	const [name, ...rest] = relativePath.split('/')
 	if (!name || name === '.metadata.json' || name.endsWith('.meta')) return
@@ -744,7 +754,8 @@ function buildStyled404Response(): Response {
 function manifestLookupPaths(filePath: string, strategy: FileServingStrategy): string[] {
 	const originalPath = normalizeFilePath(filePath)
 	if (strategy.fileLookup === 'original') return [originalPath]
-	return orderedUniquePaths([originalPath, `.rewritten/${originalPath}`])
+	// Any copy listed in a legacy manifest still names an original, so a miss there is a repair, not a 404.
+	return orderedUniquePaths([originalPath, ...REWRITTEN_HTML_PREFIXES.map((prefix) => `${prefix}${originalPath}`)])
 }
 
 function manifestMayContainFile(
@@ -1319,7 +1330,7 @@ export function createFileServing(deps: FileServingDependencies) {
 
 		const mimeTypeGuess = lookup(filePath) || 'application/octet-stream'
 		if (strategy.fileLookup === 'prefer-pre-rewritten-html' && isHtmlContent(filePath, mimeTypeGuess)) {
-			const rewrittenPath = `${REWRITTEN_PATH_PREFIX}${filePath}`
+			const rewrittenPath = `${strategy.rewrittenPrefix ?? SHARED_PATH_REWRITTEN_PREFIX}${filePath}`
 			const rewrittenStream = await readStreamCandidate(rewrittenPath, true)
 			if (rewrittenStream.kind === 'stream') return rewrittenStream.file
 			if (rewrittenStream.kind === 'fallback') {
@@ -2056,6 +2067,30 @@ export function createFileServing(deps: FileServingDependencies) {
 	}
 
 	/**
+	 * Serve files for a site address, `<rkey>--<label>.sites.wisp.place/`: the shared-origin rules with
+	 * HTML rewritten for base `/<rkey>/`, read from its own pre-rewritten copy.
+	 */
+	async function serveFromCacheAtAddress(
+		did: string,
+		rkey: string,
+		filePath: string,
+		fullUrl?: string,
+		headers?: Record<string, string>,
+		options?: FileServeRequestOptions,
+	): Promise<Response> {
+		return await serveCachedRequest({
+			did,
+			rkey,
+			filePath,
+			fullUrl,
+			requestHeaders: headers,
+			requestMethod: options?.method,
+			signal: options?.signal,
+			strategy: createSharedOriginFileStrategy('/', SITE_ADDRESS_REWRITTEN_PREFIX),
+		})
+	}
+
+	/**
 	 * Resolve a file for sites.wisp.place paths, including HTML path rewriting.
 	 */
 	async function serveFileInternalWithRewrite(
@@ -2081,7 +2116,13 @@ export function createFileServing(deps: FileServingDependencies) {
 		})
 	}
 
-	return { serveFromCache, serveFileInternal, serveFromCacheWithRewrite, serveFileInternalWithRewrite }
+	return {
+		serveFromCache,
+		serveFileInternal,
+		serveFromCacheWithRewrite,
+		serveFromCacheAtAddress,
+		serveFileInternalWithRewrite,
+	}
 }
 
 export type FileServing = ReturnType<typeof createFileServing>
@@ -2105,5 +2146,10 @@ const fileServing = createFileServing({
 		: undefined,
 })
 
-export const { serveFromCache, serveFileInternal, serveFromCacheWithRewrite, serveFileInternalWithRewrite } =
-	fileServing
+export const {
+	serveFromCache,
+	serveFileInternal,
+	serveFromCacheWithRewrite,
+	serveFromCacheAtAddress,
+	serveFileInternalWithRewrite,
+} = fileServing

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { NO_ADDRESSES } from '@wispplace/constants'
 import type { HostingNotFoundReason, HostingResponseEntry } from '@wispplace/observability'
 import { markRedirectNotFound } from './lib/request-visibility'
 import { createApp, resolveHostConfig } from './server'
@@ -35,6 +36,8 @@ const app = createApp({
 	getCustomDomainByHash: async () => null,
 	serveFromCache: serveSite,
 	serveFromCacheWithRewrite: serveSite,
+	serveFromCacheAtAddress: serveSite,
+	getSiteAddresses: async () => NO_ADDRESSES,
 	isTakenDown: () => false,
 	// Both metrics are export-only, so they are observed where the router hands them over.
 	metrics: {

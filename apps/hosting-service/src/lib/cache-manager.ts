@@ -357,6 +357,7 @@ type CacheNamespace =
 	| 'siteFiles'
 	| 'sourceCidMismatches'
 	| 'supporters'
+	| 'siteAddresses'
 
 // Rough JavaScriptCore costs: a string cell plus header, an object or array
 // with its property storage, and one property or element slot.
@@ -431,4 +432,6 @@ export const cache = new CacheManager<CacheNamespace>({
 	// Whether a DID is a supporter, asked on every subscribeRepos dial to a custom domain; supporters
 	// are added by hand, so minutes of staleness only delay a new one.
 	supporters: { ttl: 10 * 60_000, maxEntries: 5000 },
+	// Where each account's sites answer, read on every site-address request and every shared-path one.
+	siteAddresses: { ttl: INVALIDATION_SAFETY_TTL_MS, maxEntries: 5000 },
 })

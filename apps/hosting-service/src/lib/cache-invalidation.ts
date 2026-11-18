@@ -426,6 +426,9 @@ function siteLogContext(did: string, rkey: string): { did: string; rkey: string 
 }
 
 function invalidationLogContext(parsed: CacheInvalidationMessage): Record<string, string | boolean | undefined> {
+	if (parsed.action === 'addresses') {
+		return { action: parsed.action, did: singleLineLogValue(parsed.did ?? '(missing)') }
+	}
 	if (parsed.action === 'domain') {
 		return {
 			action: parsed.action,
@@ -785,6 +788,13 @@ async function applyCacheInvalidation(
 
 	if (action === 'domain') {
 		applyDomainCacheInvalidation(parsed, dependencies.cache)
+		advanceReplayCursor(source, streamId)
+		return
+	}
+
+	// An account's addresses moved: no site's files changed, so this must never reach the site path below.
+	if (action === 'addresses') {
+		if (did) dependencies.cache.delete('siteAddresses', did)
 		advanceReplayCursor(source, streamId)
 		return
 	}

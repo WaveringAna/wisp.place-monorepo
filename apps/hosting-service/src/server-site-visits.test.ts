@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { NO_ADDRESSES } from '@wispplace/constants'
 import { createApp, resolveHostConfig } from './server'
 
 const ALICE = 'did:plc:abcdefghijklmnopqrstuvwx'
@@ -13,6 +14,8 @@ const app = createApp({
 	serveFromCache: async (_did, _rkey, path) =>
 		new Response(path.includes('missing') ? 'nope' : 'page', { status: path.includes('missing') ? 404 : 200 }),
 	serveFromCacheWithRewrite: async () => new Response('page'),
+	serveFromCacheAtAddress: async () => new Response('page'),
+	getSiteAddresses: async () => NO_ADDRESSES,
 	isTakenDown: () => false,
 	recordSiteVisit: (did, rkey) => visits.push(`${did}/${rkey}`),
 	metrics: { recordHostingResponse: () => {}, recordHostingNotFound: () => {} },

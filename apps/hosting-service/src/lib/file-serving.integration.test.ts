@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { computeCID } from '@wispplace/atproto-utils'
 import { MAX_BLOB_SIZE } from '@wispplace/constants'
-import { casKey } from '@wispplace/fs-utils'
+import { casKey, originalOfRewrittenPath, rewrittenHtmlPrefixOf } from '@wispplace/fs-utils'
 import {
 	applyCacheInvalidationForTests,
 	isSiteUpdating,
@@ -119,9 +119,8 @@ function isTestGzip(data: Uint8Array): boolean {
 // Every manifest path is stored at its own CAS key; the synthetic CID encodes the path, so a key maps
 // back to its path and never depends on the CID a test puts in the manifest. Pre-rewritten HTML keeps
 // its per-site key.
-const REWRITTEN = '.rewritten/'
 function storageKey(path: string, did = DID, rkey = RKEY): string {
-	if (path.startsWith(REWRITTEN)) return `${did}/${rkey}/${path}`
+	if (rewrittenHtmlPrefixOf(path) !== null) return `${did}/${rkey}/${path}`
 	return casKey({ cid: `bafkrei${Buffer.from(path).toString('hex')}`, path })
 }
 
@@ -129,7 +128,7 @@ function manifestPathOfKey(key: string): string {
 	const match = /^cas\/bafkrei([0-9a-f]*)\./.exec(key)
 	if (match) return Buffer.from(match[1] ?? '', 'hex').toString()
 	const relative = key.slice(key.indexOf('/', key.indexOf('/') + 1) + 1)
-	return relative.startsWith(REWRITTEN) ? relative.slice(REWRITTEN.length) : relative
+	return originalOfRewrittenPath(relative)
 }
 
 // Tests that never declare a manifest rely on storage alone ("whatever is stored is addressable"):
@@ -143,7 +142,7 @@ function currentFileCids(): Record<string, string> | null {
 function siteFileObjects(fileCids: Record<string, string>): Record<string, string> {
 	return Object.fromEntries(
 		Object.keys(fileCids)
-			.filter((path) => !path.startsWith(REWRITTEN))
+			.filter((path) => rewrittenHtmlPrefixOf(path) === null)
 			.map((path) => [path, storageKey(path)]),
 	)
 }
@@ -224,52 +223,57 @@ const fakeGzipOperations: GzipOperations = {
 
 let repairAllowance = createRepairAllowance(DEFAULT_REPAIR_ALLOWANCE)
 
-const { serveFileInternal, serveFileInternalWithRewrite, serveFromCache, serveFromCacheWithRewrite } =
-	createFileServing({
-		storage: fakeStorage,
-		addPublicSourceCidIfChecksumMatches: async (key, checksum, sourceCid) => {
-			legacyMetadataHealCalls.push({ key, checksum, sourceCid })
-			if (legacyMetadataHealResult instanceof Error) throw legacyMetadataHealResult
-			return legacyMetadataHealResult
-		},
-		evictPublicCacheKey: async (key) => {
-			evictedPublicCacheKeys.push(key)
-			if (evictPublicCacheKeyFailure) throw evictPublicCacheKeyFailure
-			if (evictPublicCacheKeyGate) {
-				evictPublicCacheKeyStarted?.()
-				evictPublicCacheKeyStarted = null
-				await evictPublicCacheKeyGate
-			}
-		},
-		getSiteCache: async () => {
-			const fileCids = currentFileCids()
-			return fileCids
-				? {
-						did: DID,
-						rkey: RKEY,
-						record_cid: 'record-cid',
-						file_cids: fileCids,
-						file_objects: siteFileObjects(fileCids),
-						cached_at: 0,
-						updated_at: 0,
-						absent_since: siteAbsentSince,
-					}
-				: null
-		},
-		getCachedSettings: async () => null,
-		enqueueRevalidate: async (did, rkey, reason) => {
-			revalidateCalls.push({ did, rkey, reason })
-			return { result: 'enqueued' }
-		},
-		recordStorageMiss: (path) => {
-			recordedStorageMisses.push(path)
-		},
-		isSiteUpdating,
-		triggerSiteHtmlHotCacheWarmup: prewarm.trigger,
-		gzipOperations: fakeGzipOperations,
-		gzipProcessingConcurrency: 2,
-		unknownSiteRepairs: { allow: (client) => repairAllowance.allow(client) },
-	})
+const {
+	serveFileInternal,
+	serveFileInternalWithRewrite,
+	serveFromCache,
+	serveFromCacheWithRewrite,
+	serveFromCacheAtAddress,
+} = createFileServing({
+	storage: fakeStorage,
+	addPublicSourceCidIfChecksumMatches: async (key, checksum, sourceCid) => {
+		legacyMetadataHealCalls.push({ key, checksum, sourceCid })
+		if (legacyMetadataHealResult instanceof Error) throw legacyMetadataHealResult
+		return legacyMetadataHealResult
+	},
+	evictPublicCacheKey: async (key) => {
+		evictedPublicCacheKeys.push(key)
+		if (evictPublicCacheKeyFailure) throw evictPublicCacheKeyFailure
+		if (evictPublicCacheKeyGate) {
+			evictPublicCacheKeyStarted?.()
+			evictPublicCacheKeyStarted = null
+			await evictPublicCacheKeyGate
+		}
+	},
+	getSiteCache: async () => {
+		const fileCids = currentFileCids()
+		return fileCids
+			? {
+					did: DID,
+					rkey: RKEY,
+					record_cid: 'record-cid',
+					file_cids: fileCids,
+					file_objects: siteFileObjects(fileCids),
+					cached_at: 0,
+					updated_at: 0,
+					absent_since: siteAbsentSince,
+				}
+			: null
+	},
+	getCachedSettings: async () => null,
+	enqueueRevalidate: async (did, rkey, reason) => {
+		revalidateCalls.push({ did, rkey, reason })
+		return { result: 'enqueued' }
+	},
+	recordStorageMiss: (path) => {
+		recordedStorageMisses.push(path)
+	},
+	isSiteUpdating,
+	triggerSiteHtmlHotCacheWarmup: prewarm.trigger,
+	gzipOperations: fakeGzipOperations,
+	gzipProcessingConcurrency: 2,
+	unknownSiteRepairs: { allow: (client) => repairAllowance.allow(client) },
+})
 
 const DID = 'did:plc:test'
 const RKEY = 'hydrant-docs'
@@ -827,6 +831,50 @@ describe('shared-origin file-serving strategy', () => {
 		)
 		expect(sharedResponse.status).toBe(301)
 		expect(sharedResponse.headers.get('Location')).toBe('/did/site/new')
+	})
+
+	test('a site address serves its own pre-rewritten copy, never the shared-path one', async () => {
+		storeFile('page.html', '<html>original</html>')
+		storeFile('.rewritten/page.html', '<html>for the shared path</html>')
+		storeFile('.rewritten-rkey/page.html', '<html>for the site address</html>')
+		siteFileCids = { 'page.html': 'page-cid' }
+
+		const response = await serveFromCacheAtAddress(
+			DID,
+			RKEY,
+			'page.html',
+			`https://${RKEY}--bunny.sites.wisp.place/page.html`,
+		)
+
+		expect(await response.text()).toBe('<html>for the site address</html>')
+		expect(storageGetWithMetadataKeys).not.toContain(storageKey('.rewritten/page.html'))
+		expect(revalidateCalls).toEqual([])
+	})
+
+	test('a site address without its copy rewrites for its own base path and asks for the copy', async () => {
+		storeFile('page.html', '<a href="/about">about</a>')
+		storeFile('.rewritten/page.html', `<a href="/${DID}/${RKEY}/about">about</a>`)
+		siteFileCids = { 'page.html': 'page-cid' }
+
+		const response = await serveFromCacheAtAddress(
+			DID,
+			RKEY,
+			'page.html',
+			`https://${RKEY}--bunny.sites.wisp.place/page.html`,
+		)
+
+		expect(await response.text()).toBe('<a href="/about">about</a>')
+		expect(revalidateCalls).toEqual([{ did: DID, rkey: RKEY, reason: 'rewrite-miss:page.html' }])
+	})
+
+	test('a site address adds its base path to relative redirect targets', async () => {
+		siteFileCids = { _redirects: 'redirects-cid' }
+		storeFile('_redirects', '/old /new 301', 'text/plain')
+
+		const response = await serveFromCacheAtAddress(DID, RKEY, 'old', `https://${RKEY}--bunny.sites.wisp.place/old`)
+
+		expect(response.status).toBe(301)
+		expect(response.headers.get('Location')).toBe('/new')
 	})
 
 	test('uses request headers when a shared-origin expected file is missing from storage', async () => {

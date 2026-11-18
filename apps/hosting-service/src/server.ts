@@ -3,7 +3,14 @@
  * Handles routing and request dispatching
  */
 
-import { isPreviewHostname, parsePreviewHostname } from '@wispplace/constants'
+import {
+	type AccountAddresses,
+	canonicalAddressClaim,
+	isPreviewHostname,
+	parsePreviewHostname,
+	parseSiteAddressHost,
+	siteAddressHost,
+} from '@wispplace/constants'
 import { normalizeSitePath } from '@wispplace/fs-utils'
 import {
 	CLIENT_CLOSED_REQUEST_STATUS,
@@ -18,8 +25,13 @@ import { type Context, Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { type CacheInvalidationHealthSnapshot, getCacheInvalidationHealthSnapshot } from './lib/cache-invalidation'
 import { cache } from './lib/cache-manager'
-import { getCustomDomain, getCustomDomainByHash, getWispDomain, isSupporter } from './lib/db'
-import { serveFileInternal, serveFromCache, serveFromCacheWithRewrite } from './lib/file-serving'
+import { getCustomDomain, getCustomDomainByHash, getSiteAddresses, getWispDomain, isSupporter } from './lib/db'
+import {
+	serveFileInternal,
+	serveFromCache,
+	serveFromCacheAtAddress,
+	serveFromCacheWithRewrite,
+} from './lib/file-serving'
 import { takedownResponse } from './lib/moderation'
 import { notFoundLog } from './lib/not-found-log'
 import { privateNotFound, servePrivateSite } from './lib/private-serving'
@@ -114,7 +126,7 @@ export function normalizeConfiguredHostname(value: string | undefined, fallback:
 export type HostingHostConfig = {
 	/** Apex the wisp subdomains are handed out under. */
 	baseHost: string
-	/** `sites.{baseHost}`, where every site is addressed by `{did}/{site}`. */
+	/** `sites.{baseHost}`, where every site is addressed by `{did}/{site}`; `{rkey}--{label}.{sharedSitesHost}` are site addresses. */
 	sharedSitesHost: string
 	/** Apex private sites live on. Separate origin keeps tenant JS and ambient cookies isolated. */
 	privateHost: string
@@ -151,8 +163,11 @@ export type HostingAppDeps = {
 	getWispDomain: DomainLookup
 	getCustomDomain: DomainLookup
 	getCustomDomainByHash: DomainLookup
+	/** The claims, default and pins that decide each of an account's site addresses. */
+	getSiteAddresses: (did: string) => Promise<AccountAddresses>
 	serveFromCache: typeof serveFromCache
 	serveFromCacheWithRewrite: typeof serveFromCacheWithRewrite
+	serveFromCacheAtAddress: typeof serveFromCacheAtAddress
 	/** Whether the moderation labeler has taken this site or its account down. */
 	isTakenDown: (did: string, rkey: string) => boolean
 	/** Note a read of a public site, so background work can favour the sites visited here. */
@@ -370,7 +385,56 @@ function serveSharedSiteFile(
 	)
 }
 
-async function serveSharedSite(deps: HostingAppDeps, c: Context, request: SiteRequest): Promise<Response> {
+/** The public scheme: TLS ends at the proxy, so the URL Bun builds says http. */
+function requestScheme(c: Context, request: SiteRequest): string {
+	const forwarded = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase()
+	return forwarded === 'https' || forwarded === 'http' ? forwarded : request.url.protocol.slice(0, -1)
+}
+
+/** The same request at a site address: `{addressPath}` is the path the site answers at, query kept. */
+function siteAddressRedirect(c: Context, request: SiteRequest, addressHost: string, addressPath: string): Response {
+	const port = request.url.port ? `:${request.url.port}` : ''
+	return c.redirect(`${requestScheme(c, request)}://${addressHost}${port}${addressPath}${request.url.search}`, 308)
+}
+
+type AddressLookup = { kind: 'found'; addresses: AccountAddresses } | { kind: 'failed' }
+
+/** The router's collaborators plus what it builds from them once per app. */
+type Router = HostingAppDeps & {
+	/** `getSiteAddresses` that answers a failure instead of throwing, logging each kind of failure once. */
+	lookupAddresses: (did: string) => Promise<AddressLookup>
+}
+
+function createAddressLookup(getSiteAddresses: HostingAppDeps['getSiteAddresses']): Router['lookupAddresses'] {
+	// A read role without SELECT on site_addresses fails every lookup the same way; one line says so.
+	const loggedKinds = new Set<string>()
+	return async (did) => {
+		try {
+			return { kind: 'found', addresses: await getSiteAddresses(did) }
+		} catch (error) {
+			const code = (error as { code?: unknown }).code
+			const kind = typeof code === 'string' ? code : error instanceof Error ? error.name : 'unknown'
+			if (!loggedKinds.has(kind)) {
+				loggedKinds.add(kind)
+				logger.error('Site address lookup failed', error, { errorKind: kind })
+			}
+			return { kind: 'failed' }
+		}
+	}
+}
+
+/**
+ * The owner's site address for this site, when they hold a claim. Old shared links keep working by
+ * redirecting there; owners without a claim, and anyone whose lookup fails, are served here as before.
+ */
+async function sharedSiteAddressHost(router: Router, did: string, rkey: string): Promise<string | null> {
+	const lookup = await router.lookupAddresses(did)
+	if (lookup.kind === 'failed') return null
+	const canonical = canonicalAddressClaim(lookup.addresses, rkey)
+	return canonical === null ? null : siteAddressHost(canonical, rkey, router.hosts)
+}
+
+async function serveSharedSite(deps: Router, c: Context, request: SiteRequest): Promise<Response> {
 	const sitePath = parseSharedSitePath(request.normalizedPath)
 	if (!sitePath) return sharedSiteErrorResponse(c, 'invalidPathFormat')
 
@@ -379,9 +443,57 @@ async function serveSharedSite(deps: HostingAppDeps, c: Context, request: SiteRe
 
 	const did = await resolveDidCached(sitePath.identifier)
 	if (!did) return sharedSiteErrorResponse(c, 'invalidIdentifier')
+	const addressHost = await sharedSiteAddressHost(deps, did, sitePath.site)
+	if (addressHost !== null) {
+		// The address puts the rkey in the host, so keep only what follows `/{identifier}/{rkey}`.
+		const rest = request.url.pathname.split('/').slice(3).join('/')
+		return siteAddressRedirect(c, request, addressHost, `/${rest}`)
+	}
 	if (needsSharedSiteRootRedirect(request, sitePath))
 		return c.redirect(`${request.url.pathname}/${request.url.search}`, 301)
 	return serveSharedSiteFile(deps, c, sitePath, did)
+}
+
+const SITE_ADDRESS_UNAVAILABLE = 'Site address temporarily unavailable'
+
+/**
+ * `{rkey}--{label}.sites.{baseHost}/{path}`: one of an owner's sites, at its own host. A site answers at
+ * exactly one of its owner's claims; the others redirect there.
+ */
+async function serveSiteAddress(
+	deps: Router,
+	c: Context,
+	request: SiteRequest,
+	{ rkey, label }: { rkey: string; label: string },
+): Promise<Response> {
+	const claim = `${label}.${deps.hosts.baseHost}`
+	const owner = await deps.getWispDomain(claim)
+	if (!owner) return notFound(c, SUBDOMAIN_MISSING)
+
+	const lookup = await deps.lookupAddresses(owner.did)
+	// Without the owner's addresses this host cannot tell its own sites from ones that moved.
+	if (lookup.kind === 'failed') {
+		return c.text(SITE_ADDRESS_UNAVAILABLE, 503, { 'Cache-Control': 'no-store', 'Retry-After': '5' })
+	}
+	const canonical = canonicalAddressClaim(lookup.addresses, rkey)
+	const canonicalHost = canonical === null || canonical === claim ? null : siteAddressHost(canonical, rkey, deps.hosts)
+	if (canonicalHost !== null) return siteAddressRedirect(c, request, canonicalHost, request.url.pathname)
+
+	const filePath = request.normalizedPath
+	if (deps.isTakenDown(owner.did, rkey)) return takedownResponse(c.req.method)
+
+	const headers = extractHeaders(c.req.raw.headers)
+	return trackPublicSiteResponse(
+		c.req.raw,
+		owner.did,
+		rkey,
+		deps.serveFromCacheAtAddress(owner.did, rkey, filePath, c.req.url, headers, {
+			method: c.req.method,
+			signal: c.req.raw.signal,
+		}),
+		request.hostname,
+		deps.recordSiteVisit,
+	)
 }
 
 function privateSiteResponse(
@@ -449,12 +561,14 @@ function logSiteRequest(request: SiteRequest): void {
 	logger.debug(`Request: hostname=${request.hostname} path=${request.publicPath}`)
 }
 
-async function routeSiteRequest(deps: HostingAppDeps, c: Context, request: SiteRequest): Promise<Response> {
+async function routeSiteRequest(deps: Router, c: Context, request: SiteRequest): Promise<Response> {
 	const { sharedSitesHost, previewHost } = deps.hosts
 	logSiteRequest(request)
 	const privateResponse = privateSiteResponse(deps.hosts, c, request)
 	if (privateResponse) return await servePrivateHost(c, privateResponse)
 	if (request.hostname === sharedSitesHost) return await serveSharedSite(deps, c, request)
+	const address = parseSiteAddressHost(request.hostname, sharedSitesHost)
+	if (address !== null) return await serveSiteAddress(deps, c, request, address)
 	if (previewHost && isPreviewHostname(request.hostname, previewHost))
 		return await servePreviewSite(deps, c, request, previewHost)
 	return await servePublicDomain(deps, c, request)
@@ -467,6 +581,7 @@ export function createApp(deps: HostingAppDeps): Hono {
 		logger.warn(`PREVIEW_HOST ${previewHost} is under ${baseHost}; previews will share its cookie scope`)
 	}
 
+	const router: Router = { ...deps, lookupAddresses: createAddressLookup(deps.getSiteAddresses) }
 	const app = new Hono()
 
 	// Never allow cross-origin credentialed reads of private content.
@@ -521,7 +636,7 @@ export function createApp(deps: HostingAppDeps): Hono {
 	app.get('/*', (c) => {
 		const requestResult = parseSiteRequest(c.req.url)
 		if (requestResult.kind !== 'valid') return siteRequestErrorResponse(c, requestResult.kind)
-		return routeSiteRequest(deps, c, requestResult.request)
+		return routeSiteRequest(router, c, requestResult.request)
 	})
 
 	return app
@@ -538,8 +653,10 @@ export default createApp({
 	getWispDomain,
 	getCustomDomain,
 	getCustomDomainByHash,
+	getSiteAddresses,
 	serveFromCache,
 	serveFromCacheWithRewrite,
+	serveFromCacheAtAddress,
 	isTakenDown: takedowns.isTakenDown,
 	recordSiteVisit: siteVisits.record,
 	metrics: metricsCollector,

@@ -1,3 +1,4 @@
+import { type AccountAddresses, type AccountAddressRow, accountAddressesFromRows } from '@wispplace/constants'
 import type { CustomDomainLookup, DomainLookup, SiteCache, SiteSettingsCache } from '@wispplace/database'
 import { type HostingDbReadRetryOutcome, metricsCollector } from '@wispplace/observability'
 import postgres from 'postgres'
@@ -12,7 +13,10 @@ export type HostingSql = <T extends readonly (object | undefined)[]>(
 
 export type HostingDbDeps = {
 	sql: HostingSql
-	cache: Pick<CacheManager<'domains' | 'customDomains' | 'settings' | 'siteCache' | 'supporters'>, 'getOrFetch'>
+	cache: Pick<
+		CacheManager<'domains' | 'customDomains' | 'settings' | 'siteCache' | 'supporters' | 'siteAddresses'>,
+		'getOrFetch'
+	>
 	onReadRetry?: (outcome: HostingDbReadRetryOutcome) => void
 }
 
@@ -130,6 +134,22 @@ export function createHostingDb({ sql, cache, onReadRetry }: HostingDbDeps) {
     `
 	}
 
+	/**
+	 * Every claim, default and pin that decides where an account's sites live. Main-app publishes an
+	 * `addresses` invalidation when any of them change; the namespace TTL bounds a lost one.
+	 */
+	async function getSiteAddresses(did: string): Promise<AccountAddresses> {
+		return cache.getOrFetch('siteAddresses', did, async () => {
+			const rows = await read<AccountAddressRow[]>`
+        SELECT d.domain, d.sites_default, d.created_at, a.rkey AS pinned_rkey
+        FROM domains d
+        LEFT JOIN site_addresses a ON a.domain = d.domain AND a.did = d.did
+        WHERE d.did = ${did}
+      `
+			return accountAddressesFromRows(rows)
+		})
+	}
+
 	/** Cached, positive and negative alike: anyone can ask about any custom domain's owner. */
 	async function isSupporter(did: string): Promise<boolean> {
 		return cache.getOrFetch('supporters', did, async () => {
@@ -170,6 +190,7 @@ export function createHostingDb({ sql, cache, onReadRetry }: HostingDbDeps) {
 		listSiteCachePage,
 		loadActiveTakedowns,
 		isSupporter,
+		getSiteAddresses,
 	}
 }
 
@@ -194,6 +215,7 @@ export const {
 	listSiteCachePage,
 	loadActiveTakedowns,
 	isSupporter,
+	getSiteAddresses,
 } = createHostingDb({ sql, cache, onReadRetry: metricsCollector.recordHostingDbReadRetry })
 
 export interface ClosableDatabasePool {

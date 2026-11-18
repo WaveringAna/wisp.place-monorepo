@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { NO_ADDRESSES } from '@wispplace/constants'
 import {
 	createSubscribeRepos,
 	parseEventLog,
@@ -87,6 +88,8 @@ function start(options: Partial<SubscribeReposDeps> = {}) {
 		getCustomDomainByHash: async () => null,
 		serveFromCache: serveSite,
 		serveFromCacheWithRewrite: serveSite,
+		serveFromCacheAtAddress: serveSite,
+		getSiteAddresses: async () => NO_ADDRESSES,
 		isTakenDown: () => false,
 		metrics: { recordHostingResponse: () => {}, recordHostingNotFound: () => {} },
 		notFoundLog: { record: () => {} },

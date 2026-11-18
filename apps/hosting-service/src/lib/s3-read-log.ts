@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
+import { REWRITTEN_HTML_PREFIXES } from '@wispplace/fs-utils'
 import { createLogger } from '@wispplace/observability'
 import type { S3Request } from '@wispplace/tiered-storage'
 
 /**
  * One log line per S3 GetObject, so repeat cold reads of the same object on an
  * edge can be counted. Keys are shared CAS bodies (`cas/<hash>`) or pre-rewritten
- * HTML under `<did>/<rkey>/.rewritten/<path>`; logs never carry site file
+ * HTML under `<did>/<rkey>/.rewritten/<path>` or `.rewritten-rkey/<path>`; logs never carry site file
  * paths, so the line names the key by a short hash and its kind only.
  */
 export type S3ReadLine = {
@@ -19,7 +20,7 @@ export type S3ReadLine = {
 const logger = createLogger('hosting-service')
 
 function keyKind(key: string): S3ReadLine['keyKind'] {
-	if (key.includes('/.rewritten/')) return 'rewritten'
+	if (REWRITTEN_HTML_PREFIXES.some((prefix) => key.includes(`/${prefix}`))) return 'rewritten'
 	return /(^|\/)cas\//.test(key) ? 'cas' : 'other'
 }
 
