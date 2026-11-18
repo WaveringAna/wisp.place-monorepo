@@ -49,7 +49,9 @@ Returns all domains (wisp subdomains and custom domains) owned by the authentica
       "kind": "wisp",
       "status": "verified",
       "verified": true,
-      "siteRkey": "my-site"
+      "siteRkey": "my-site",
+      "sitesDefault": true,
+      "sitesHost": "alice.sites.wisp.place"
     },
     {
       "domain": "example.com",
@@ -62,7 +64,32 @@ Returns all domains (wisp subdomains and custom domains) owned by the authentica
 }
 ```
 
+Wisp subdomains also carry `sitesHost`, the sites origin the claim names, and `sitesDefault`, true for
+the one claim the caller's sites live under unless they chose another (see `setDefault`).
+
 **Errors:** `AuthenticationRequired`
+
+---
+
+### `place.wisp.v2.domain.setDefault` — procedure 🔒
+
+Makes one of the caller's wisp subdomains the default address for their sites. Every site that has
+not chosen a subdomain of its own (`site.setAddress`) moves to it, and its previous address redirects.
+Without an explicit default, the oldest claim is the default.
+
+**Input:**
+
+| Field | Type | Required |
+|---|---|---|
+| `domain` | `string` | ✅ |
+
+**Response:**
+
+```json
+{ "domain": "alice.wisp.place", "sitesHost": "alice.sites.wisp.place" }
+```
+
+**Errors:** `AuthenticationRequired`, `InvalidDomain`, `NotFound`
 
 ---
 
@@ -167,7 +194,9 @@ Deletes a domain (wisp subdomain or custom domain) owned by the authenticated DI
 
 ### `place.wisp.v2.site.getList` — query 🔒
 
-Returns all sites owned by the authenticated DID, with their mapped domains.
+Returns all sites owned by the authenticated DID, with their mapped domains and, when the caller holds a
+wisp subdomain, the `address` each site answers at. Without one, sites are served at
+`sites.wisp.place/<did>/<siteRkey>/` only and `address` is absent.
 
 **Response:**
 
@@ -181,13 +210,53 @@ Returns all sites owned by the authenticated DID, with their mapped domains.
       "updatedAt": "2024-01-15T10:30:00.000Z",
       "domains": [
         { "domain": "alice.wisp.place", "kind": "wisp", "status": "verified", "verified": true }
-      ]
+      ],
+      "address": {
+        "siteRkey": "my-site",
+        "domain": "alice.wisp.place",
+        "url": "https://my-site--alice.sites.wisp.place/",
+        "pinned": false
+      }
     }
   ]
 }
 ```
 
+`pinned` is false while the site follows the account's default subdomain.
+
 **Errors:** `AuthenticationRequired`
+
+---
+
+### `place.wisp.v2.site.setAddress` — procedure 🔒
+
+Chooses which of the caller's wisp subdomains a site answers at, `<siteRkey>--<label>.sites.wisp.place/`.
+The caller's other subdomains and the shared `sites.wisp.place/<did>/<siteRkey>/` path redirect (308)
+there. Omit `domain` to let the site follow the account's default again. The site does not have to be
+cached yet, so this can follow a deploy straight away.
+
+**Input:**
+
+| Field | Type | Required |
+|---|---|---|
+| `siteRkey` | `string` | ✅ |
+| `domain` | `string` | |
+
+**Response:**
+
+```json
+{
+  "siteRkey": "my-site",
+  "address": {
+    "siteRkey": "my-site",
+    "domain": "alice.wisp.place",
+    "url": "https://my-site--alice.sites.wisp.place/",
+    "pinned": true
+  }
+}
+```
+
+**Errors:** `AuthenticationRequired`, `InvalidRequest`, `InvalidDomain`, `NotFound`
 
 ---
 

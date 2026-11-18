@@ -32,6 +32,14 @@ The hosting service is a read-only CDN built with Hono. It resolves sites from t
 
 It subscribes to Redis pub/sub for invalidation events from the firehose service. On invalidation, it evicts affected entries from hot and warm tiers so the next request fetches fresh content.
 
+### Site Addresses
+
+Every wisp subdomain an account claims (`alice.wisp.place`) also names an origin for that account's sites, `alice.sites.wisp.place`, and each site answers at its rkey joined to that label by `--`: `my-blog--alice.sites.wisp.place/`. One account's sites never share an origin with another account's, so one person's site cannot read another person's cookies.
+
+A site has exactly one canonical address: the claim its owner pinned it to, else the account's default claim, else the account's oldest claim. Requests to the owner's other claims return a 308 to the canonical address, keeping the path and query. On the shared host, `sites.wisp.place/{did-or-handle}/{rkey}/...` returns a 308 to the canonical address when the owner holds a claim; owners without one, and any `place.wisp.fs` record from anyone, keep being served on the shared host.
+
+The hosting service reads an account's claims, default and pins from `domains` and `site_addresses`, and caches them per DID. If that lookup fails, a site address answers 503 rather than guessing, and the shared host serves as it would without an address.
+
 ## Tiered Storage
 
 `@wispplace/tiered-storage` implements a three-tier cascading cache:
@@ -81,8 +89,9 @@ file CIDs in the database.
 
 This is what makes previews and redeploys cheap. Updating a site, or publishing a second site from the same
 files, fetches nothing from the PDS for files that are already stored, and stores nothing twice. Per-site
-state is only the mapping and the pre-rewritten HTML (`{did}/{rkey}/.rewritten/...`), which embeds the site's
-own path prefix.
+state is only the mapping and the pre-rewritten HTML, one copy per address the site answers at, each embedding
+that address's path prefix: `{did}/{rkey}/.rewritten/...` for the shared host (base `/{did}/{rkey}/`) and
+`{did}/{rkey}/.rewritten-rkey/...` for site addresses (base `/{rkey}/`).
 
 Because a body's key contains its CID, bodies are immutable: a site update never has to invalidate one.
 A garbage collector deletes a body only when no site references it and it has been unreferenced for a grace
@@ -102,6 +111,8 @@ Firehose                            Hosting
      │  2. Publish invalidation        │  2. Evict from warm tier
      │                                 │  3. Next request fetches fresh
 ```
+
+Main-app publishes one more event on the same channel: `addresses`, naming a DID whose claims, default claim or site pins changed. The hosting service drops its cached addresses for that DID and touches no site files.
 
 Without Redis the hosting service still works with bounded TTL-based expiry. A cache miss still returns a bounded 503 while the durable revalidation worker repairs it.
 
