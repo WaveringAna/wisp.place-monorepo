@@ -36,6 +36,12 @@ pub struct DomainSummary<S: BosStr = DefaultStr> {
     pub last_checked_at: Option<Datetime>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub site_rkey: Option<RecordKey<Rkey<S>>>,
+    /// Wisp subdomains only: whether this is the default address for the caller's sites.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sites_default: Option<bool>,
+    /// Wisp subdomains only: the sites origin it names, such as bunny.sites.wisp.place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sites_host: Option<S>,
     pub status: DomainSummaryStatus<S>,
     pub verified: bool,
     #[serde(
@@ -448,6 +454,8 @@ pub struct DomainSummaryBuilder<
         Option<DomainSummaryKind<S>>,
         Option<Datetime>,
         Option<RecordKey<Rkey<S>>>,
+        Option<bool>,
+        Option<S>,
         Option<DomainSummaryStatus<S>>,
         Option<bool>,
     ),
@@ -473,7 +481,7 @@ impl DomainSummaryBuilder<domain_summary_state::Empty, DefaultStr> {
     pub fn new() -> Self {
         DomainSummaryBuilder {
             _state: PhantomData,
-            _fields: (None, None, None, None, None, None),
+            _fields: (None, None, None, None, None, None, None, None),
             _type: PhantomData,
         }
     }
@@ -484,7 +492,7 @@ impl<S: BosStr> DomainSummaryBuilder<domain_summary_state::Empty, S> {
     pub fn builder() -> Self {
         DomainSummaryBuilder {
             _state: PhantomData,
-            _fields: (None, None, None, None, None, None),
+            _fields: (None, None, None, None, None, None, None, None),
             _type: PhantomData,
         }
     }
@@ -554,6 +562,32 @@ impl<St: domain_summary_state::State, S: BosStr> DomainSummaryBuilder<St, S> {
     }
 }
 
+impl<St: domain_summary_state::State, S: BosStr> DomainSummaryBuilder<St, S> {
+    /// Set the `sitesDefault` field (optional)
+    pub fn sites_default(mut self, value: impl Into<Option<bool>>) -> Self {
+        self._fields.4 = value.into();
+        self
+    }
+    /// Set the `sitesDefault` field to an Option value (optional)
+    pub fn maybe_sites_default(mut self, value: Option<bool>) -> Self {
+        self._fields.4 = value;
+        self
+    }
+}
+
+impl<St: domain_summary_state::State, S: BosStr> DomainSummaryBuilder<St, S> {
+    /// Set the `sitesHost` field (optional)
+    pub fn sites_host(mut self, value: impl Into<Option<S>>) -> Self {
+        self._fields.5 = value.into();
+        self
+    }
+    /// Set the `sitesHost` field to an Option value (optional)
+    pub fn maybe_sites_host(mut self, value: Option<S>) -> Self {
+        self._fields.5 = value;
+        self
+    }
+}
+
 impl<St, S: BosStr> DomainSummaryBuilder<St, S>
 where
     St: domain_summary_state::State,
@@ -564,7 +598,7 @@ where
         mut self,
         value: impl Into<DomainSummaryStatus<S>>,
     ) -> DomainSummaryBuilder<domain_summary_state::SetStatus<St>, S> {
-        self._fields.4 = Option::Some(value.into());
+        self._fields.6 = Option::Some(value.into());
         DomainSummaryBuilder {
             _state: PhantomData,
             _fields: self._fields,
@@ -583,7 +617,7 @@ where
         mut self,
         value: impl Into<bool>,
     ) -> DomainSummaryBuilder<domain_summary_state::SetVerified<St>, S> {
-        self._fields.5 = Option::Some(value.into());
+        self._fields.7 = Option::Some(value.into());
         DomainSummaryBuilder {
             _state: PhantomData,
             _fields: self._fields,
@@ -607,8 +641,10 @@ where
             kind: self._fields.1.unwrap(),
             last_checked_at: self._fields.2,
             site_rkey: self._fields.3,
-            status: self._fields.4.unwrap(),
-            verified: self._fields.5.unwrap(),
+            sites_default: self._fields.4,
+            sites_host: self._fields.5,
+            status: self._fields.6.unwrap(),
+            verified: self._fields.7.unwrap(),
             extra_data: Default::default(),
         }
     }
@@ -622,8 +658,10 @@ where
             kind: self._fields.1.unwrap(),
             last_checked_at: self._fields.2,
             site_rkey: self._fields.3,
-            status: self._fields.4.unwrap(),
-            verified: self._fields.5.unwrap(),
+            sites_default: self._fields.4,
+            sites_host: self._fields.5,
+            status: self._fields.6.unwrap(),
+            verified: self._fields.7.unwrap(),
             extra_data: Some(extra_data),
         }
     }
@@ -678,6 +716,23 @@ fn lexicon_doc_place_wisp_v2_domain_getList() -> LexiconDoc<'static> {
                             SmolStr::new_static("siteRkey"),
                             LexObjectProperty::String(LexString {
                                 format: Some(LexStringFormat::RecordKey),
+                                ..Default::default()
+                            }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("sitesDefault"),
+                            LexObjectProperty::Boolean(LexBoolean {
+                                ..Default::default()
+                            }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("sitesHost"),
+                            LexObjectProperty::String(LexString {
+                                description: Some(
+                                    CowStr::new_static(
+                                        "Wisp subdomains only: the sites origin it names, such as bunny.sites.wisp.place.",
+                                    ),
+                                ),
                                 ..Default::default()
                             }),
                         );

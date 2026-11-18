@@ -7,3 +7,4 @@
 pub mod delete;
 pub mod get_domains;
 pub mod get_list;
+pub mod set_address;

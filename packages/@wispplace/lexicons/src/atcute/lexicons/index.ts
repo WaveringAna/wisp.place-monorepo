@@ -7,6 +7,7 @@ export * as PlaceWispV2DomainClaimSubdomain from "./types/place/wisp/v2/domain/c
 export * as PlaceWispV2DomainDelete from "./types/place/wisp/v2/domain/delete.js";
 export * as PlaceWispV2DomainGetList from "./types/place/wisp/v2/domain/getList.js";
 export * as PlaceWispV2DomainGetStatus from "./types/place/wisp/v2/domain/getStatus.js";
+export * as PlaceWispV2DomainSetDefault from "./types/place/wisp/v2/domain/setDefault.js";
 export * as PlaceWispV2DomainVerify from "./types/place/wisp/v2/domain/verify.js";
 export * as PlaceWispV2Domains from "./types/place/wisp/v2/domains.js";
 export * as PlaceWispV2PrivateSiteCreate from "./types/place/wisp/v2/privateSite/create.js";
@@ -22,4 +23,5 @@ export * as PlaceWispV2SecretRotate from "./types/place/wisp/v2/secret/rotate.js
 export * as PlaceWispV2SiteDelete from "./types/place/wisp/v2/site/delete.js";
 export * as PlaceWispV2SiteGetDomains from "./types/place/wisp/v2/site/getDomains.js";
 export * as PlaceWispV2SiteGetList from "./types/place/wisp/v2/site/getList.js";
+export * as PlaceWispV2SiteSetAddress from "./types/place/wisp/v2/site/setAddress.js";
 export * as PlaceWispV2Wh from "./types/place/wisp/v2/wh.js";

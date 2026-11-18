@@ -16,6 +16,7 @@ import * as PlaceWispV2DomainClaim from './types/place/wisp/v2/domain/claim.js'
 import * as PlaceWispV2DomainDelete from './types/place/wisp/v2/domain/delete.js'
 import * as PlaceWispV2DomainGetList from './types/place/wisp/v2/domain/getList.js'
 import * as PlaceWispV2DomainGetStatus from './types/place/wisp/v2/domain/getStatus.js'
+import * as PlaceWispV2DomainSetDefault from './types/place/wisp/v2/domain/setDefault.js'
 import * as PlaceWispV2DomainVerify from './types/place/wisp/v2/domain/verify.js'
 import * as PlaceWispV2PrivateSiteCreateShare from './types/place/wisp/v2/privateSite/createShare.js'
 import * as PlaceWispV2PrivateSiteCreate from './types/place/wisp/v2/privateSite/create.js'
@@ -30,6 +31,7 @@ import * as PlaceWispV2SecretRotate from './types/place/wisp/v2/secret/rotate.js
 import * as PlaceWispV2SiteDelete from './types/place/wisp/v2/site/delete.js'
 import * as PlaceWispV2SiteGetDomains from './types/place/wisp/v2/site/getDomains.js'
 import * as PlaceWispV2SiteGetList from './types/place/wisp/v2/site/getList.js'
+import * as PlaceWispV2SiteSetAddress from './types/place/wisp/v2/site/setAddress.js'
 
 export function createServer(options?: XrpcOptions): Server {
   return new Server(options)
@@ -157,6 +159,18 @@ export class PlaceWispV2DomainNS {
     >,
   ) {
     const nsid = 'place.wisp.v2.domain.getStatus' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
+  }
+
+  setDefault<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2DomainSetDefault.QueryParams,
+      PlaceWispV2DomainSetDefault.HandlerInput,
+      PlaceWispV2DomainSetDefault.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.domain.setDefault' // @ts-ignore
     return this._server.xrpc.method(nsid, cfg)
   }
 
@@ -349,6 +363,18 @@ export class PlaceWispV2SiteNS {
     >,
   ) {
     const nsid = 'place.wisp.v2.site.getList' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
+  }
+
+  setAddress<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2SiteSetAddress.QueryParams,
+      PlaceWispV2SiteSetAddress.HandlerInput,
+      PlaceWispV2SiteSetAddress.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.site.setAddress' // @ts-ignore
     return this._server.xrpc.method(nsid, cfg)
   }
 }

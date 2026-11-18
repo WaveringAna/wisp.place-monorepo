@@ -372,6 +372,16 @@ export const schemaDict = {
             type: 'string',
             format: 'datetime',
           },
+          sitesDefault: {
+            type: 'boolean',
+            description:
+              "Wisp subdomains only: whether this is the default address for the caller's sites.",
+          },
+          sitesHost: {
+            type: 'string',
+            description:
+              'Wisp subdomains only: the sites origin it names, such as bunny.sites.wisp.place.',
+          },
         },
       },
     },
@@ -435,6 +445,64 @@ export const schemaDict = {
             },
           },
         },
+      },
+    },
+  },
+  PlaceWispV2DomainSetDefault: {
+    lexicon: 1,
+    id: 'place.wisp.v2.domain.setDefault',
+    defs: {
+      main: {
+        type: 'procedure',
+        description:
+          "Make one of the caller's wisp subdomains the default address for their sites. Sites that have not chosen a subdomain of their own move to it; their previous address redirects.",
+        input: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['domain'],
+            properties: {
+              domain: {
+                type: 'string',
+                minLength: 3,
+                maxLength: 253,
+                description:
+                  'A wisp subdomain the caller holds, such as bunny.wisp.place.',
+              },
+            },
+          },
+        },
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['domain', 'sitesHost'],
+            properties: {
+              domain: {
+                type: 'string',
+              },
+              sitesHost: {
+                type: 'string',
+                description:
+                  'The sites origin of the default subdomain, such as bunny.sites.wisp.place.',
+              },
+            },
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+          {
+            name: 'InvalidRequest',
+          },
+          {
+            name: 'InvalidDomain',
+          },
+          {
+            name: 'NotFound',
+          },
+        ],
       },
     },
   },
@@ -1686,6 +1754,38 @@ export const schemaDict = {
               ref: 'lex:place.wisp.v2.site.getList#siteDomain',
             },
           },
+          address: {
+            type: 'ref',
+            ref: 'lex:place.wisp.v2.site.getList#siteAddress',
+            description:
+              'Where the site answers on a wisp subdomain. Absent when the caller holds no wisp subdomain; the site is then served at sites.<base host>/<did>/<siteRkey>/ only.',
+          },
+        },
+      },
+      siteAddress: {
+        type: 'object',
+        required: ['siteRkey', 'domain', 'url', 'pinned'],
+        properties: {
+          siteRkey: {
+            type: 'string',
+            format: 'record-key',
+          },
+          domain: {
+            type: 'string',
+            description:
+              'The wisp subdomain the site answers under, such as bunny.wisp.place.',
+          },
+          url: {
+            type: 'string',
+            format: 'uri',
+            description:
+              "The site's canonical URL, such as https://my-blog--bunny.sites.wisp.place/.",
+          },
+          pinned: {
+            type: 'boolean',
+            description:
+              'True when the site chose this subdomain itself; false when it follows the account default.',
+          },
         },
       },
       siteDomain: {
@@ -1709,6 +1809,74 @@ export const schemaDict = {
             type: 'boolean',
           },
         },
+      },
+    },
+  },
+  PlaceWispV2SiteSetAddress: {
+    lexicon: 1,
+    id: 'place.wisp.v2.site.setAddress',
+    defs: {
+      main: {
+        type: 'procedure',
+        description:
+          "Choose which of the caller's wisp subdomains a site answers at (<siteRkey>--<label>.sites.<base host>/). Every other subdomain of the caller, and the shared sites host path, redirect there.",
+        input: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['siteRkey'],
+            properties: {
+              siteRkey: {
+                type: 'string',
+                format: 'record-key',
+                description:
+                  "The caller's place.wisp.fs record key. The site does not have to be cached yet.",
+              },
+              domain: {
+                type: 'string',
+                minLength: 3,
+                maxLength: 253,
+                description:
+                  "A wisp subdomain the caller holds, such as bunny.wisp.place. Omit to follow the account's default subdomain.",
+              },
+            },
+          },
+        },
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['siteRkey'],
+            properties: {
+              siteRkey: {
+                type: 'string',
+                format: 'record-key',
+              },
+              address: {
+                type: 'ref',
+                ref: 'lex:place.wisp.v2.site.getList#siteAddress',
+                description:
+                  'Where the site now answers. Absent only when the domain was omitted and the caller holds no wisp subdomain.',
+              },
+            },
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+          {
+            name: 'InvalidRequest',
+          },
+          {
+            name: 'InvalidDomain',
+          },
+          {
+            name: 'NotFound',
+            description:
+              'The domain is not a wisp subdomain held by the caller.',
+          },
+        ],
       },
     },
   },
@@ -1948,6 +2116,7 @@ export const ids = {
   PlaceWispV2DomainDelete: 'place.wisp.v2.domain.delete',
   PlaceWispV2DomainGetList: 'place.wisp.v2.domain.getList',
   PlaceWispV2DomainGetStatus: 'place.wisp.v2.domain.getStatus',
+  PlaceWispV2DomainSetDefault: 'place.wisp.v2.domain.setDefault',
   PlaceWispV2DomainVerify: 'place.wisp.v2.domain.verify',
   PlaceWispV2Domains: 'place.wisp.v2.domains',
   PlaceWispFs: 'place.wisp.fs',
@@ -1965,6 +2134,7 @@ export const ids = {
   PlaceWispV2SiteDelete: 'place.wisp.v2.site.delete',
   PlaceWispV2SiteGetDomains: 'place.wisp.v2.site.getDomains',
   PlaceWispV2SiteGetList: 'place.wisp.v2.site.getList',
+  PlaceWispV2SiteSetAddress: 'place.wisp.v2.site.setAddress',
   PlaceWispSubfs: 'place.wisp.subfs',
   PlaceWispV2Wh: 'place.wisp.v2.wh',
 } as const

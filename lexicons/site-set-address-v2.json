@@ -1,0 +1,57 @@
+{
+  "lexicon": 1,
+  "id": "place.wisp.v2.site.setAddress",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Choose which of the caller's wisp subdomains a site answers at (<siteRkey>--<label>.sites.<base host>/). Every other subdomain of the caller, and the shared sites host path, redirect there.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["siteRkey"],
+          "properties": {
+            "siteRkey": {
+              "type": "string",
+              "format": "record-key",
+              "description": "The caller's place.wisp.fs record key. The site does not have to be cached yet."
+            },
+            "domain": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 253,
+              "description": "A wisp subdomain the caller holds, such as bunny.wisp.place. Omit to follow the account's default subdomain."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["siteRkey"],
+          "properties": {
+            "siteRkey": {
+              "type": "string",
+              "format": "record-key"
+            },
+            "address": {
+              "type": "ref",
+              "ref": "place.wisp.v2.site.getList#siteAddress",
+              "description": "Where the site now answers. Absent only when the domain was omitted and the caller holds no wisp subdomain."
+            }
+          }
+        }
+      },
+      "errors": [
+        { "name": "AuthenticationRequired" },
+        { "name": "InvalidRequest" },
+        { "name": "InvalidDomain" },
+        {
+          "name": "NotFound",
+          "description": "The domain is not a wisp subdomain held by the caller."
+        }
+      ]
+    }
+  }
+}

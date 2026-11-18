@@ -44,6 +44,7 @@ export interface SiteSummary {
   createdAt?: string
   updatedAt?: string
   domains: SiteDomain[]
+  address?: SiteAddress
 }
 
 const hashSiteSummary = 'siteSummary'
@@ -54,6 +55,27 @@ export function isSiteSummary<V>(v: V) {
 
 export function validateSiteSummary<V>(v: V) {
   return validate<SiteSummary & V>(v, id, hashSiteSummary)
+}
+
+export interface SiteAddress {
+  $type?: 'place.wisp.v2.site.getList#siteAddress'
+  siteRkey: string
+  /** The wisp subdomain the site answers under, such as bunny.wisp.place. */
+  domain: string
+  /** The site's canonical URL, such as https://bunny.sites.wisp.place/my-blog/. */
+  url: string
+  /** True when the site chose this subdomain itself; false when it follows the account default. */
+  pinned: boolean
+}
+
+const hashSiteAddress = 'siteAddress'
+
+export function isSiteAddress<V>(v: V) {
+  return is$typed(v, id, hashSiteAddress)
+}
+
+export function validateSiteAddress<V>(v: V) {
+  return validate<SiteAddress & V>(v, id, hashSiteAddress)
 }
 
 export interface SiteDomain {

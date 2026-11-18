@@ -13,6 +13,24 @@ const _mainSchema = /*#__PURE__*/ v.query("place.wisp.v2.site.getList", {
     }),
   },
 });
+const _siteAddressSchema = /*#__PURE__*/ v.object({
+  $type: /*#__PURE__*/ v.optional(
+    /*#__PURE__*/ v.literal("place.wisp.v2.site.getList#siteAddress"),
+  ),
+  /**
+   * The wisp subdomain the site answers under, such as bunny.wisp.place.
+   */
+  domain: /*#__PURE__*/ v.string(),
+  /**
+   * True when the site chose this subdomain itself; false when it follows the account default.
+   */
+  pinned: /*#__PURE__*/ v.boolean(),
+  siteRkey: /*#__PURE__*/ v.recordKeyString(),
+  /**
+   * The site's canonical URL, such as https://my-blog--bunny.sites.wisp.place/.
+   */
+  url: /*#__PURE__*/ v.genericUriString(),
+});
 const _siteDomainSchema = /*#__PURE__*/ v.object({
   $type: /*#__PURE__*/ v.optional(
     /*#__PURE__*/ v.literal("place.wisp.v2.site.getList#siteDomain"),
@@ -32,6 +50,12 @@ const _siteSummarySchema = /*#__PURE__*/ v.object({
   $type: /*#__PURE__*/ v.optional(
     /*#__PURE__*/ v.literal("place.wisp.v2.site.getList#siteSummary"),
   ),
+  /**
+   * Where the site answers on a wisp subdomain. Absent when the caller holds no wisp subdomain; the site is then served at sites.<base host>/<did>/<siteRkey>/ only.
+   */
+  get address() {
+    return /*#__PURE__*/ v.optional(siteAddressSchema);
+  },
   createdAt: /*#__PURE__*/ v.optional(/*#__PURE__*/ v.datetimeString()),
   /**
    * @maxLength 200
@@ -49,17 +73,21 @@ const _siteSummarySchema = /*#__PURE__*/ v.object({
 });
 
 type main$schematype = typeof _mainSchema;
+type siteAddress$schematype = typeof _siteAddressSchema;
 type siteDomain$schematype = typeof _siteDomainSchema;
 type siteSummary$schematype = typeof _siteSummarySchema;
 
 export interface mainSchema extends main$schematype {}
+export interface siteAddressSchema extends siteAddress$schematype {}
 export interface siteDomainSchema extends siteDomain$schematype {}
 export interface siteSummarySchema extends siteSummary$schematype {}
 
 export const mainSchema = _mainSchema as mainSchema;
+export const siteAddressSchema = _siteAddressSchema as siteAddressSchema;
 export const siteDomainSchema = _siteDomainSchema as siteDomainSchema;
 export const siteSummarySchema = _siteSummarySchema as siteSummarySchema;
 
+export interface SiteAddress extends v.InferInput<typeof siteAddressSchema> {}
 export interface SiteDomain extends v.InferInput<typeof siteDomainSchema> {}
 export interface SiteSummary extends v.InferInput<typeof siteSummarySchema> {}
 

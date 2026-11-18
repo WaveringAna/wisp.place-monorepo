@@ -16,6 +16,14 @@ const _domainSummarySchema = /*#__PURE__*/ v.object({
   kind: /*#__PURE__*/ v.literalEnum(["custom", "wisp"]),
   lastCheckedAt: /*#__PURE__*/ v.optional(/*#__PURE__*/ v.datetimeString()),
   siteRkey: /*#__PURE__*/ v.optional(/*#__PURE__*/ v.recordKeyString()),
+  /**
+   * Wisp subdomains only: whether this is the default address for the caller's sites.
+   */
+  sitesDefault: /*#__PURE__*/ v.optional(/*#__PURE__*/ v.boolean()),
+  /**
+   * Wisp subdomains only: the sites origin it names, such as bunny.sites.wisp.place.
+   */
+  sitesHost: /*#__PURE__*/ v.optional(/*#__PURE__*/ v.string()),
   status: /*#__PURE__*/ v.literalEnum(["pendingVerification", "verified"]),
   verified: /*#__PURE__*/ v.boolean(),
 });

@@ -10,4 +10,5 @@ pub mod claim_subdomain;
 pub mod delete;
 pub mod get_list;
 pub mod get_status;
+pub mod set_default;
 pub mod verify;

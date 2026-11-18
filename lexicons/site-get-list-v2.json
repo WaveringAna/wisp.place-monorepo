@@ -51,6 +51,34 @@
             "type": "ref",
             "ref": "#siteDomain"
           }
+        },
+        "address": {
+          "type": "ref",
+          "ref": "#siteAddress",
+          "description": "Where the site answers on a wisp subdomain. Absent when the caller holds no wisp subdomain; the site is then served at sites.<base host>/<did>/<siteRkey>/ only."
+        }
+      }
+    },
+    "siteAddress": {
+      "type": "object",
+      "required": ["siteRkey", "domain", "url", "pinned"],
+      "properties": {
+        "siteRkey": {
+          "type": "string",
+          "format": "record-key"
+        },
+        "domain": {
+          "type": "string",
+          "description": "The wisp subdomain the site answers under, such as bunny.wisp.place."
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "The site's canonical URL, such as https://my-blog--bunny.sites.wisp.place/."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "True when the site chose this subdomain itself; false when it follows the account default."
         }
       }
     },

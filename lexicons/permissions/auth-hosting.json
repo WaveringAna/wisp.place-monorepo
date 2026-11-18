@@ -18,6 +18,7 @@
             "place.wisp.v2.domain.delete",
             "place.wisp.v2.domain.getList",
             "place.wisp.v2.domain.getStatus",
+            "place.wisp.v2.domain.setDefault",
             "place.wisp.v2.domain.verify",
             "place.wisp.v2.privateSite.create",
             "place.wisp.v2.privateSite.createShare",
@@ -27,7 +28,8 @@
             "place.wisp.v2.privateSite.revokeShare",
             "place.wisp.v2.site.delete",
             "place.wisp.v2.site.getDomains",
-            "place.wisp.v2.site.getList"
+            "place.wisp.v2.site.getList",
+            "place.wisp.v2.site.setAddress"
           ]
         }
       ]

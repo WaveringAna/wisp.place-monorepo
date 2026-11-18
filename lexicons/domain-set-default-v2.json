@@ -1,0 +1,50 @@
+{
+  "lexicon": 1,
+  "id": "place.wisp.v2.domain.setDefault",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Make one of the caller's wisp subdomains the default address for their sites. Sites that have not chosen a subdomain of their own move to it; their previous address redirects.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["domain"],
+          "properties": {
+            "domain": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 253,
+              "description": "A wisp subdomain the caller holds, such as bunny.wisp.place."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "domain",
+            "sitesHost"
+          ],
+          "properties": {
+            "domain": {
+              "type": "string"
+            },
+            "sitesHost": {
+              "type": "string",
+              "description": "The sites origin of the default subdomain, such as bunny.sites.wisp.place."
+            }
+          }
+        }
+      },
+      "errors": [
+        { "name": "AuthenticationRequired" },
+        { "name": "InvalidRequest" },
+        { "name": "InvalidDomain" },
+        { "name": "NotFound" }
+      ]
+    }
+  }
+}

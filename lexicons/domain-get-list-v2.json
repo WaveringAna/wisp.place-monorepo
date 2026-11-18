@@ -55,6 +55,14 @@
         "lastCheckedAt": {
           "type": "string",
           "format": "datetime"
+        },
+        "sitesDefault": {
+          "type": "boolean",
+          "description": "Wisp subdomains only: whether this is the default address for the caller's sites."
+        },
+        "sitesHost": {
+          "type": "string",
+          "description": "Wisp subdomains only: the sites origin it names, such as bunny.sites.wisp.place."
         }
       }
     }

@@ -15,7 +15,7 @@ use jacquard_common::{CowStr, BosStr, DefaultStr, FromStaticStr};
 #[allow(unused_imports)]
 use jacquard_common::deps::codegen::unicode_segmentation::UnicodeSegmentation;
 use jacquard_common::deps::smol_str::SmolStr;
-use jacquard_common::types::string::{Datetime, RecordKey, Rkey};
+use jacquard_common::types::string::{Datetime, RecordKey, Rkey, UriValue};
 use jacquard_common::types::value::Data;
 use jacquard_derive::{IntoStatic, open_union};
 use jacquard_lexicon::lexicon::LexiconDoc;
@@ -81,6 +81,26 @@ impl core::fmt::Display for GetListError {
             }
         }
     }
+}
+
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, IntoStatic)]
+#[serde(rename_all = "camelCase", bound(deserialize = "S: Deserialize<'de> + BosStr"))]
+pub struct SiteAddress<S: BosStr = DefaultStr> {
+    /// The wisp subdomain the site answers under, such as bunny.wisp.place.
+    pub domain: S,
+    /// True when the site chose this subdomain itself; false when it follows the account default.
+    pub pinned: bool,
+    pub site_rkey: RecordKey<Rkey<S>>,
+    /// The site's canonical URL, such as https://my-blog--bunny.sites.wisp.place/.
+    pub url: UriValue<S>,
+    #[serde(
+        flatten,
+        default,
+        deserialize_with = "deserialize_site_address_extra_data",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub extra_data: Option<BTreeMap<SmolStr, Data<S>>>,
 }
 
 
@@ -262,6 +282,9 @@ where
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, IntoStatic)]
 #[serde(rename_all = "camelCase", bound(deserialize = "S: Deserialize<'de> + BosStr"))]
 pub struct SiteSummary<S: BosStr = DefaultStr> {
+    /// Where the site answers on a wisp subdomain. Absent when the caller holds no wisp subdomain; the site is then served at sites.<base host>/<did>/<siteRkey>/ only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<get_list::SiteAddress<S>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<Datetime>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -317,6 +340,21 @@ impl jacquard_common::xrpc::XrpcEndpoint for GetListRequest {
     const METHOD: jacquard_common::xrpc::XrpcMethod = jacquard_common::xrpc::XrpcMethod::Query;
     type Request<S: BosStr> = GetList;
     type Response = GetListResponse;
+}
+
+impl<S: BosStr> LexiconSchema for SiteAddress<S> {
+    fn nsid() -> &'static str {
+        "place.wisp.v2.site.getList"
+    }
+    fn def_name() -> &'static str {
+        "siteAddress"
+    }
+    fn lexicon_doc() -> LexiconDoc<'static> {
+        lexicon_doc_place_wisp_v2_site_getList()
+    }
+    fn validate(&self) -> Result<(), ConstraintError> {
+        Ok(())
+    }
 }
 
 impl<S: BosStr> LexiconSchema for SiteDomain<S> {
@@ -378,6 +416,424 @@ impl<S: BosStr> LexiconSchema for SiteSummary<S> {
             }
         }
         Ok(())
+    }
+}
+
+fn deserialize_site_address_extra_data<'de, S, D>(
+    deserializer: D,
+) -> Result<Option<BTreeMap<SmolStr, Data<S>>>, D::Error>
+where
+    S: BosStr + serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    let data = <Option<
+        BTreeMap<SmolStr, Data<S>>,
+    > as serde::Deserialize<'de>>::deserialize(deserializer)?;
+    Ok(data.filter(|extra_data| !extra_data.is_empty()))
+}
+
+pub mod site_address_state {
+
+    pub use crate::builder_types::{Set, Unset, IsSet, IsUnset};
+    #[allow(unused)]
+    use ::core::marker::PhantomData;
+    mod sealed {
+        pub trait Sealed {}
+    }
+    /// State trait tracking which required fields have been set
+    pub trait State: sealed::Sealed {
+        type Domain;
+        type Pinned;
+        type SiteRkey;
+        type Url;
+    }
+    /// Empty state - all required fields are unset
+    pub struct Empty(());
+    impl sealed::Sealed for Empty {}
+    impl State for Empty {
+        type Domain = Unset;
+        type Pinned = Unset;
+        type SiteRkey = Unset;
+        type Url = Unset;
+    }
+    ///State transition - sets the `domain` field to Set
+    pub struct SetDomain<St: State = Empty>(PhantomData<fn() -> St>);
+    impl<St: State> sealed::Sealed for SetDomain<St> {}
+    impl<St: State> State for SetDomain<St> {
+        type Domain = Set<members::domain>;
+        type Pinned = St::Pinned;
+        type SiteRkey = St::SiteRkey;
+        type Url = St::Url;
+    }
+    ///State transition - sets the `pinned` field to Set
+    pub struct SetPinned<St: State = Empty>(PhantomData<fn() -> St>);
+    impl<St: State> sealed::Sealed for SetPinned<St> {}
+    impl<St: State> State for SetPinned<St> {
+        type Domain = St::Domain;
+        type Pinned = Set<members::pinned>;
+        type SiteRkey = St::SiteRkey;
+        type Url = St::Url;
+    }
+    ///State transition - sets the `site_rkey` field to Set
+    pub struct SetSiteRkey<St: State = Empty>(PhantomData<fn() -> St>);
+    impl<St: State> sealed::Sealed for SetSiteRkey<St> {}
+    impl<St: State> State for SetSiteRkey<St> {
+        type Domain = St::Domain;
+        type Pinned = St::Pinned;
+        type SiteRkey = Set<members::site_rkey>;
+        type Url = St::Url;
+    }
+    ///State transition - sets the `url` field to Set
+    pub struct SetUrl<St: State = Empty>(PhantomData<fn() -> St>);
+    impl<St: State> sealed::Sealed for SetUrl<St> {}
+    impl<St: State> State for SetUrl<St> {
+        type Domain = St::Domain;
+        type Pinned = St::Pinned;
+        type SiteRkey = St::SiteRkey;
+        type Url = Set<members::url>;
+    }
+    /// Marker types for field names
+    #[allow(non_camel_case_types)]
+    pub mod members {
+        ///Marker type for the `domain` field
+        pub struct domain(());
+        ///Marker type for the `pinned` field
+        pub struct pinned(());
+        ///Marker type for the `site_rkey` field
+        pub struct site_rkey(());
+        ///Marker type for the `url` field
+        pub struct url(());
+    }
+}
+
+/// Builder for constructing an instance of this type.
+pub struct SiteAddressBuilder<St: site_address_state::State, S: BosStr = DefaultStr> {
+    _state: PhantomData<fn() -> St>,
+    _fields: (Option<S>, Option<bool>, Option<RecordKey<Rkey<S>>>, Option<UriValue<S>>),
+    _type: PhantomData<fn() -> S>,
+}
+
+impl SiteAddress<DefaultStr> {
+    /// Create a new builder for this type, using the default string type (DefaultStr = SmolStr) if needed
+    pub fn new() -> SiteAddressBuilder<site_address_state::Empty, DefaultStr> {
+        SiteAddressBuilder::new()
+    }
+}
+
+impl<S: BosStr> SiteAddress<S> {
+    /// Create a new builder for this type
+    pub fn builder() -> SiteAddressBuilder<site_address_state::Empty, S> {
+        SiteAddressBuilder::builder()
+    }
+}
+
+impl SiteAddressBuilder<site_address_state::Empty, DefaultStr> {
+    /// Create a new builder with all fields unset, using the default string type, if needed
+    pub fn new() -> Self {
+        SiteAddressBuilder {
+            _state: PhantomData,
+            _fields: (None, None, None, None),
+            _type: PhantomData,
+        }
+    }
+}
+
+impl<S: BosStr> SiteAddressBuilder<site_address_state::Empty, S> {
+    /// Create a new builder with all fields unset
+    pub fn builder() -> Self {
+        SiteAddressBuilder {
+            _state: PhantomData,
+            _fields: (None, None, None, None),
+            _type: PhantomData,
+        }
+    }
+}
+
+impl<St, S: BosStr> SiteAddressBuilder<St, S>
+where
+    St: site_address_state::State,
+    St::Domain: site_address_state::IsUnset,
+{
+    /// Set the `domain` field (required)
+    pub fn domain(
+        mut self,
+        value: impl Into<S>,
+    ) -> SiteAddressBuilder<site_address_state::SetDomain<St>, S> {
+        self._fields.0 = Option::Some(value.into());
+        SiteAddressBuilder {
+            _state: PhantomData,
+            _fields: self._fields,
+            _type: PhantomData,
+        }
+    }
+}
+
+impl<St, S: BosStr> SiteAddressBuilder<St, S>
+where
+    St: site_address_state::State,
+    St::Pinned: site_address_state::IsUnset,
+{
+    /// Set the `pinned` field (required)
+    pub fn pinned(
+        mut self,
+        value: impl Into<bool>,
+    ) -> SiteAddressBuilder<site_address_state::SetPinned<St>, S> {
+        self._fields.1 = Option::Some(value.into());
+        SiteAddressBuilder {
+            _state: PhantomData,
+            _fields: self._fields,
+            _type: PhantomData,
+        }
+    }
+}
+
+impl<St, S: BosStr> SiteAddressBuilder<St, S>
+where
+    St: site_address_state::State,
+    St::SiteRkey: site_address_state::IsUnset,
+{
+    /// Set the `siteRkey` field (required)
+    pub fn site_rkey(
+        mut self,
+        value: impl Into<RecordKey<Rkey<S>>>,
+    ) -> SiteAddressBuilder<site_address_state::SetSiteRkey<St>, S> {
+        self._fields.2 = Option::Some(value.into());
+        SiteAddressBuilder {
+            _state: PhantomData,
+            _fields: self._fields,
+            _type: PhantomData,
+        }
+    }
+}
+
+impl<St, S: BosStr> SiteAddressBuilder<St, S>
+where
+    St: site_address_state::State,
+    St::Url: site_address_state::IsUnset,
+{
+    /// Set the `url` field (required)
+    pub fn url(
+        mut self,
+        value: impl Into<UriValue<S>>,
+    ) -> SiteAddressBuilder<site_address_state::SetUrl<St>, S> {
+        self._fields.3 = Option::Some(value.into());
+        SiteAddressBuilder {
+            _state: PhantomData,
+            _fields: self._fields,
+            _type: PhantomData,
+        }
+    }
+}
+
+impl<St, S: BosStr> SiteAddressBuilder<St, S>
+where
+    St: site_address_state::State,
+    St::Domain: site_address_state::IsSet,
+    St::Pinned: site_address_state::IsSet,
+    St::SiteRkey: site_address_state::IsSet,
+    St::Url: site_address_state::IsSet,
+{
+    /// Build the final struct.
+    pub fn build(self) -> SiteAddress<S> {
+        SiteAddress {
+            domain: self._fields.0.unwrap(),
+            pinned: self._fields.1.unwrap(),
+            site_rkey: self._fields.2.unwrap(),
+            url: self._fields.3.unwrap(),
+            extra_data: Default::default(),
+        }
+    }
+    /// Build the final struct with custom extra_data.
+    pub fn build_with_data(
+        self,
+        extra_data: BTreeMap<SmolStr, Data<S>>,
+    ) -> SiteAddress<S> {
+        SiteAddress {
+            domain: self._fields.0.unwrap(),
+            pinned: self._fields.1.unwrap(),
+            site_rkey: self._fields.2.unwrap(),
+            url: self._fields.3.unwrap(),
+            extra_data: Some(extra_data),
+        }
+    }
+}
+
+fn lexicon_doc_place_wisp_v2_site_getList() -> LexiconDoc<'static> {
+    #[allow(unused_imports)]
+    use jacquard_common::{CowStr, deps::smol_str::SmolStr, types::blob::MimeType};
+    use jacquard_lexicon::lexicon::*;
+    use alloc::collections::BTreeMap;
+    LexiconDoc {
+        lexicon: Lexicon::Lexicon1,
+        id: CowStr::new_static("place.wisp.v2.site.getList"),
+        defs: {
+            let mut map = BTreeMap::new();
+            map.insert(
+                SmolStr::new_static("main"),
+                LexUserType::XrpcQuery(LexXrpcQuery {
+                    parameters: None,
+                    ..Default::default()
+                }),
+            );
+            map.insert(
+                SmolStr::new_static("siteAddress"),
+                LexUserType::Object(LexObject {
+                    required: Some(
+                        vec![
+                            SmolStr::new_static("siteRkey"),
+                            SmolStr::new_static("domain"), SmolStr::new_static("url"),
+                            SmolStr::new_static("pinned")
+                        ],
+                    ),
+                    properties: {
+                        #[allow(unused_mut)]
+                        let mut map = BTreeMap::new();
+                        map.insert(
+                            SmolStr::new_static("domain"),
+                            LexObjectProperty::String(LexString {
+                                description: Some(
+                                    CowStr::new_static(
+                                        "The wisp subdomain the site answers under, such as bunny.wisp.place.",
+                                    ),
+                                ),
+                                ..Default::default()
+                            }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("pinned"),
+                            LexObjectProperty::Boolean(LexBoolean {
+                                ..Default::default()
+                            }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("siteRkey"),
+                            LexObjectProperty::String(LexString {
+                                format: Some(LexStringFormat::RecordKey),
+                                ..Default::default()
+                            }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("url"),
+                            LexObjectProperty::String(LexString {
+                                description: Some(
+                                    CowStr::new_static(
+                                        "The site's canonical URL, such as https://my-blog--bunny.sites.wisp.place/.",
+                                    ),
+                                ),
+                                format: Some(LexStringFormat::Uri),
+                                ..Default::default()
+                            }),
+                        );
+                        map
+                    },
+                    ..Default::default()
+                }),
+            );
+            map.insert(
+                SmolStr::new_static("siteDomain"),
+                LexUserType::Object(LexObject {
+                    required: Some(
+                        vec![
+                            SmolStr::new_static("domain"), SmolStr::new_static("kind"),
+                            SmolStr::new_static("status"),
+                            SmolStr::new_static("verified")
+                        ],
+                    ),
+                    properties: {
+                        #[allow(unused_mut)]
+                        let mut map = BTreeMap::new();
+                        map.insert(
+                            SmolStr::new_static("domain"),
+                            LexObjectProperty::String(LexString {
+                                min_length: Some(3usize),
+                                max_length: Some(253usize),
+                                ..Default::default()
+                            }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("kind"),
+                            LexObjectProperty::String(LexString { ..Default::default() }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("status"),
+                            LexObjectProperty::String(LexString { ..Default::default() }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("verified"),
+                            LexObjectProperty::Boolean(LexBoolean {
+                                ..Default::default()
+                            }),
+                        );
+                        map
+                    },
+                    ..Default::default()
+                }),
+            );
+            map.insert(
+                SmolStr::new_static("siteSummary"),
+                LexUserType::Object(LexObject {
+                    required: Some(
+                        vec![
+                            SmolStr::new_static("siteRkey"),
+                            SmolStr::new_static("domains")
+                        ],
+                    ),
+                    properties: {
+                        #[allow(unused_mut)]
+                        let mut map = BTreeMap::new();
+                        map.insert(
+                            SmolStr::new_static("address"),
+                            LexObjectProperty::Ref(LexRef {
+                                r#ref: CowStr::new_static("#siteAddress"),
+                                ..Default::default()
+                            }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("createdAt"),
+                            LexObjectProperty::String(LexString {
+                                format: Some(LexStringFormat::Datetime),
+                                ..Default::default()
+                            }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("displayName"),
+                            LexObjectProperty::String(LexString {
+                                max_length: Some(200usize),
+                                ..Default::default()
+                            }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("domains"),
+                            LexObjectProperty::Array(LexArray {
+                                items: LexArrayItem::Ref(LexRef {
+                                    r#ref: CowStr::new_static("#siteDomain"),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("siteRkey"),
+                            LexObjectProperty::String(LexString {
+                                format: Some(LexStringFormat::RecordKey),
+                                ..Default::default()
+                            }),
+                        );
+                        map.insert(
+                            SmolStr::new_static("updatedAt"),
+                            LexObjectProperty::String(LexString {
+                                format: Some(LexStringFormat::Datetime),
+                                ..Default::default()
+                            }),
+                        );
+                        map
+                    },
+                    ..Default::default()
+                }),
+            );
+            map
+        },
+        ..Default::default()
     }
 }
 
@@ -625,124 +1081,6 @@ where
     }
 }
 
-fn lexicon_doc_place_wisp_v2_site_getList() -> LexiconDoc<'static> {
-    #[allow(unused_imports)]
-    use jacquard_common::{CowStr, deps::smol_str::SmolStr, types::blob::MimeType};
-    use jacquard_lexicon::lexicon::*;
-    use alloc::collections::BTreeMap;
-    LexiconDoc {
-        lexicon: Lexicon::Lexicon1,
-        id: CowStr::new_static("place.wisp.v2.site.getList"),
-        defs: {
-            let mut map = BTreeMap::new();
-            map.insert(
-                SmolStr::new_static("main"),
-                LexUserType::XrpcQuery(LexXrpcQuery {
-                    parameters: None,
-                    ..Default::default()
-                }),
-            );
-            map.insert(
-                SmolStr::new_static("siteDomain"),
-                LexUserType::Object(LexObject {
-                    required: Some(
-                        vec![
-                            SmolStr::new_static("domain"), SmolStr::new_static("kind"),
-                            SmolStr::new_static("status"),
-                            SmolStr::new_static("verified")
-                        ],
-                    ),
-                    properties: {
-                        #[allow(unused_mut)]
-                        let mut map = BTreeMap::new();
-                        map.insert(
-                            SmolStr::new_static("domain"),
-                            LexObjectProperty::String(LexString {
-                                min_length: Some(3usize),
-                                max_length: Some(253usize),
-                                ..Default::default()
-                            }),
-                        );
-                        map.insert(
-                            SmolStr::new_static("kind"),
-                            LexObjectProperty::String(LexString { ..Default::default() }),
-                        );
-                        map.insert(
-                            SmolStr::new_static("status"),
-                            LexObjectProperty::String(LexString { ..Default::default() }),
-                        );
-                        map.insert(
-                            SmolStr::new_static("verified"),
-                            LexObjectProperty::Boolean(LexBoolean {
-                                ..Default::default()
-                            }),
-                        );
-                        map
-                    },
-                    ..Default::default()
-                }),
-            );
-            map.insert(
-                SmolStr::new_static("siteSummary"),
-                LexUserType::Object(LexObject {
-                    required: Some(
-                        vec![
-                            SmolStr::new_static("siteRkey"),
-                            SmolStr::new_static("domains")
-                        ],
-                    ),
-                    properties: {
-                        #[allow(unused_mut)]
-                        let mut map = BTreeMap::new();
-                        map.insert(
-                            SmolStr::new_static("createdAt"),
-                            LexObjectProperty::String(LexString {
-                                format: Some(LexStringFormat::Datetime),
-                                ..Default::default()
-                            }),
-                        );
-                        map.insert(
-                            SmolStr::new_static("displayName"),
-                            LexObjectProperty::String(LexString {
-                                max_length: Some(200usize),
-                                ..Default::default()
-                            }),
-                        );
-                        map.insert(
-                            SmolStr::new_static("domains"),
-                            LexObjectProperty::Array(LexArray {
-                                items: LexArrayItem::Ref(LexRef {
-                                    r#ref: CowStr::new_static("#siteDomain"),
-                                    ..Default::default()
-                                }),
-                                ..Default::default()
-                            }),
-                        );
-                        map.insert(
-                            SmolStr::new_static("siteRkey"),
-                            LexObjectProperty::String(LexString {
-                                format: Some(LexStringFormat::RecordKey),
-                                ..Default::default()
-                            }),
-                        );
-                        map.insert(
-                            SmolStr::new_static("updatedAt"),
-                            LexObjectProperty::String(LexString {
-                                format: Some(LexStringFormat::Datetime),
-                                ..Default::default()
-                            }),
-                        );
-                        map
-                    },
-                    ..Default::default()
-                }),
-            );
-            map
-        },
-        ..Default::default()
-    }
-}
-
 fn deserialize_site_summary_extra_data<'de, S, D>(
     deserializer: D,
 ) -> Result<Option<BTreeMap<SmolStr, Data<S>>>, D::Error>
@@ -804,6 +1142,7 @@ pub mod site_summary_state {
 pub struct SiteSummaryBuilder<St: site_summary_state::State, S: BosStr = DefaultStr> {
     _state: PhantomData<fn() -> St>,
     _fields: (
+        Option<get_list::SiteAddress<S>>,
         Option<Datetime>,
         Option<S>,
         Option<Vec<get_list::SiteDomain<S>>>,
@@ -832,7 +1171,7 @@ impl SiteSummaryBuilder<site_summary_state::Empty, DefaultStr> {
     pub fn new() -> Self {
         SiteSummaryBuilder {
             _state: PhantomData,
-            _fields: (None, None, None, None, None),
+            _fields: (None, None, None, None, None, None),
             _type: PhantomData,
         }
     }
@@ -843,21 +1182,37 @@ impl<S: BosStr> SiteSummaryBuilder<site_summary_state::Empty, S> {
     pub fn builder() -> Self {
         SiteSummaryBuilder {
             _state: PhantomData,
-            _fields: (None, None, None, None, None),
+            _fields: (None, None, None, None, None, None),
             _type: PhantomData,
         }
     }
 }
 
 impl<St: site_summary_state::State, S: BosStr> SiteSummaryBuilder<St, S> {
+    /// Set the `address` field (optional)
+    pub fn address(
+        mut self,
+        value: impl Into<Option<get_list::SiteAddress<S>>>,
+    ) -> Self {
+        self._fields.0 = value.into();
+        self
+    }
+    /// Set the `address` field to an Option value (optional)
+    pub fn maybe_address(mut self, value: Option<get_list::SiteAddress<S>>) -> Self {
+        self._fields.0 = value;
+        self
+    }
+}
+
+impl<St: site_summary_state::State, S: BosStr> SiteSummaryBuilder<St, S> {
     /// Set the `createdAt` field (optional)
     pub fn created_at(mut self, value: impl Into<Option<Datetime>>) -> Self {
-        self._fields.0 = value.into();
+        self._fields.1 = value.into();
         self
     }
     /// Set the `createdAt` field to an Option value (optional)
     pub fn maybe_created_at(mut self, value: Option<Datetime>) -> Self {
-        self._fields.0 = value;
+        self._fields.1 = value;
         self
     }
 }
@@ -865,12 +1220,12 @@ impl<St: site_summary_state::State, S: BosStr> SiteSummaryBuilder<St, S> {
 impl<St: site_summary_state::State, S: BosStr> SiteSummaryBuilder<St, S> {
     /// Set the `displayName` field (optional)
     pub fn display_name(mut self, value: impl Into<Option<S>>) -> Self {
-        self._fields.1 = value.into();
+        self._fields.2 = value.into();
         self
     }
     /// Set the `displayName` field to an Option value (optional)
     pub fn maybe_display_name(mut self, value: Option<S>) -> Self {
-        self._fields.1 = value;
+        self._fields.2 = value;
         self
     }
 }
@@ -885,7 +1240,7 @@ where
         mut self,
         value: impl Into<Vec<get_list::SiteDomain<S>>>,
     ) -> SiteSummaryBuilder<site_summary_state::SetDomains<St>, S> {
-        self._fields.2 = Option::Some(value.into());
+        self._fields.3 = Option::Some(value.into());
         SiteSummaryBuilder {
             _state: PhantomData,
             _fields: self._fields,
@@ -904,7 +1259,7 @@ where
         mut self,
         value: impl Into<RecordKey<Rkey<S>>>,
     ) -> SiteSummaryBuilder<site_summary_state::SetSiteRkey<St>, S> {
-        self._fields.3 = Option::Some(value.into());
+        self._fields.4 = Option::Some(value.into());
         SiteSummaryBuilder {
             _state: PhantomData,
             _fields: self._fields,
@@ -916,12 +1271,12 @@ where
 impl<St: site_summary_state::State, S: BosStr> SiteSummaryBuilder<St, S> {
     /// Set the `updatedAt` field (optional)
     pub fn updated_at(mut self, value: impl Into<Option<Datetime>>) -> Self {
-        self._fields.4 = value.into();
+        self._fields.5 = value.into();
         self
     }
     /// Set the `updatedAt` field to an Option value (optional)
     pub fn maybe_updated_at(mut self, value: Option<Datetime>) -> Self {
-        self._fields.4 = value;
+        self._fields.5 = value;
         self
     }
 }
@@ -935,11 +1290,12 @@ where
     /// Build the final struct.
     pub fn build(self) -> SiteSummary<S> {
         SiteSummary {
-            created_at: self._fields.0,
-            display_name: self._fields.1,
-            domains: self._fields.2.unwrap(),
-            site_rkey: self._fields.3.unwrap(),
-            updated_at: self._fields.4,
+            address: self._fields.0,
+            created_at: self._fields.1,
+            display_name: self._fields.2,
+            domains: self._fields.3.unwrap(),
+            site_rkey: self._fields.4.unwrap(),
+            updated_at: self._fields.5,
             extra_data: Default::default(),
         }
     }
@@ -949,11 +1305,12 @@ where
         extra_data: BTreeMap<SmolStr, Data<S>>,
     ) -> SiteSummary<S> {
         SiteSummary {
-            created_at: self._fields.0,
-            display_name: self._fields.1,
-            domains: self._fields.2.unwrap(),
-            site_rkey: self._fields.3.unwrap(),
-            updated_at: self._fields.4,
+            address: self._fields.0,
+            created_at: self._fields.1,
+            display_name: self._fields.2,
+            domains: self._fields.3.unwrap(),
+            site_rkey: self._fields.4.unwrap(),
+            updated_at: self._fields.5,
             extra_data: Some(extra_data),
         }
     }
