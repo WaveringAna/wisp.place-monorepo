@@ -10,7 +10,7 @@ import { opendir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { expandSubfs, getPdsForDid, type SubfsSubject } from '@wispplace/atproto-utils'
-import { collectFileCidsFromEntries, isCasKey } from '@wispplace/fs-utils'
+import { collectFileCidsFromEntries, isCasKey, originalOfRewrittenPath } from '@wispplace/fs-utils'
 import { parseLexiconJson } from '@wispplace/lexicons/public-json'
 import type { Record as WispFsRecord } from '@wispplace/lexicons/types/place/wisp/fs'
 import { validateRecord as validateFsRecord } from '@wispplace/lexicons/types/place/wisp/fs'
@@ -134,7 +134,7 @@ function parseObjectKey(key: string): (SiteRef & { canonicalPath: string }) | nu
 	const rkey = key.slice(firstSlash + 1, secondSlash)
 	const objectPath = key.slice(secondSlash + 1)
 	if (!did.startsWith('did:')) return null
-	const canonicalPath = objectPath.startsWith('.rewritten/') ? objectPath.slice('.rewritten/'.length) : objectPath
+	const canonicalPath = originalOfRewrittenPath(objectPath)
 	if (!canonicalPath) return null
 	return { did, rkey, id: `${did}/${rkey}`, canonicalPath }
 }

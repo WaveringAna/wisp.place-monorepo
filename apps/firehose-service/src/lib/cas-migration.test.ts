@@ -327,6 +327,7 @@ describe('deleteLegacyObjects', () => {
 		storage.put(`${DID}/blog/a.css`, body, goodCustom())
 		storage.put(`${DID}/blog/page.html`, body, goodCustom({ mimeType: 'text/html' }))
 		storage.put(`${DID}/blog/.rewritten/page.html`, body, goodCustom({ mimeType: 'text/html' }))
+		storage.put(`${DID}/blog/.rewritten-rkey/page.html`, body, goodCustom({ mimeType: 'text/html' }))
 		storage.put(key, body, goodCustom())
 		storage.put(
 			casKey({ cid: bodyCid, path: 'page.html', mimeType: 'text/html' }),
@@ -352,6 +353,7 @@ describe('deleteLegacyObjects', () => {
 		expect(result).toEqual({ deleted: 2 })
 		expect(storage.deleted.sort()).toEqual([`${DID}/blog/a.css`, `${DID}/blog/page.html`])
 		expect(storage.objects.has(`${DID}/blog/.rewritten/page.html`)).toBe(true)
+		expect(storage.objects.has(`${DID}/blog/.rewritten-rkey/page.html`)).toBe(true)
 		expect(storage.objects.has(key)).toBe(true)
 	})
 

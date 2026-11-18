@@ -4,7 +4,7 @@
  * and materializes their files into CAS storage (S3) and postgres before deploying the new services.
  *
  * Safe to run against live production while legacy services run, because:
- * 1. It writes bodies only to CAS keys (cas/...) and per-site .rewritten/
+ * 1. It writes bodies only to CAS keys (cas/...) and per-site pre-rewritten HTML
  * 2. It populates site_cache.file_objects, which legacy services ignore
  * 3. It runs with skipInvalidation: true to avoid redis pub/sub churn
  *
@@ -41,7 +41,7 @@ if (values.help) {
 }
 
 const { DELETED_SITE_RECORD_CID } = await import('@wispplace/constants')
-const { normalizeFileCids, normalizeFileObjects } = await import('@wispplace/fs-utils')
+const { normalizeFileCids, normalizeFileObjects, rewrittenHtmlPrefixOf } = await import('@wispplace/fs-utils')
 const { default: postgres } = await import('postgres')
 const { config } = await import('../src/config')
 const { fetchSiteRecord, handleSiteCreateOrUpdate } = await import('../src/lib/cache-writer')
@@ -86,7 +86,7 @@ async function findCandidates(): Promise<CandidateSite[]> {
 
 		const cids = normalizeFileCids(row.file_cids).value
 		const objects = normalizeFileObjects(row.file_objects)
-		const nonRewritten = Object.keys(cids).filter((p) => !p.startsWith('.rewritten/'))
+		const nonRewritten = Object.keys(cids).filter((p) => rewrittenHtmlPrefixOf(p) === null)
 
 		if (!objects) {
 			candidates.push({

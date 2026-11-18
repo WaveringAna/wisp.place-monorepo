@@ -379,7 +379,7 @@ function parseFields(raw: string[]): Record<string, string> {
 }
 
 export function shouldSkipInvalidationForReason(reason: string): boolean {
-	// Rewrite repairs only repopulate `.rewritten/*` HTML variants. They should not
+	// Rewrite repairs only repopulate pre-rewritten HTML copies. They should not
 	// flip the whole site into "updating" while the original files remain serveable.
 	return reason.startsWith('rewrite-miss')
 }

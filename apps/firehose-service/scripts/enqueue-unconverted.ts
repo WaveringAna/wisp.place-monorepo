@@ -8,7 +8,7 @@
  */
 import { parseArgs } from 'node:util'
 import { DELETED_SITE_RECORD_CID } from '@wispplace/constants'
-import { normalizeFileCids, normalizeFileObjects } from '@wispplace/fs-utils'
+import { normalizeFileCids, normalizeFileObjects, rewrittenHtmlPrefixOf } from '@wispplace/fs-utils'
 import Redis from 'ioredis'
 import postgres from 'postgres'
 import { enqueueSiteRevalidationWithRedis } from '../src/lib/cache-invalidation'
@@ -64,7 +64,7 @@ try {
 		}
 		let missing = 0
 		for (const path of Object.keys(cids)) {
-			if (path.startsWith('.rewritten/')) continue
+			if (rewrittenHtmlPrefixOf(path) !== null) continue
 			if (objects[path] === undefined) {
 				missing++
 			}

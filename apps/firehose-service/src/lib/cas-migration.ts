@@ -1,5 +1,5 @@
 import { computeCID } from '@wispplace/atproto-utils'
-import { casKey, type FileObjects } from '@wispplace/fs-utils'
+import { casKey, type FileObjects, rewrittenHtmlPrefixOf } from '@wispplace/fs-utils'
 import type { StorageMetadata } from '@wispplace/tiered-storage'
 import { shouldStayCompressed } from './stored-file-rules'
 
@@ -137,8 +137,6 @@ function emptySkipped(): Record<SkipReason, number> {
 	return Object.fromEntries(SKIP_REASONS.map((reason) => [reason, 0])) as Record<SkipReason, number>
 }
 
-const REWRITTEN_PREFIX = '.rewritten/'
-
 /** The metadata of the new object: the old one, rekeyed, without the owner it no longer belongs to. */
 function casObjectMetadata(source: StorageMetadata, key: string, custom: CasCustomMetadata): StorageMetadata {
 	return { ...source, key, accessCount: 0, lastAccessed: new Date(), customMetadata: custom }
@@ -161,7 +159,7 @@ export async function migrateSite(
 	const sizes = new Map<string, number>()
 
 	for (const [path, cid] of Object.entries(site.fileCids)) {
-		if (path.startsWith(REWRITTEN_PREFIX)) continue
+		if (rewrittenHtmlPrefixOf(path) !== null) continue
 		const legacyKey = `${site.did}/${site.rkey}/${path}`
 		const metadata = await ports.getMetadata(legacyKey)
 		const classification = classifyLegacyFile({ path, cid }, metadata)
@@ -225,7 +223,7 @@ export interface LegacyDeleteResult {
 
 /**
  * Remove a site's legacy originals once everything they were copied to is verifiably in place. Only
- * the site's own `{did}/{rkey}/{path}` keys go: never `.rewritten/` HTML (per site) and never `cas/`.
+ * the site's own `{did}/{rkey}/{path}` keys go: never pre-rewritten HTML (per site) and never `cas/`.
  */
 export async function deleteLegacyObjects(
 	site: SiteToMigrate & { fileObjects: FileObjects | null },
@@ -241,7 +239,7 @@ export async function deleteLegacyObjects(
 	}
 
 	const prefix = `${site.did}/${site.rkey}/`
-	const legacy = new Set(paths.filter((path) => !path.startsWith(REWRITTEN_PREFIX)).map((path) => `${prefix}${path}`))
+	const legacy = new Set(paths.filter((path) => rewrittenHtmlPrefixOf(path) === null).map((path) => `${prefix}${path}`))
 	let deleted = 0
 	for (const key of await ports.listLegacyKeys(prefix)) {
 		if (!legacy.has(key)) continue
