@@ -303,7 +303,9 @@ function parseSiteRequest(requestUrl: string): SiteRequestParseResult {
 	if (!decodedPathname.startsWith('/')) return { kind: 'invalidPath' }
 
 	const rawPath = decodedPathname.slice(1)
-	const normalizedPath = normalizeSitePath(rawPath, { allowTrailingSlash: true })
+	// atproto links put `at://did:…` in the path. Its empty segment can't name a file, so such a request only
+	// reaches the site's _redirects rules and SPA or 404 fallbacks (see resolveFileRequest).
+	const normalizedPath = normalizeSitePath(rawPath, { allowTrailingSlash: true, allowEmptySegments: true })
 	if (normalizedPath === null) return { kind: 'invalidPath' }
 
 	const publicPath = rawPath.endsWith('/') && normalizedPath ? `${normalizedPath}/` : normalizedPath

@@ -186,6 +186,11 @@ describe('hosting server', () => {
 	})
 })
 
+test('lets atproto links past the path check', async () => {
+	const response = await app.request('https://wisp.place/at://did:plc:example/app.bsky.feed.post/3kabc')
+	expect(await response.text()).not.toBe('Invalid path')
+})
+
 test('rejects unsafe decoded paths before routing', async () => {
 	const unsafePaths = [
 		'/assets%2f..%2fsecret.txt',
@@ -193,7 +198,6 @@ test('rejects unsafe decoded paths before routing', async () => {
 		'/..%5csecret.txt',
 		'/safe%00name.txt',
 		'/C:%2fWindows%2fsystem.ini',
-		'/nested//file.txt',
 		`/${'a'.repeat(4097)}`,
 	]
 

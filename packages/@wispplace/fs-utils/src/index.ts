@@ -13,7 +13,7 @@ export { isHtmlContent, rewriteHtmlPaths } from './html-rewriter'
 // Manifest creation
 export { createManifest } from './manifest'
 export type { NormalizeSitePathOptions } from './path'
-export { normalizePath, normalizeSitePath, sanitizePath } from './path'
+export { hasEmptyPathSegment, normalizePath, normalizeSitePath, sanitizePath } from './path'
 // Redirects parsing and matching
 export type { MatchRedirectContext, RedirectMatch, RedirectRule } from './redirects'
 export {

@@ -8,7 +8,7 @@ import { computeCID } from '@wispplace/atproto-utils'
 import { shouldCompressMimeType } from '@wispplace/atproto-utils/compression'
 import { MANIFEST_MISS_REVALIDATE_REASON, MAX_BLOB_SIZE } from '@wispplace/constants'
 import type { SiteCache } from '@wispplace/database'
-import type { FileObjects } from '@wispplace/fs-utils'
+import { type FileObjects, hasEmptyPathSegment } from '@wispplace/fs-utils'
 import { isHtmlContent, rewriteHtmlPaths } from '@wispplace/fs-utils/html-rewriter'
 import type { Record as WispSettings } from '@wispplace/lexicons/types/place/wisp/settings'
 import { createLogger } from '@wispplace/observability'
@@ -1846,10 +1846,15 @@ export function createFileServing(deps: FileServingDependencies) {
 		}
 	}
 
-	async function resolveFileRequest(options: FileRequestOptions): Promise<Response> {
-		const resolver = createFileResolver(options)
-		const indexFiles = getIndexFiles(options.settings)
+	async function serveRequestedFile(
+		options: FileRequestOptions,
+		resolver: FileResolver,
+		indexFiles: string[],
+	): Promise<Response | null> {
 		const { isDirectoryPathRequest, requestPath } = normalizeRequestPath(options.filePath)
+		// Files never have empty segments, so a path with one (an `at://` link) is left to the fallbacks.
+		if (hasEmptyPathSegment(requestPath)) return null
+
 		const fileRequestPath = requestPath || indexFiles[0] || 'index.html'
 		let response: Response | null = null
 
@@ -1866,13 +1871,17 @@ export function createFileServing(deps: FileServingDependencies) {
 		if (options.settings?.cleanUrls && !hasFileExtension(fileRequestPath)) {
 			response ??= await serveExpectedCandidates(options, resolver, cleanUrlCandidates(fileRequestPath, indexFiles))
 		}
+		return response
+	}
 
-		if (!response) {
-			response =
-				(await serveConfiguredFallbacks(options, resolver)) ??
-				(await serveFirstFallbackFile(options, resolver, ['404.html', 'not_found.html'], 404)) ??
-				(await serveDirectoryListing(options, resolver, '', 404))
-		}
+	async function resolveFileRequest(options: FileRequestOptions): Promise<Response> {
+		const resolver = createFileResolver(options)
+		const indexFiles = getIndexFiles(options.settings)
+		const response =
+			(await serveRequestedFile(options, resolver, indexFiles)) ??
+			(await serveConfiguredFallbacks(options, resolver)) ??
+			(await serveFirstFallbackFile(options, resolver, ['404.html', 'not_found.html'], 404)) ??
+			(await serveDirectoryListing(options, resolver, '', 404))
 
 		return response ?? (await resolver.expectedMissResponse()) ?? buildStyled404Response()
 	}

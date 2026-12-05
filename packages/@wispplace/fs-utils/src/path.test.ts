@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { normalizeSitePath, sanitizePath } from './path'
+import { hasEmptyPathSegment, normalizeSitePath, sanitizePath } from './path'
 
 describe('normalizeSitePath', () => {
 	it('accepts canonical relative paths and only normalizes an opted-in trailing slash', () => {
@@ -53,5 +53,26 @@ describe('sanitizePath', () => {
 		expect(sanitizePath('C:\\sites\\index.html')).toBe('sites/index.html')
 		expect(sanitizePath('assets/C:/Windows/index.html')).toBe('assets/Windows/index.html')
 		expect(sanitizePath('nested\\..\\safe.txt')).toBe('nested/safe.txt')
+	})
+})
+
+describe('empty path segments', () => {
+	it('lets request routing opt in to atproto links without loosening anything else', () => {
+		const atLink = 'at://did:plc:example/app.bsky.feed.post/3kabc'
+		expect(normalizeSitePath(atLink)).toBeNull()
+		expect(normalizeSitePath(atLink, { allowEmptySegments: true })).toBe(atLink)
+		expect(normalizeSitePath(`${atLink}/`, { allowEmptySegments: true, allowTrailingSlash: true })).toBe(atLink)
+		expect(normalizeSitePath('at://', { allowEmptySegments: true, allowTrailingSlash: true })).toBe('at:/')
+
+		for (const path of ['//network/share', '/absolute/path', 'a//../secret.txt', 'a//%2e%2e%2fsecret.txt', 'a//C:/x']) {
+			expect(normalizeSitePath(path, { allowEmptySegments: true })).toBeNull()
+		}
+	})
+
+	it('reports the paths that cannot name a stored file', () => {
+		expect(hasEmptyPathSegment('')).toBe(false)
+		expect(hasEmptyPathSegment('assets/logo.svg')).toBe(false)
+		expect(hasEmptyPathSegment('at://did:plc:example/post')).toBe(true)
+		expect(hasEmptyPathSegment('at:/')).toBe(true)
 	})
 })

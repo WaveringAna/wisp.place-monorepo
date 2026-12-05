@@ -1585,6 +1585,32 @@ describe('manifest source CID validation', () => {
 		expect(revalidateCalls).toEqual([{ did: DID, rkey: RKEY, reason: 'storage-miss:asset.js' }])
 	})
 
+	test('answers an at:// link from the SPA fallback without reading a file at that path', async () => {
+		siteFileCids = { 'index.html': 'spa-cid' }
+		storeFile('index.html', '<html>SPA shell</html>')
+
+		const response = await serveFileInternal(DID, RKEY, 'at://did:plc:example/app.bsky.feed.post/3kabc', {
+			$type: 'place.wisp.settings',
+			directoryListing: false,
+			cleanUrls: false,
+			spaMode: 'index.html',
+		})
+
+		expect(response.status).toBe(200)
+		expect(await response.text()).toContain('SPA shell')
+		expect(storageGetWithMetadataKeys.some((key) => key.includes('at:'))).toBe(false)
+	})
+
+	test('answers an at:// link with the 404 page when the site has no SPA fallback', async () => {
+		siteFileCids = { '404.html': 'not-found-cid' }
+		storeFile('404.html', '<html>no such page</html>')
+
+		const response = await serveFileInternal(DID, RKEY, 'at://did:plc:example/app.bsky.feed.post/3kabc')
+
+		expect(response.status).toBe(404)
+		expect(await response.text()).toContain('no such page')
+	})
+
 	test('repairs a rewritten-only manifest entry that lacks an original source CID', async () => {
 		siteFileCids = { '.rewritten/orphan.html': 'derived-cache-cid' }
 

@@ -1,6 +1,11 @@
 export interface NormalizeSitePathOptions {
 	/** Allow one trailing slash and return the canonical path without it. */
 	allowTrailingSlash?: boolean
+	/**
+	 * Allow empty segments (`a//b`), which atproto links such as `/at://did:plc:…/…` need. A path with one never
+	 * names a stored file, so only request routing may opt in; storage and filesystem callers must not.
+	 */
+	allowEmptySegments?: boolean
 }
 
 const MAX_SITE_PATH_LENGTH = 4096
@@ -36,20 +41,29 @@ export function normalizeSitePath(path: string, options: NormalizeSitePathOption
 	if (path.endsWith('/')) {
 		if (!options.allowTrailingSlash) return null
 		path = path.slice(0, -1)
-		if (!path || path.endsWith('/')) return null
+		if (!path || (path.endsWith('/') && !options.allowEmptySegments)) return null
 	}
 
 	const segments = path.split('/')
 	if (segments.length > MAX_SITE_PATH_SEGMENTS) return null
 	if (
 		segments.some(
-			(segment) => !segment || segment === '.' || segment === '..' || segment.length > MAX_SITE_PATH_SEGMENT_LENGTH,
+			(segment) =>
+				(!segment && !options.allowEmptySegments) ||
+				segment === '.' ||
+				segment === '..' ||
+				segment.length > MAX_SITE_PATH_SEGMENT_LENGTH,
 		)
 	) {
 		return null
 	}
 
 	return path
+}
+
+/** Whether a site path has an empty segment, so it can't name a stored file. */
+export function hasEmptyPathSegment(path: string): boolean {
+	return path !== '' && path.split('/').some((segment) => !segment)
 }
 
 /**
