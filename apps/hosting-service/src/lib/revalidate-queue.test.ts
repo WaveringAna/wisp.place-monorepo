@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { REVALIDATE_ENQUEUE_SCRIPT, type RevalidateQueueClient } from '@wispplace/constants'
+import { BACKFILL_REVALIDATE_REASON, REVALIDATE_ENQUEUE_SCRIPT, type RevalidateQueueClient } from '@wispplace/constants'
 import { enqueueRevalidateWithRedis } from './revalidate-queue'
 
 describe('enqueueRevalidateWithRedis', () => {
@@ -63,6 +63,23 @@ describe('enqueueRevalidateWithRedis', () => {
 			'revalidate:account:manifest-miss:did:plc:test',
 			'revalidate:account:manifest-miss:did:plc:test',
 			'revalidate:site:storage-miss:did:plc:test:rt-amp-0',
+		])
+	})
+
+	test('dedupes backfill repairs per site, so new sites of one account do not wait on each other', async () => {
+		const dedupeKeys: string[] = []
+		const redis: RevalidateQueueClient = {
+			async eval(_script, _keyCount, ...keysAndArgs) {
+				dedupeKeys.push(keysAndArgs[0] as string)
+				return [1, '1-0']
+			},
+		}
+		for (const rkey of ['pr-869a409', 'pr-53cb488']) {
+			await enqueueRevalidateWithRedis(redis, 'did:plc:test', rkey, BACKFILL_REVALIDATE_REASON)
+		}
+		expect(dedupeKeys).toEqual([
+			'revalidate:site:storage-miss:did:plc:test:pr-869a409',
+			'revalidate:site:storage-miss:did:plc:test:pr-53cb488',
 		])
 	})
 

@@ -44,6 +44,13 @@ export function revalidateReasonCategory(reason: string): RevalidateReasonCatego
 export const MANIFEST_MISS_REVALIDATE_REASON = 'storage-miss:manifest'
 
 /**
+ * Repair for a site with no cached row whose record the edge has just read from the
+ * owner's PDS. Only real records get here, so it is deduped per site like any other
+ * repair: several new sites of one account no longer wait behind each other.
+ */
+export const BACKFILL_REVALIDATE_REASON = 'storage-miss:backfill'
+
+/**
  * Dedupe key for one repair. A manifest miss can be asked for by anyone naming
  * any account and site, so unique site names would each get their own repair
  * and could fill the shared stream; it is deduped per account instead, leaving

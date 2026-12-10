@@ -6,7 +6,7 @@
 import { Readable } from 'node:stream'
 import { computeCID } from '@wispplace/atproto-utils'
 import { shouldCompressMimeType } from '@wispplace/atproto-utils/compression'
-import { MANIFEST_MISS_REVALIDATE_REASON, MAX_BLOB_SIZE } from '@wispplace/constants'
+import { BACKFILL_REVALIDATE_REASON, MANIFEST_MISS_REVALIDATE_REASON, MAX_BLOB_SIZE } from '@wispplace/constants'
 import type { SiteCache } from '@wispplace/database'
 import { type FileObjects, hasEmptyPathSegment } from '@wispplace/fs-utils'
 import { isHtmlContent, rewriteHtmlPaths } from '@wispplace/fs-utils/html-rewriter'
@@ -48,8 +48,15 @@ import { applyCustomHeaders, getIndexFiles, isValidMimeType } from './request-ut
 import { markRedirectNotFound } from './request-visibility'
 import { recordStorageMiss } from './revalidate-metrics'
 import { type EnqueueResult, enqueueRevalidate } from './revalidate-queue'
+import {
+	createSiteBackfill,
+	lookupSiteRecordOnPds,
+	resolveSiteBackfillConfig,
+	type SiteBackfill,
+} from './site-backfill'
 import { buildSiteManifest, resolveStorageKey, type SiteManifest } from './site-storage-keys'
 import { addPublicSourceCidIfChecksumMatches, evictPublicCacheKey, isStorageUnavailableError, storage } from './storage'
+import { takedowns } from './takedowns'
 import { createTrace, logTrace, type RequestTrace, span } from './trace'
 import { type RevalidateOutcome, type UnavailableReason, unavailableLog } from './unavailable-log'
 import { getCachedSettings } from './utils'
@@ -869,6 +876,8 @@ export interface FileServingDependencies {
 	gzipProcessingConcurrency: number
 	/** Per-client limit on repairs of sites with no cached row; a default bucket when omitted. */
 	unknownSiteRepairs?: RepairAllowance
+	/** Asks the owner's PDS about a site with no cached row; without it every such site gets a blind repair. */
+	siteBackfill?: Pick<SiteBackfill, 'known' | 'check'>
 }
 
 /**
@@ -890,6 +899,7 @@ export function createFileServing(deps: FileServingDependencies) {
 		gzipOperations,
 		gzipProcessingConcurrency,
 		unknownSiteRepairs = createRepairAllowance(DEFAULT_REPAIR_ALLOWANCE),
+		siteBackfill,
 	} = deps
 	// Bound once: a backend without streaming or a hot-tier probe is served from buffered reads.
 	const getStream = storage.getStream?.bind(storage)
@@ -1886,22 +1896,35 @@ export function createFileServing(deps: FileServingDependencies) {
 		return response ?? (await resolver.expectedMissResponse()) ?? buildStyled404Response()
 	}
 
+	/**
+	 * A site with no cached row: never published, or published where the firehose
+	 * did not see it. A did:web names a host its owner chooses, free to mint and
+	 * slow to answer, so it gets no repair. Otherwise the owner's PDS decides: a
+	 * record it has is repaired through the revalidation worker while the visitor
+	 * waits on a retryable 503, one it lacks is a 404. Each client asks for a few
+	 * repairs a minute; when the PDS cannot be asked, the repair goes out unchecked
+	 * and is deduped per account (see revalidateDedupeKey).
+	 */
+	async function serveUnknownSite(options: CachedRequestOptions): Promise<Response> {
+		const { did, rkey, requestHeaders } = options
+		recordStorageMiss('manifest')
+		if (did.startsWith('did:web:')) return buildStyled404Response()
+		const known = siteBackfill?.known(did, rkey)
+		if (known === 'absent') return buildStyled404Response()
+		if (!unknownSiteRepairs.allow(requestClient(requestHeaders))) {
+			return buildStorageMissResponse({ reason: 'manifest-miss', revalidate: 'none' }, requestHeaders)
+		}
+		const state = known ?? (await siteBackfill?.check(did, rkey)) ?? 'unknown'
+		if (state === 'absent') return buildStyled404Response()
+		const reason = state === 'present' ? BACKFILL_REVALIDATE_REASON : MANIFEST_MISS_REVALIDATE_REASON
+		const { result } = await enqueueRevalidate(did, rkey, reason)
+		return buildStorageMissResponse({ reason: 'manifest-miss', revalidate: result }, requestHeaders)
+	}
+
 	async function resolveCachedRequest(options: CachedRequestOptions, trace: RequestTrace | null): Promise<Response> {
 		const { did, filePath, requestHeaders, rkey, strategy } = options
 		const manifest = await getSiteManifest(did, rkey, trace)
-		if (manifest === null) {
-			recordStorageMiss('manifest')
-			// With no cached row the account and site may be made up. A did:web names
-			// a host its owner chooses, free to mint and slow to answer, so it gets no
-			// repair; other accounts get one at a time (see revalidateDedupeKey), and
-			// each client a few a minute.
-			if (did.startsWith('did:web:')) return buildStyled404Response()
-			if (!unknownSiteRepairs.allow(requestClient(requestHeaders))) {
-				return buildStorageMissResponse({ reason: 'manifest-miss', revalidate: 'none' }, requestHeaders)
-			}
-			const { result } = await enqueueRevalidate(did, rkey, MANIFEST_MISS_REVALIDATE_REASON)
-			return buildStorageMissResponse({ reason: 'manifest-miss', revalidate: result }, requestHeaders)
-		}
+		if (manifest === null) return await serveUnknownSite(options)
 		const settings = await span(trace, 'db:settings', () => getCachedSettings(did, rkey))
 		const indexFiles = getIndexFiles(settings)
 		const resolveFile = (path: string) =>
@@ -2063,6 +2086,8 @@ export function createFileServing(deps: FileServingDependencies) {
 
 export type FileServing = ReturnType<typeof createFileServing>
 
+const siteBackfillConfig = resolveSiteBackfillConfig(process.env)
+
 const fileServing = createFileServing({
 	storage,
 	addPublicSourceCidIfChecksumMatches,
@@ -2075,6 +2100,9 @@ const fileServing = createFileServing({
 	triggerSiteHtmlHotCacheWarmup,
 	gzipOperations: defaultGzipOperations,
 	gzipProcessingConcurrency: resolveGzipProcessingConcurrency(process.env),
+	siteBackfill: siteBackfillConfig
+		? createSiteBackfill({ ...siteBackfillConfig, lookup: lookupSiteRecordOnPds, isTakenDown: takedowns.isTakenDown })
+		: undefined,
 })
 
 export const { serveFromCache, serveFileInternal, serveFromCacheWithRewrite, serveFileInternalWithRewrite } =
