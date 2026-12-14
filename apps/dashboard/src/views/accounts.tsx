@@ -27,10 +27,12 @@ import { LoadFailures } from './load-failures'
 
 const COLUMNS: readonly Column[] = [
 	{ name: 'account' },
-	{ name: 'pds', width: '22%', className: 'max-sm:hidden' },
+	// The first column to go as the pane narrows: the handle beside it must not be cut.
+	{ name: 'pds', width: '20%', className: 'max-lg:hidden' },
 	{ name: 'sites', width: '5rem', align: 'right', className: 'max-sm:hidden' },
 	{ name: 'domains', width: '6.5rem', align: 'right', className: 'max-sm:hidden' },
-	{ name: 'status', width: '13.5rem' },
+	// Room for "signed out"; what it gives up goes to the account's handle.
+	{ name: 'status', width: '9rem' },
 	{ name: 'actions', label: '', width: '11rem' },
 ]
 
@@ -133,7 +135,7 @@ export function AccountsView() {
 				{listed.map((row, index) => (
 					<Row key={row.key} rowProps={rowProps(index)} onActivate={() => showOnly(row)}>
 						<td className="name cell-main">
-							<span className="flex items-center gap-x-2">
+							<span className="flex flex-wrap items-center gap-x-2">
 								<ExternalLink href={`https://bsky.app/profile/${row.did}`} className="truncate text-ink">
 									@{row.handle}
 								</ExternalLink>
@@ -141,7 +143,7 @@ export function AccountsView() {
 								{scope === row.did && <Tag tone="pink">showing only</Tag>}
 							</span>
 						</td>
-						<td className="truncate max-sm:hidden">{hostOf(row.pds)}</td>
+						<td className="truncate max-lg:hidden">{hostOf(row.pds)}</td>
 						<td className="num max-sm:hidden">{siteCount(row)}</td>
 						<td className="num max-sm:hidden">{row.state === 'ready' ? (domainCount(row.did) ?? '—') : '—'}</td>
 						<td className="cell-side">

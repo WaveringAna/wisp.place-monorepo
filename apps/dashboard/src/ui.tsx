@@ -269,6 +269,13 @@ export interface Column {
 	sort?: 'ascending' | 'descending'
 }
 
+/** A column's `…:hidden` classes, for its `<col>`: hidden cells would otherwise leave their width behind as a gap. */
+const hiddenAt = (className: string | undefined) =>
+	className
+		?.split(' ')
+		.filter((name) => name.endsWith(':hidden'))
+		.join(' ') || undefined
+
 /** The chevron column of a sheet whose rows expand. */
 export const CHEVRON: Column = { name: 'chevron', label: '', className: 'chev', width: '2rem' }
 
@@ -294,7 +301,7 @@ export const Sheet = ({ columns, children, form, foot, stack }: SheetProps) => (
 		<table>
 			<colgroup>
 				{columns.map((column) => (
-					<col key={column.name} style={{ width: column.width }} />
+					<col key={column.name} className={hiddenAt(column.className)} style={{ width: column.width }} />
 				))}
 			</colgroup>
 			<thead>

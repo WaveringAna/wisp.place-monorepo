@@ -12,14 +12,7 @@ import { keys, useAction } from '../data/query'
 import { useSites } from '../data/sites'
 import { plural } from '../format'
 import { rowActions, useRovingList } from '../keys'
-import {
-	addressSuffix,
-	type CustomDomain,
-	type Domain,
-	domainKey,
-	suffixForLabel,
-	type WispDomain,
-} from '../model/domains'
+import { type CustomDomain, type Domain, domainKey, suffixForLabel, type WispDomain } from '../model/domains'
 import { useConfig, useScope, useServices } from '../services'
 import { notify } from '../store'
 import {
@@ -220,7 +213,6 @@ const GroupHead = ({ group, span, supporter, meta, none, holds }: GroupHeadProps
 function WispDomains({ groups, pending, move }: ListProps) {
 	const { clients } = useServices()
 	const { accounts, several } = useScope()
-	const { sitesHost } = useConfig()
 	const statuses = useAccountStatuses(accounts)
 	const sites = useSites(accounts)
 	const acting = useActingAs()
@@ -316,12 +308,8 @@ function WispDomains({ groups, pending, move }: ListProps) {
 									onActivate={() => openDomain(domain.domain)}
 								>
 									<td className="name cell-main">
-										<span className="block truncate">{domain.domain}</span>
-										<span className="cell-note">
-											<span className="truncate">
-												+ <i>site</i>
-												{addressSuffix(domain.domain, sitesHost)}
-											</span>
+										<span className="flex items-center gap-x-2">
+											<span className="truncate">{domain.domain}</span>
 											{domain.sitesDefault && <Tag tone="pink">default</Tag>}
 										</span>
 									</td>
