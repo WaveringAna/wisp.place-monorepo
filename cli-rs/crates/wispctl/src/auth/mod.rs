@@ -495,6 +495,9 @@ pub async fn authenticate(
     )
     .await?;
     let (did, _) = session.session_info().await;
+    // The account's wispctl 1.x session can never be used again. Left behind, it is one more
+    // item for the keychain to ask about.
+    keychain::delete_stored_oauth_session(did.as_str());
     {
         let store = db
             .lock()

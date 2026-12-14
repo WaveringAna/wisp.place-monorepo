@@ -294,6 +294,9 @@ Credential Manager, or the Secret Service on Linux), keyed by DID. Running
 `wispctl deploy your-handle.bsky.social` from any other directory reuses that stored session
 instead of opening the browser again.
 
+On macOS everything wispctl stores is one keychain item, `wispctl` / `vault`. The keychain asks
+once for each new version of wispctl; choose **Always Allow** and that version does not ask again.
+
 If no OS credential store is available, OAuth sessions fall back to a local SQLite file at
 `~/.config/wispctl/state.sqlite` and the CLI warns you.
 

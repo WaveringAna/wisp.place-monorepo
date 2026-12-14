@@ -110,11 +110,21 @@ bun test --isolate scripts/wispctl-nix.test.ts
   keys (`account:`, `handle:`, `dir:`, `default_account`, `store_version`,
   `dir_oauth_port:`), same JSON account shape, 0600/0700 permissions. Existing
   installs keep their accounts, directory links and default account.
-- Keychain service `wispctl`. App passwords stay at `app-password:<did>`
-  (shared with the TS CLI). jacquard OAuth sessions use their own namespace
-  (`oauth-v2:...` keychain accounts, `oauth_session_v2:` / `oauth_state_v2:` kv
-  fallback keys) and never read or overwrite the TS CLI's `<did>` /
-  `oauth_session:<did>` entries; `logout` removes both old and new entries.
+- Keychain service `wispctl`. App passwords are named `app-password:<did>`
+  (as in the TS CLI). jacquard OAuth sessions use their own namespace
+  (`oauth-v2:...`, with `oauth_session_v2:` / `oauth_state_v2:` kv fallback
+  keys) and never reuse the TS CLI's `<did>` / `oauth_session:<did>` entries;
+  a successful sign-in removes the account's `<did>` item, and `logout` removes
+  old and new entries alike.
+- On macOS those names are keys in one keychain item, account `vault`, a JSON
+  object. The keychain asks about each item separately and again for every new
+  build (the binaries are ad-hoc signed), so one item means one question per
+  build instead of one per secret. A secret an earlier wispctl kept in an item
+  of its own moves into the vault when it is first read. The vault is read once
+  per run and rewritten under `~/.config/wispctl/keychain.lock`, which counts
+  rewrites so a run only reads it again when another wispctl has changed it.
+  Linux and Windows keep one item per secret: neither asks per item, and
+  Windows limits an item to 2560 bytes.
 - Blob bytes must match what the server and the dashboard upload (gzip level
   9, the header zlib writes) so unchanged files are reused whichever client
   deploys. `wispplace-gzip` is that compressor; its corpus test, the server's
