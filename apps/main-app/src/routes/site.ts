@@ -1,8 +1,9 @@
 import { Agent } from '@atproto/api'
 import type { NodeOAuthClient } from '@atproto/oauth-client-node'
-import { walkOwnedSubfs } from '@wispplace/atproto-utils'
 import { createLogger } from '@wispplace/observability'
+import { removeSite } from '@wispplace/site-records'
 import { Elysia } from 'elysia'
+import { agentSiteRepo, logSiteRecordsWarning } from '../lib/public-upload'
 import { SiteAddressError, type SiteAddresses } from '../lib/site-addresses'
 import { isValidSiteName } from '../lib/site-name'
 import { requireAuth, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
@@ -41,83 +42,17 @@ export const createSiteRoutes = (deps: SiteRouteDeps) => (client: NodeOAuthClien
 			}
 
 			try {
-				// Create agent with OAuth session
 				const agent = new Agent((url, init) => auth.session.fetchHandler(url, init))
-
-				// First, find the site's own subfs records, including chunks that
-				// hang off a parent subfs record
-				let subfsRkeys: string[] = []
-				try {
-					const existingRecord = await agent.com.atproto.repo.getRecord({
-						repo: auth.did,
-						collection: 'place.wisp.fs',
-						rkey: rkey,
-					})
-
-					if (
-						existingRecord.data.value &&
-						typeof existingRecord.data.value === 'object' &&
-						'root' in existingRecord.data.value
-					) {
-						const manifest = existingRecord.data.value as any
-						subfsRkeys = await walkOwnedSubfs(manifest.root, auth.did, async (subRkey) => {
-							try {
-								const record = await agent.com.atproto.repo.getRecord({
-									repo: auth.did,
-									collection: 'place.wisp.subfs',
-									rkey: subRkey,
-								})
-								return (record.data.value as any)?.root ?? null
-							} catch {
-								return null
-							}
-						})
-
-						if (subfsRkeys.length > 0) {
-							logger.info(`[Site] Found ${subfsRkeys.length} subfs records associated with ${rkey}`)
-						}
-					}
-				} catch (err) {
-					// Record might not exist, continue with deletion.
-					logger.warn('[Site] Could not fetch site record for subfs cleanup; continuing', { error: err })
-				}
-
-				// Delete the main record from AT Protocol
-				try {
-					await agent.com.atproto.repo.deleteRecord({
-						repo: auth.did,
-						collection: 'place.wisp.fs',
-						rkey: rkey,
-					})
-					logger.info(`[Site] Deleted site ${rkey} from PDS for ${auth.did}`)
-				} catch (err) {
-					logger.error(`[Site] Failed to delete site ${rkey} from PDS`, err)
-					throw new Error('Failed to delete site from AT Protocol')
-				}
-
-				// Delete associated subfs records
-				if (subfsRkeys.length > 0) {
-					logger.info(`[Site] Deleting ${subfsRkeys.length} associated subfs records for ${rkey}`)
-
-					await Promise.all(
-						subfsRkeys.map(async (subRkey) => {
-							try {
-								await agent.com.atproto.repo.deleteRecord({
-									repo: auth.did,
-									collection: 'place.wisp.subfs',
-									rkey: subRkey,
-								})
-
-								logger.info(`[Site] Deleted subfs record: ${subRkey}`)
-							} catch (err) {
-								// Log but don't fail if subfs deletion fails.
-								logger.error('[Site] Failed to delete subfs record', err, { rkey: subRkey })
-							}
-						}),
-					)
-
-					logger.info(`[Site] Deleted ${subfsRkeys.length} subfs records for ${rkey}`)
-				}
+				const removed = await removeSite({
+					repo: agentSiteRepo(agent, auth.did),
+					siteName: rkey,
+					onWarning: logSiteRecordsWarning,
+				})
+				logger.info(`[Site] Deleted site ${rkey} from PDS for ${auth.did}`, {
+					subfsDeleted: removed.subfsDeleted,
+					subfsFailed: removed.subfsFailed,
+					settingsRemoved: removed.settingsRemoved,
+				})
 
 				try {
 					await deps.siteAddresses.forgetSite(auth.did, rkey)

@@ -5,12 +5,11 @@ import { createLogger } from '@wispplace/observability'
 import { Elysia } from 'elysia'
 import { isSupporter } from '../lib/db'
 import {
-	commitPublicUploadManifest,
-	deleteDetachedSubfs,
+	createEmptyPublicSite,
 	invalidUploadError,
-	loadExistingUploadState,
 	PublicUploadError,
 	processUploadInBackground,
+	publicUploadError,
 	selectPublicUploadFiles,
 	UPLOAD_BUSY_MESSAGE,
 	UPLOAD_FAILED_MESSAGE,
@@ -37,10 +36,6 @@ function earlyWispRequest({ request }: { request: Request }): Response | undefin
 	return requestBodyAdmission.admit(request)
 }
 
-function publicUploadError(error: unknown): PublicUploadError {
-	return error instanceof PublicUploadError ? error : new PublicUploadError(500, UPLOAD_FAILED_MESSAGE)
-}
-
 async function maxLogicalUploadBytes(did: string): Promise<number> {
 	try {
 		return (await isSupporter(did)) ? MAX_SITE_SIZE_SUPPORTER : MAX_SITE_SIZE
@@ -48,24 +43,6 @@ async function maxLogicalUploadBytes(did: string): Promise<number> {
 		logger.error('Unable to determine public upload quota', { errorKind: 'supporter_lookup_failed' })
 		throw new PublicUploadError(500, UPLOAD_FAILED_MESSAGE)
 	}
-}
-
-async function putEmptySite(agent: Agent, did: string, siteName: string) {
-	return await withSiteUploadLock(did, siteName, async () => {
-		const existingState = await loadExistingUploadState(agent, did, siteName)
-		const committed = await commitPublicUploadManifest(
-			agent,
-			did,
-			siteName,
-			{ type: 'directory', entries: [] },
-			0,
-			undefined,
-			undefined,
-			existingState.rootCid,
-		)
-		await deleteDetachedSubfs(agent, did, existingState.ownedSubfs, committed)
-		return committed
-	})
 }
 
 function startLockedUpload(
@@ -144,8 +121,8 @@ async function createEmptySiteResponse(
 	fileCount: 0
 	siteName: string
 }> {
-	const committed = await putEmptySite(agent, did, siteName)
-	return { success: true, uri: committed.record.data.uri, cid: committed.record.data.cid, fileCount: 0, siteName }
+	const committed = await withSiteUploadLock(did, siteName, () => createEmptyPublicSite(agent, did, siteName))
+	return { success: true, uri: committed.uri, cid: committed.cid, fileCount: 0, siteName }
 }
 
 function reserveUploadJob(did: string, siteName: string, fileCount: number): string {

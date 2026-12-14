@@ -5,7 +5,8 @@ import type { FsDirectory, FsDirectoryNode, FsFileNode } from './site-tree'
 
 export interface UploadedFile {
 	name: string
-	content: Buffer
+	/** The bytes as uploaded. `Uint8Array` so this module type-checks in a browser project; a Node Buffer is one. */
+	content: Uint8Array
 	mimeType: string
 	size: number
 	compressed?: boolean
