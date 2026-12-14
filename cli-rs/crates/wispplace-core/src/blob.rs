@@ -1,7 +1,9 @@
 //! Byte-compatible blob preparation for the TypeScript CLI.
 use crate::mime_table;
 use sha2::{Digest, Sha256};
-use std::io::{self, Write};
+
+/// The one gzip every client writes: see `wispplace-gzip`.
+pub use wispplace_gzip::gzip;
 
 pub fn compute_cid(bytes: &[u8]) -> String {
     let mut cid = vec![1, 0x55, 0x12, 0x20];
@@ -12,15 +14,6 @@ pub fn compute_cid(bytes: &[u8]) -> String {
             .encode(&cid)
             .to_ascii_lowercase()
     )
-}
-
-pub fn gzip(bytes: &[u8]) -> io::Result<Vec<u8>> {
-    let mut encoder = flate2::GzBuilder::new()
-        .mtime(0)
-        .operating_system(3)
-        .write(Vec::new(), flate2::Compression::best());
-    encoder.write_all(bytes)?;
-    encoder.finish()
 }
 
 /// gzip OS is platform-specific in Node/Bun; the payload and checksum are not.

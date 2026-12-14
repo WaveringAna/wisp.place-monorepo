@@ -1,0 +1,13 @@
+[package]
+name = "wispplace-gzip-wasm"
+description = "wispplace-gzip behind a C ABI, built to WebAssembly for the dashboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wispplace-gzip = { path = "../wispplace-gzip" }

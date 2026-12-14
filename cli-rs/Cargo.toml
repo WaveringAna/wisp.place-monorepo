@@ -61,6 +61,12 @@ rustls-native-certs = "0.8.4"
 webpki-root-certs = "1.0.10"
 
 
+# The dashboard's gzip (crates/wispplace-gzip-wasm) compresses whole sites in a
+# browser tab, so unlike the CLI it is built for speed rather than size.
+[profile.wasm]
+inherits = "release"
+opt-level = 3
+
 [profile.release]
 opt-level = "z"
 lto = "fat"

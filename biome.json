@@ -7,7 +7,14 @@
 	},
 	"files": {
 		"ignoreUnknown": true,
-		"includes": ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx", "!packages/@wispplace/lexicons"]
+		"includes": [
+			"**/*.ts",
+			"**/*.tsx",
+			"**/*.js",
+			"**/*.jsx",
+			"!packages/@wispplace/lexicons",
+			"!cli-rs/crates/wispplace-gzip/tests/fixtures"
+		]
 	},
 	"formatter": {
 		"enabled": true,

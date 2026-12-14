@@ -7,10 +7,10 @@ license.workspace = true
 
 [dependencies]
 wispplace-lexicons = { path = "../wispplace-lexicons" }
+wispplace-gzip = { path = "../wispplace-gzip" }
 jacquard-common.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-flate2.workspace = true
 sha2.workspace = true
 data-encoding.workspace = true
 ignore.workspace = true

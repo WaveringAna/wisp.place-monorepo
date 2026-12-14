@@ -1,0 +1,1058 @@
+@import "tailwindcss";
+
+/* Tokens mirror landingpage.html: rose/bone paper by day, dusky violet by night.
+   The theme toggle sets data-theme on <html>; otherwise the system preference wins. */
+:root {
+	color-scheme: light dark;
+
+	--paper: light-dark(oklch(0.986 0.008 345), oklch(0.21 0.035 290));
+	--paper-2: light-dark(oklch(0.958 0.021 348), oklch(0.18 0.035 290));
+	--card: light-dark(oklch(0.996 0.003 345), oklch(0.27 0.035 290));
+	/* Landing-page objects: the pane is a tinted sheet and everything on it (rows, inputs)
+	   is a card-coloured object outlined in ink with an offset shadow, so structure comes
+	   from the outline rather than from near-identical tints. */
+	--pane: light-dark(oklch(0.958 0.021 348), oklch(0.18 0.035 290));
+	--row: var(--card);
+	--row-edge: light-dark(oklch(0.42 0.06 355), oklch(0.1 0.03 290));
+	--ink: light-dark(oklch(0.26 0.031 352), oklch(0.94 0.012 330));
+	--ink-soft: light-dark(oklch(0.45 0.031 350), oklch(0.76 0.03 320));
+	--line: light-dark(oklch(0.45 0.06 355), oklch(0.1 0.03 290));
+	--rule: light-dark(oklch(0.8 0.045 350), oklch(0.34 0.04 290));
+	/* The dashboard pane's frame and the footer's top edge, which the fairy holds and sits on. */
+	--rail: light-dark(oklch(0.42 0.06 355), oklch(0.52 0.06 300));
+
+	--rose: light-dark(oklch(0.5 0.16 9), oklch(0.83 0.11 5));
+	--shadow: light-dark(oklch(0.85 0.07 5), oklch(0.08 0.03 290 / 0.9));
+	--ok: light-dark(oklch(0.47 0.1 153), oklch(0.82 0.15 150));
+	--warn: light-dark(oklch(0.51 0.105 72), oklch(0.86 0.13 85));
+	--bad: light-dark(oklch(0.51 0.165 21), oklch(0.74 0.16 20));
+
+	/* Pastels stay the same in both themes and always carry dark text. */
+	--pink: oklch(0.85 0.08 5);
+	--lilac: oklch(0.84 0.075 300);
+	--butter: oklch(0.93 0.095 95);
+	--mint: oklch(0.89 0.075 165);
+	--on-pastel: oklch(0.26 0.031 352);
+
+	--term-bg: light-dark(oklch(0.31 0.04 340), oklch(0.14 0.03 290));
+	--term-text: oklch(0.93 0.02 350);
+	--term-dim: oklch(0.72 0.03 300);
+}
+
+:root[data-theme="light"] {
+	color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+	color-scheme: dark;
+}
+
+@theme inline {
+	--font-mono: "JetBrains Mono", ui-monospace, monospace;
+	--font-display: "Fraunces", "Iowan Old Style", Georgia, serif;
+	--font-hand: "Caveat", "Comic Sans MS", cursive;
+
+	--color-paper: var(--paper);
+	--color-paper-2: var(--paper-2);
+	--color-card: var(--card);
+	--color-pane: var(--pane);
+	--color-row: var(--row);
+	--color-row-edge: var(--row-edge);
+	--color-ink: var(--ink);
+	--color-ink-soft: var(--ink-soft);
+	--color-line: var(--line);
+	--color-rule: var(--rule);
+	--color-rail: var(--rail);
+	--color-rose: var(--rose);
+	--color-pink: var(--pink);
+	--color-lilac: var(--lilac);
+	--color-butter: var(--butter);
+	--color-mint: var(--mint);
+	--color-on-pastel: var(--on-pastel);
+	--color-ok: var(--ok);
+	--color-warn: var(--warn);
+	--color-bad: var(--bad);
+}
+
+@layer base {
+	html {
+		scrollbar-gutter: stable;
+	}
+
+	body {
+		background: var(--paper);
+		color: var(--ink);
+		font-family: var(--font-mono);
+		font-size: 0.875rem;
+		line-height: 1.6;
+	}
+
+	::selection {
+		background: var(--pink);
+		color: var(--on-pastel);
+	}
+
+	:focus-visible {
+		outline: 2px solid var(--rose);
+		outline-offset: 2px;
+	}
+
+	a {
+		color: var(--rose);
+		text-underline-offset: 3px;
+	}
+
+	a:hover {
+		text-decoration: underline wavy;
+	}
+}
+
+@layer components {
+	.btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.3rem 0.85rem;
+		border: 1.5px solid var(--rule);
+		border-radius: 999px;
+		background: var(--card);
+		color: var(--ink);
+		font-weight: 500;
+		white-space: nowrap;
+		cursor: pointer;
+		transition:
+			transform 140ms ease,
+			box-shadow 140ms ease,
+			border-color 140ms ease,
+			background 140ms ease;
+	}
+
+	.btn:hover:not(:disabled) {
+		border-color: var(--rose);
+	}
+
+	.btn:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+
+	.btn-primary {
+		border: 2px solid var(--line);
+		background: var(--pink);
+		color: var(--on-pastel);
+		font-weight: 700;
+		box-shadow: 2px 2px 0 var(--shadow);
+	}
+
+	.btn-primary:hover:not(:disabled) {
+		border-color: var(--line);
+		background: var(--butter);
+		transform: translate(-1px, -1px);
+		box-shadow: 3px 3px 0 var(--shadow);
+	}
+
+	.btn-primary:active:not(:disabled) {
+		transform: translate(1px, 1px);
+		box-shadow: 1px 1px 0 var(--shadow);
+	}
+
+	.btn-ghost {
+		border-color: transparent;
+		background: transparent;
+		color: var(--ink-soft);
+		padding-inline: 0.55rem;
+	}
+
+	.btn-ghost:hover:not(:disabled) {
+		border-color: transparent;
+		background: var(--paper-2);
+		color: var(--ink);
+	}
+
+	.btn-danger {
+		border-color: transparent;
+		background: transparent;
+		color: var(--bad);
+		padding-inline: 0.55rem;
+	}
+
+	.btn-danger:hover:not(:disabled) {
+		border-color: transparent;
+		background: color-mix(in oklch, var(--bad) 12%, transparent);
+	}
+
+	.kbd {
+		display: inline-grid;
+		place-items: center;
+		min-width: 1.45em;
+		padding: 0 0.3em;
+		border: 1px solid var(--rule);
+		border-bottom-width: 2px;
+		border-radius: 0.3rem;
+		background: var(--card);
+		color: var(--ink-soft);
+		font-size: 0.72rem;
+		line-height: 1.5;
+	}
+
+	.tag {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		padding: 0 0.45rem;
+		border-radius: 999px;
+		background: var(--paper-2);
+		color: var(--ink-soft);
+		font-size: 0.7rem;
+		line-height: 1.6;
+		white-space: nowrap;
+	}
+
+	.tag-pink {
+		background: var(--pink);
+		color: var(--on-pastel);
+	}
+
+	.tag-lilac {
+		background: var(--lilac);
+		color: var(--on-pastel);
+	}
+
+	.tag-mint {
+		background: var(--mint);
+		color: var(--on-pastel);
+	}
+
+	.tag-butter {
+		background: var(--butter);
+		color: var(--on-pastel);
+	}
+
+	.input {
+		width: 100%;
+		min-width: 0;
+		padding: 0.4rem 0.7rem;
+		border: 1.5px solid var(--row-edge);
+		border-radius: 0.6rem;
+		background: var(--card);
+		color: var(--ink);
+		transition: border-color 140ms ease;
+	}
+
+	/* Our own caret, drawn in the theme's ink and kept clear of the rounded corner; the native
+	   one sits on the padding edge and pokes past the curve. */
+	select.input {
+		--caret: 0.4rem;
+		appearance: none;
+		padding-right: 2.4rem;
+		background-image:
+			linear-gradient(45deg, transparent calc(50% - 0.8px), var(--ink-soft) 0 calc(50% + 0.8px), transparent 0),
+			linear-gradient(135deg, transparent calc(50% - 0.8px), var(--ink-soft) 0 calc(50% + 0.8px), transparent 0);
+		background-position:
+			calc(100% - 0.95rem - var(--caret)) 55%,
+			calc(100% - 0.95rem) 55%;
+		background-size: var(--caret) var(--caret);
+		background-repeat: no-repeat;
+	}
+
+	.input::placeholder {
+		color: color-mix(in oklch, var(--ink-soft) 70%, transparent);
+	}
+
+	.input:hover:not(:disabled) {
+		border-color: color-mix(in oklch, var(--rose) 45%, var(--rule));
+	}
+
+	.input:focus-visible {
+		outline: none;
+		border-color: var(--rose);
+		box-shadow: 0 0 0 3px color-mix(in oklch, var(--rose) 22%, transparent);
+	}
+
+	.input:disabled {
+		opacity: 0.55;
+	}
+
+	.field-label {
+		display: block;
+		margin-bottom: 0.25rem;
+		color: var(--ink-soft);
+		font-size: 0.75rem;
+	}
+
+	.hint {
+		color: var(--ink-soft);
+		font-size: 0.75rem;
+	}
+
+	/* Terminal-style toggles: the native input stays focusable, the glyph is drawn beside it. */
+	.toggle {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 0.5rem;
+		cursor: pointer;
+	}
+
+	.toggle input {
+		position: absolute;
+		opacity: 0;
+		width: 1px;
+		height: 1px;
+	}
+
+	.toggle .glyph {
+		flex-shrink: 0;
+		color: var(--ink-soft);
+		white-space: pre;
+	}
+
+	.toggle input[type="checkbox"] + .glyph::before {
+		content: "[ ]";
+	}
+
+	.toggle input[type="checkbox"]:checked + .glyph::before {
+		content: "[x]";
+		color: var(--rose);
+	}
+
+	.toggle input[type="radio"] + .glyph::before {
+		content: "( )";
+	}
+
+	.toggle input[type="radio"]:checked + .glyph::before {
+		content: "(•)";
+		color: var(--rose);
+	}
+
+	.toggle input:focus-visible + .glyph {
+		outline: 2px solid var(--rose);
+		outline-offset: 1px;
+		border-radius: 0.2rem;
+	}
+
+	.toggle:has(input:disabled) {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+
+	.segmented {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 0.25rem;
+		padding: 0.2rem;
+		border: 1.5px solid var(--rule);
+		border-radius: 999px;
+		background: var(--card);
+	}
+
+	.segmented label {
+		padding: 0.15rem 0.75rem;
+		border-radius: 999px;
+		color: var(--ink-soft);
+		cursor: pointer;
+	}
+
+	.segmented label:has(input:checked) {
+		background: var(--pink);
+		color: var(--on-pastel);
+		font-weight: 700;
+	}
+
+	.segmented label:has(input:focus-visible) {
+		outline: 2px solid var(--rose);
+		outline-offset: 1px;
+	}
+
+	.segmented input {
+		position: absolute;
+		opacity: 0;
+		width: 1px;
+		height: 1px;
+	}
+
+	/* Upload: labelled rows like a site's details, ending in a command line. */
+	.upload-fields {
+		display: grid;
+		grid-template-columns: 5rem minmax(0, 1fr);
+		align-items: center;
+		gap: 0.9rem 1.25rem;
+		min-width: 0;
+	}
+
+	.upload-fields > .segmented {
+		justify-self: start;
+	}
+
+	.upload-label {
+		color: var(--ink-soft);
+	}
+
+	@media (max-width: 640px) {
+		.upload-fields {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0.35rem;
+		}
+
+		.upload-label {
+			margin-top: 0.6rem;
+			font-size: 0.75rem;
+		}
+	}
+
+	/* A claim picker followed by the rest of the address it builds. */
+	.address-field {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		min-width: 0;
+	}
+
+	.address-field select {
+		flex: none;
+		width: auto;
+	}
+
+	/* Top-aligned, for a field taller than one line. */
+	.upload-label-top {
+		align-self: start;
+		padding-top: 0.6rem;
+	}
+
+	/* The drop target is the folder picker too, so it is one big button. */
+	.dropzone {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 0.35rem;
+		width: 100%;
+		min-height: 11rem;
+		padding: 1.5rem 1rem;
+		border: 1.5px dashed var(--rule);
+		border-radius: 0.75rem;
+		background: var(--row);
+		color: var(--ink);
+		text-align: center;
+		cursor: pointer;
+		transition:
+			border-color 120ms ease,
+			background 120ms ease;
+	}
+
+	.dropzone:hover {
+		border-color: color-mix(in oklch, var(--rose) 60%, var(--rule));
+	}
+
+	.dropzone:focus-visible {
+		outline: 2px solid var(--rose);
+		outline-offset: 2px;
+	}
+
+	.dropzone:disabled {
+		cursor: progress;
+		opacity: 0.7;
+	}
+
+	.dropzone-icon {
+		margin-bottom: 0.35rem;
+		color: var(--rose);
+		transition: transform 160ms ease-out;
+	}
+
+	.dropzone-title {
+		font-weight: 700;
+	}
+
+	.dropzone-hint {
+		color: var(--ink-soft);
+		font-size: 0.8rem;
+	}
+
+	.dropzone-full {
+		border-style: solid;
+		border-color: var(--row-edge);
+		box-shadow: 3px 3px 0 var(--shadow);
+	}
+
+	.dropzone-full .dropzone-icon {
+		color: var(--ok);
+	}
+
+	.dropzone-over {
+		border-style: solid;
+		border-color: var(--rose);
+		background: color-mix(in oklch, var(--pink) 18%, var(--row));
+	}
+
+	.dropzone-over .dropzone-icon {
+		transform: translateY(-3px) scale(1.06);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.dropzone-icon {
+			transition: none;
+		}
+	}
+
+	.dropzone-alt {
+		margin-top: 0.5rem;
+		color: var(--ink-soft);
+		font-size: 0.8rem;
+		text-align: center;
+	}
+
+	.link-button {
+		color: var(--rose);
+		cursor: pointer;
+	}
+
+	.link-button:hover {
+		text-decoration: underline;
+	}
+
+	.upload-command {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		margin-top: 1.5rem;
+		padding-top: 1rem;
+		border-top: 2px dashed var(--rule);
+	}
+
+	/* A strip that stays on one line on a phone and scrolls sideways instead of wrapping. */
+	.scroll-x {
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+
+	.scroll-x::-webkit-scrollbar {
+		display: none;
+	}
+
+	/* The only scrolling region: the page stays put around it. */
+	.pane-body {
+		scrollbar-gutter: stable;
+		scrollbar-width: thin;
+		scrollbar-color: var(--rule) transparent;
+	}
+
+	/* Sheets: one outlined table per list, so a long list reads as a single calm object. The header
+	   row names the columns, which is what makes a date a date and a site name a site name. */
+	.sheet {
+		border: 1.5px solid var(--row-edge);
+		border-radius: 0.75rem;
+		background: var(--row);
+		box-shadow: 3px 3px 0 var(--shadow);
+		overflow: hidden;
+	}
+
+	.sheet table {
+		width: 100%;
+		border-collapse: collapse;
+	}
+
+	.sheet th {
+		padding: 0.45rem 1rem;
+		border-bottom: 1.5px solid color-mix(in oklch, var(--rule) 70%, transparent);
+		background: color-mix(in oklch, var(--pane) 55%, var(--row));
+		color: var(--ink-soft);
+		font-size: 0.72rem;
+		font-weight: 400;
+		letter-spacing: 0.04em;
+		text-align: left;
+		white-space: nowrap;
+	}
+
+	.sheet td {
+		padding: 0.6rem 1rem;
+		border-top: 1px solid color-mix(in oklch, var(--rule) 70%, transparent);
+		color: var(--ink-soft);
+		vertical-align: middle;
+	}
+
+	.sheet tbody tr:first-child > td {
+		border-top: 0;
+	}
+
+	.sheet .num {
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.sheet .name {
+		color: var(--ink);
+		font-weight: 700;
+	}
+
+	/* Cells of buttons at the right edge: tight, and never the reason a row wraps. */
+	.sheet .acts {
+		width: 1%;
+		padding-block: 0.3rem;
+		text-align: right;
+		white-space: nowrap;
+	}
+
+	.sheet .row {
+		cursor: pointer;
+		transition: background 120ms ease;
+	}
+
+	.sheet .row:hover > td {
+		background: color-mix(in oklch, var(--rose) 6%, var(--row));
+	}
+
+	.sheet .row:focus-visible {
+		outline: none;
+	}
+
+	.sheet .row:focus-within > td {
+		background: color-mix(in oklch, var(--rose) 10%, var(--row));
+	}
+
+	.sheet .row:focus-within > td:first-child {
+		box-shadow: inset 3px 0 0 var(--rose);
+	}
+
+	/* A quiet chevron on expandable rows, lit in rose for the cursor row and turned for an open one. */
+	.sheet .chev {
+		width: 2rem;
+		padding-right: 0;
+	}
+
+	.sheet .chev::before {
+		content: "›";
+		display: inline-block;
+		color: var(--ink-soft);
+		opacity: 0.45;
+		transition:
+			opacity 120ms ease,
+			color 120ms ease,
+			rotate 160ms ease;
+	}
+
+	.sheet .row:focus-within .chev::before,
+	.sheet .row[aria-expanded="true"] .chev::before {
+		color: var(--rose);
+		opacity: 1;
+	}
+
+	.sheet .row[aria-expanded="true"] .chev::before {
+		rotate: 90deg;
+	}
+
+	/* The open row's details sit under it, indented past the chevron, against a hairline. */
+	.sheet .detail > td {
+		padding: 0 1rem 1rem 3rem;
+		border-top: 0;
+	}
+
+	/* Zero intrinsic width, stretched to the cell: the details never widen a column above them. */
+	.detail-box {
+		width: 0;
+		min-width: 100%;
+		padding: 0.4rem 0 0.4rem 1rem;
+		border-left: 1.5px solid var(--rule);
+	}
+
+	.detail-grid {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 0.9rem 1.5rem;
+	}
+
+	.detail-grid dt {
+		color: var(--ink-soft);
+		font-size: 0.75rem;
+	}
+
+	.detail-grid dd {
+		color: var(--ink);
+		overflow-wrap: anywhere;
+	}
+
+	/* The last line of a sheet that adds to it: same object, a step quieter than the rows above. */
+	.row-form {
+		display: flex;
+		align-items: flex-end;
+		gap: 0.75rem;
+		padding: 0.85rem 1rem;
+		border-top: 1.5px dashed var(--rule);
+		background: color-mix(in oklch, var(--pane) 55%, var(--row));
+	}
+
+	.row-form .field {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.sheet-foot {
+		display: flex;
+		justify-content: space-between;
+		gap: 1rem;
+		padding: 0.45rem 1rem;
+		border-top: 1.5px dashed var(--rule);
+		background: color-mix(in oklch, var(--pane) 55%, var(--row));
+		color: var(--ink-soft);
+		font-size: 0.75rem;
+	}
+
+	/* Status is a glyph and a word: the colour helps, the word carries it. */
+	.st {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		color: var(--ink);
+		white-space: nowrap;
+	}
+
+	.st::before {
+		width: 1em;
+		font-weight: 700;
+		text-align: center;
+	}
+
+	.st-ok::before {
+		content: "✓";
+		color: var(--ok);
+	}
+
+	.st-warn::before {
+		content: "!";
+		color: var(--warn);
+	}
+
+	.st-bad::before {
+		content: "✗";
+		color: var(--bad);
+	}
+
+	.st-muted {
+		color: var(--ink-soft);
+	}
+
+	.st-muted::before {
+		content: "·";
+	}
+
+	.st-lock::before {
+		content: "⌂";
+		color: var(--lilac);
+	}
+
+	/* The one thing on a tab that needs you, at the top instead of a tag in row four. */
+	.callout {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 0.75rem;
+		margin-bottom: 1.25rem;
+		padding: 0.6rem 1rem;
+		border: 1.5px solid var(--rule);
+		border-left: 4px solid var(--warn);
+		border-radius: 0.6rem;
+		background: var(--card);
+	}
+
+	.callout::before {
+		content: "!";
+		color: var(--warn);
+		font-weight: 700;
+	}
+
+	/* News rather than a problem: nothing is wrong, so no warning colour. */
+	.callout-quiet {
+		border-left-color: var(--rose);
+	}
+
+	.callout-quiet::before {
+		content: "✦";
+		color: var(--rose);
+	}
+
+	/* A callout holding a form: its buttons line up with the field, its mark with the first line. */
+	.callout-form {
+		align-items: flex-end;
+	}
+
+	.callout-form::before {
+		align-self: flex-start;
+	}
+
+	/* A second, quieter line under a cell's main text. */
+	.cell-note {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+		margin-top: 0.1rem;
+		font-size: 0.75rem;
+		font-weight: 400;
+		color: var(--ink-soft);
+	}
+
+	/* The numbers that answer "is anything wrong" before the lists do. */
+	.strip {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 0.75rem;
+		margin-bottom: 1.5rem;
+	}
+
+	.stat {
+		padding: 0.6rem 0.9rem;
+		border: 1.5px solid var(--rule);
+		border-radius: 0.75rem;
+		background: color-mix(in oklch, var(--card) 60%, var(--pane));
+	}
+
+	.stat-label {
+		color: var(--ink-soft);
+		font-size: 0.75rem;
+	}
+
+	.stat-value {
+		font-size: 1.3rem;
+		font-weight: 700;
+		line-height: 1.3;
+	}
+
+	.stat-value small {
+		margin-left: 0.5rem;
+		color: var(--ink-soft);
+		font-size: 0.78rem;
+		font-weight: 400;
+	}
+
+	@media (max-width: 640px) {
+		.sheet .detail > td {
+			padding-left: 1rem;
+		}
+
+		.detail-grid {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0.5rem;
+		}
+
+		.strip {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+
+	.terminal {
+		border: 2px solid var(--line);
+		border-radius: 0.9rem;
+		background: var(--term-bg);
+		color: var(--term-text);
+		box-shadow: 4px 4px 0 var(--shadow);
+		overflow: auto;
+	}
+
+	.terminal-head {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.3rem 0.5rem 0.3rem 1rem;
+		border-bottom: 1px solid oklch(1 0 0 / 0.1);
+		color: var(--term-dim);
+		font-size: 0.72rem;
+	}
+
+	.terminal-head .btn-ghost {
+		margin-left: auto;
+		color: var(--term-text);
+	}
+
+	.terminal .dim {
+		color: var(--term-dim);
+	}
+
+	.terminal .prompt {
+		color: var(--pink);
+	}
+
+	.terminal .good {
+		color: oklch(0.82 0.15 150);
+	}
+
+	.terminal .warn {
+		color: oklch(0.86 0.13 85);
+	}
+
+	.terminal .fail {
+		color: oklch(0.74 0.16 20);
+	}
+
+	.terminal a {
+		color: oklch(0.88 0.06 235);
+	}
+
+	/* corner.png is 2412×5000. Her seat sits 1.62 widths below its top edge, her hair's
+	   right edge reaches 0.87 of its width and her fingertips 0.93. The frame puts the
+	   seat on the footer and her hair against the pane's left rail (1.5rem into the
+	   footer's row, matching the column padding), so her hand curls over it. It ends at
+	   the footer's bottom, so her legs are cut off by it rather than stretching the page. */
+	.mascot {
+		--mascot-width: clamp(13rem, 17vw, 17rem);
+		position: absolute;
+		right: calc(100% - 1.5rem - var(--mascot-width) * 0.13);
+		bottom: 0;
+		width: var(--mascot-width);
+		height: calc(var(--mascot-width) * 1.62 + 100%);
+		overflow: hidden;
+		pointer-events: none;
+		user-select: none;
+	}
+
+	.mascot img {
+		position: absolute;
+		top: 0;
+		left: 0;
+		width: 100%;
+		max-width: none;
+	}
+
+	/* No gutter left once the 72rem column fills the screen. */
+	@media (max-width: 1151px) {
+		.mascot {
+			display: none;
+		}
+	}
+
+	.dialog {
+		width: min(42rem, calc(100vw - 2rem));
+		max-height: calc(100dvh - 3rem);
+		margin: auto;
+		padding: 0;
+		border: 2px solid var(--line);
+		border-radius: 1.1rem;
+		background: var(--card);
+		color: var(--ink);
+		box-shadow: 6px 6px 0 var(--shadow);
+		overflow: hidden;
+	}
+
+	.dialog[open] {
+		display: flex;
+		flex-direction: column;
+		animation: dialog-in 180ms cubic-bezier(0.34, 1.56, 0.64, 1);
+	}
+
+	.dialog::backdrop {
+		background: oklch(0.2 0.03 300 / 0.45);
+		backdrop-filter: blur(2px);
+	}
+
+	/* The one-time donation note (editor/donate.tsx): a small centred card, no title bar. */
+	.dialog.donate {
+		width: min(22rem, calc(100vw - 2rem));
+		padding: 1.4rem 1.3rem 1rem;
+		text-align: center;
+	}
+
+	.donate-heart {
+		display: grid;
+		place-items: center;
+		width: 2.8rem;
+		height: 2.8rem;
+		margin: 0 auto;
+		border: 2px solid var(--line);
+		border-radius: 999px;
+		background: var(--pink);
+		color: var(--on-pastel);
+		font-size: 1.3rem;
+		box-shadow: 2px 2px 0 var(--shadow);
+	}
+
+	.donate-title {
+		margin: 0.5rem 0;
+		font-family: var(--font-display);
+		font-size: 1.15rem;
+		font-weight: 600;
+		line-height: 1.3;
+	}
+
+	.donate-links {
+		display: flex;
+		justify-content: center;
+		gap: 0.7rem;
+		margin: 1rem 0 0.6rem;
+	}
+
+	.donate-links a {
+		display: grid;
+		justify-items: center;
+		gap: 0.25rem;
+		color: var(--ink-soft);
+		font-size: 0.7rem;
+		text-decoration: none;
+	}
+
+	.donate-links a:hover {
+		color: var(--ink);
+		text-decoration: none;
+	}
+
+	.donate-mark {
+		display: grid;
+		place-items: center;
+		width: 3rem;
+		height: 3rem;
+		border: 2px solid var(--line);
+		border-radius: 0.9rem;
+		box-shadow: 2px 2px 0 var(--shadow);
+		transition:
+			transform 140ms ease,
+			box-shadow 140ms ease;
+	}
+
+	.donate-links a:hover .donate-mark {
+		transform: translate(-1px, -1px);
+		box-shadow: 3px 3px 0 var(--shadow);
+	}
+
+	.donate-mark svg {
+		width: 1.4rem;
+		height: 1.4rem;
+		fill: #fff;
+	}
+
+	.skeleton {
+		border-radius: 0.3rem;
+		background: var(--paper-2);
+		animation: pulse 1.4s ease-in-out infinite;
+	}
+
+	.spin {
+		display: inline-block;
+		animation: spin 0.9s linear infinite;
+	}
+}
+
+@keyframes dialog-in {
+	from {
+		opacity: 0;
+		transform: scale(0.96) translateY(6px);
+	}
+}
+
+@keyframes pulse {
+	50% {
+		opacity: 0.45;
+	}
+}
+
+@keyframes spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 1ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 1ms !important;
+	}
+}

@@ -1,0 +1,62 @@
+[
+	{
+		"file": "bundle.js",
+		"size": 159878,
+		"gzipSize": 51223,
+		"gzipSha256": "da2e5554829accf8daacc75887ed78cb2687992ceddfd3f0c1a8a86d59f02e5e"
+	},
+	{
+		"file": "cli.md",
+		"size": 17210,
+		"gzipSize": 6418,
+		"gzipSha256": "45410a73c3ccce4d970e4358f67a1ab2961d9d001ba3896688db1569a0a3e976"
+	},
+	{
+		"file": "empty.txt",
+		"size": 0,
+		"gzipSize": 20,
+		"gzipSha256": "f61f27bd17de546264aa58f40f3aafaac7021e0ef69c17f6b1b4cd7664a037ec"
+	},
+	{
+		"file": "fairy.svg",
+		"size": 18882,
+		"gzipSize": 5381,
+		"gzipSha256": "bf8729511b471d33237a337d23bd479549a841679a362695903d05469b6fe7e5"
+	},
+	{
+		"file": "landing.html",
+		"size": 82289,
+		"gzipSize": 20058,
+		"gzipSha256": "48378d0a436f4291684b8137f68c7bf4ffda1d720f85cf93fe6b3959f0b31aaf"
+	},
+	{
+		"file": "lexicon.json",
+		"size": 2462,
+		"gzipSize": 831,
+		"gzipSha256": "7626bca44cb2f0bccefed0c151f3db579de5a08d33b827ce0e5ab725e91f441a"
+	},
+	{
+		"file": "llms.txt",
+		"size": 21916,
+		"gzipSize": 5980,
+		"gzipSha256": "7fb19a0b9d453a01856475174975ef0b8dbc8b3c4409f5e397129ccdba7ed1e9"
+	},
+	{
+		"file": "one-byte.txt",
+		"size": 1,
+		"gzipSize": 21,
+		"gzipSha256": "394e0a2720b246cfcf432e6c69f453c58fbfbfbe3286fd2258e162a9cf0a5c95"
+	},
+	{
+		"file": "repeats.txt",
+		"size": 147520,
+		"gzipSize": 22190,
+		"gzipSha256": "65f01307a06ceb8d3e2483143fec18f792d1725a961e3f7a701a33a822f9bf0c"
+	},
+	{
+		"file": "styles.css",
+		"size": 21918,
+		"gzipSize": 5766,
+		"gzipSha256": "9ec549a12df04ce211092386ad3dcfb1fcab9e47d15e56a563061802d177cb96"
+	}
+]

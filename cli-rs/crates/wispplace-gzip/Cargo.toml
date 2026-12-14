@@ -1,0 +1,13 @@
+[package]
+name = "wispplace-gzip"
+description = "The gzip every wisp.place client writes, so one file is one blob whichever client uploads it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flate2.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+sha2.workspace = true
