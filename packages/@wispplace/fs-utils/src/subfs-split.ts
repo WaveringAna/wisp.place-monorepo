@@ -1,42 +1,47 @@
-import type { Directory } from '@wispplace/lexicons/types/place/wisp/fs'
+import type { FsDirectory, FsDirectoryNode, FsEntry } from './site-tree'
+
+/**
+ * Pure helpers for splitting a large site tree into `place.wisp.subfs` records.
+ * Generic over the blob representation: nothing here reads a blob ref.
+ */
 
 /**
  * Estimate the JSON size of a directory tree
  */
-export function estimateDirectorySize(directory: Directory): number {
+export function estimateDirectorySize(directory: FsDirectory<unknown>): number {
 	return JSON.stringify(directory).length
 }
 
 /**
  * Count files in a directory tree
  */
-export function countFilesInDirectory(directory: Directory): number {
+export function countFilesInDirectory(directory: FsDirectory<unknown>): number {
 	let count = 0
 	for (const entry of directory.entries) {
 		if ('type' in entry.node && entry.node.type === 'file') {
 			count++
 		} else if ('type' in entry.node && entry.node.type === 'directory') {
-			count += countFilesInDirectory(entry.node as Directory)
+			count += countFilesInDirectory(entry.node)
 		}
 	}
 	return count
 }
 
-export interface LargeDirectory {
+export interface LargeDirectory<Blob = unknown> {
 	path: string
-	directory: Directory
+	directory: FsDirectory<Blob>
 	size: number
 	fileCount: number
 }
 
-function describeDirectory(path: string, directory: Directory): LargeDirectory {
+function describeDirectory<Blob>(path: string, directory: FsDirectory<Blob>): LargeDirectory<Blob> {
 	return { path, directory, size: estimateDirectorySize(directory), fileCount: countFilesInDirectory(directory) }
 }
 
-function childDirectories(target: LargeDirectory): LargeDirectory[] {
+function childDirectories<Blob>(target: LargeDirectory<Blob>): LargeDirectory<Blob>[] {
 	return target.directory.entries.flatMap((entry) =>
 		'type' in entry.node && entry.node.type === 'directory'
-			? [describeDirectory(`${target.path}/${entry.name}`, entry.node as Directory)]
+			? [describeDirectory(`${target.path}/${entry.name}`, entry.node)]
 			: [],
 	)
 }
@@ -44,18 +49,17 @@ function childDirectories(target: LargeDirectory): LargeDirectory[] {
 /**
  * Find all directories in a tree with their paths and sizes
  */
-export function findLargeDirectories(directory: Directory, currentPath: string = ''): LargeDirectory[] {
-	const result: LargeDirectory[] = []
+export function findLargeDirectories<Blob>(
+	directory: FsDirectory<Blob>,
+	currentPath: string = '',
+): LargeDirectory<Blob>[] {
+	const result: LargeDirectory<Blob>[] = []
 
 	for (const entry of directory.entries) {
 		if ('type' in entry.node && entry.node.type === 'directory') {
 			const dirPath = currentPath ? `${currentPath}/${entry.name}` : entry.name
-			const dir = entry.node as Directory
-			result.push(describeDirectory(dirPath, dir))
-
-			// Recursively find subdirectories
-			const subdirs = findLargeDirectories(dir, dirPath)
-			result.push(...subdirs)
+			result.push(describeDirectory(dirPath, entry.node))
+			result.push(...findLargeDirectories(entry.node, dirPath))
 		}
 	}
 
@@ -69,8 +73,8 @@ export function findLargeDirectories(directory: Directory, currentPath: string =
  * entries, so an oversized child would otherwise land whole in one chunk,
  * over `maxSize` and the lexicon's 500-entry limit.
  */
-export function findSplittableDirectory(target: LargeDirectory, maxSize: number): LargeDirectory {
-	const largestChild = childDirectories(target).reduce<LargeDirectory | null>(
+export function findSplittableDirectory<Blob>(target: LargeDirectory<Blob>, maxSize: number): LargeDirectory<Blob> {
+	const largestChild = childDirectories(target).reduce<LargeDirectory<Blob> | null>(
 		(largest, child) => (!largest || child.size > largest.size ? child : largest),
 		null,
 	)
@@ -80,19 +84,23 @@ export function findSplittableDirectory(target: LargeDirectory, maxSize: number)
 /**
  * Replace a directory with a subfs node in the tree
  */
-export function replaceDirectoryWithSubfs(directory: Directory, targetPath: string, subfsUri: string): Directory {
+export function replaceDirectoryWithSubfs<Blob>(
+	directory: FsDirectory<Blob>,
+	targetPath: string,
+	subfsUri: string,
+): FsDirectoryNode<Blob> {
 	const pathParts = targetPath.split('/')
 	const targetName = pathParts[pathParts.length - 1]
 
 	// If this is a root-level directory
 	if (pathParts.length === 1) {
-		const newEntries = directory.entries.map((entry) => {
+		const newEntries = directory.entries.map((entry): FsEntry<Blob> => {
 			if (entry.name === targetName && 'type' in entry.node && entry.node.type === 'directory') {
 				return {
 					name: entry.name,
 					node: {
-						$type: 'place.wisp.fs#subfs' as const,
-						type: 'subfs' as const,
+						$type: 'place.wisp.fs#subfs',
+						type: 'subfs',
 						subject: subfsUri,
 						flat: false, // Preserve directory structure
 					},
@@ -101,51 +109,37 @@ export function replaceDirectoryWithSubfs(directory: Directory, targetPath: stri
 			return entry
 		})
 
-		return {
-			$type: 'place.wisp.fs#directory' as const,
-			type: 'directory' as const,
-			entries: newEntries,
-		}
+		return { $type: 'place.wisp.fs#directory', type: 'directory', entries: newEntries }
 	}
 
 	// Recursively navigate to parent directory. Match the whole first
 	// segment: a prefix match would also descend into `a` for `assets/...`.
-	const newEntries = directory.entries.map((entry) => {
-		if ('type' in entry.node && entry.node.type === 'directory') {
-			if (entry.name === pathParts[0]) {
-				const remainingPath = pathParts.slice(1).join('/')
-				return {
-					name: entry.name,
-					node: {
-						...replaceDirectoryWithSubfs(entry.node as Directory, remainingPath, subfsUri),
-						$type: 'place.wisp.fs#directory' as const,
-					},
-				}
+	const newEntries = directory.entries.map((entry): FsEntry<Blob> => {
+		if ('type' in entry.node && entry.node.type === 'directory' && entry.name === pathParts[0]) {
+			return {
+				name: entry.name,
+				node: replaceDirectoryWithSubfs(entry.node, pathParts.slice(1).join('/'), subfsUri),
 			}
 		}
 		return entry
 	})
 
-	return {
-		$type: 'place.wisp.fs#directory' as const,
-		type: 'directory' as const,
-		entries: newEntries,
-	}
+	return { $type: 'place.wisp.fs#directory', type: 'directory', entries: newEntries }
 }
 
 /**
  * Split a large directory into multiple smaller chunks that each fit within maxSize
  * Used when a single directory is too large for one subfs record
  */
-export function splitDirectoryIntoChunks(directory: Directory, maxSize: number): Directory[] {
-	const chunk = (entries: Directory['entries']): Directory => ({
-		$type: 'place.wisp.fs#directory' as const,
-		type: 'directory' as const,
+export function splitDirectoryIntoChunks<Blob>(directory: FsDirectory<Blob>, maxSize: number): FsDirectoryNode<Blob>[] {
+	const chunk = (entries: FsEntry<Blob>[]): FsDirectoryNode<Blob> => ({
+		$type: 'place.wisp.fs#directory',
+		type: 'directory',
 		entries,
 	})
 	const emptySize = estimateDirectorySize(chunk([]))
-	const chunks: Directory[] = []
-	let currentChunkEntries: Directory['entries'] = []
+	const chunks: FsDirectoryNode<Blob>[] = []
+	let currentChunkEntries: FsEntry<Blob>[] = []
 	let currentChunkSize = emptySize
 
 	for (const entry of directory.entries) {

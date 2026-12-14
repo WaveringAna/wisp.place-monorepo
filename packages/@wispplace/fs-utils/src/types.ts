@@ -1,26 +1,27 @@
-import type { Directory, Entry, File, Subfs } from '@wispplace/lexicons/types/place/wisp/fs'
 import type {
-	Subfs as NestedSubfs,
-	Directory as SubfsDirectory,
-	Entry as SubfsEntry,
-	File as SubfsFile,
-} from '@wispplace/lexicons/types/place/wisp/subfs'
-import type { $Typed } from '@wispplace/lexicons/util'
+	FsDirectory,
+	FsEntry,
+	SubfsDirectory,
+	SubfsDirectoryNode,
+	SubfsEntry,
+	SubfsFileNode,
+	SubfsSubfsNode,
+} from './site-tree'
 
-type FsNode = $Typed<File> | $Typed<Directory> | $Typed<Subfs>
-
-function isKnownNode(node: Entry['node']): node is FsNode {
-	return 'type' in node
-}
-
-function toTypedSubfsDirectory(directory: Directory): $Typed<SubfsDirectory, 'place.wisp.subfs#directory'> {
+function toTypedSubfsDirectory<Blob>(directory: FsDirectory<Blob>): SubfsDirectoryNode<Blob> {
 	return {
 		...toSubfsDirectory(directory),
 		$type: 'place.wisp.subfs#directory',
 	}
 }
 
-export function toSubfsDirectory(directory: Directory): SubfsDirectory {
+/**
+ * Convert a `place.wisp.fs` directory to the `place.wisp.subfs` lexicon: every
+ * `$type` is renamed to the subfs namespace, and subfs references lose `flat`
+ * (nested subfs references always splice). A directory or entry without a
+ * `$type` stays without one.
+ */
+export function toSubfsDirectory<Blob>(directory: FsDirectory<Blob>): SubfsDirectory<Blob> {
 	return {
 		...(directory.$type && { $type: 'place.wisp.subfs#directory' as const }),
 		type: 'directory',
@@ -28,7 +29,7 @@ export function toSubfsDirectory(directory: Directory): SubfsDirectory {
 	}
 }
 
-function toSubfsEntry(entry: Entry): SubfsEntry {
+function toSubfsEntry<Blob>(entry: FsEntry<Blob>): SubfsEntry<Blob> {
 	return {
 		...(entry.$type && { $type: 'place.wisp.subfs#entry' as const }),
 		name: entry.name,
@@ -36,17 +37,11 @@ function toSubfsEntry(entry: Entry): SubfsEntry {
 	}
 }
 
-function toSubfsNode(node: Entry['node']): SubfsEntry['node'] {
-	if (!isKnownNode(node)) {
-		return node
-	}
-
-	if (node.type === 'directory') {
-		return toTypedSubfsDirectory(node)
-	}
-
+function toSubfsNode<Blob>(node: FsEntry<Blob>['node']): SubfsEntry<Blob>['node'] {
+	if (!('type' in node)) return node
+	if (node.type === 'directory') return toTypedSubfsDirectory(node)
 	if (node.type === 'file') {
-		const file: $Typed<SubfsFile, 'place.wisp.subfs#file'> = {
+		const file: SubfsFileNode<Blob> = {
 			$type: 'place.wisp.subfs#file',
 			type: 'file',
 			blob: node.blob,
@@ -56,11 +51,6 @@ function toSubfsNode(node: Entry['node']): SubfsEntry['node'] {
 		}
 		return file
 	}
-
-	const subfs: $Typed<NestedSubfs, 'place.wisp.subfs#subfs'> = {
-		$type: 'place.wisp.subfs#subfs',
-		type: 'subfs',
-		subject: node.subject,
-	}
+	const subfs: SubfsSubfsNode = { $type: 'place.wisp.subfs#subfs', type: 'subfs', subject: node.subject }
 	return subfs
 }

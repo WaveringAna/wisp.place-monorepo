@@ -31,7 +31,28 @@ export {
 	SHARED_PATH_REWRITTEN_PREFIX,
 	sharedPathBasePath,
 } from './rewritten-html'
-
+// Tree processing
+// Site tree shapes, generic over the blob ref representation
+export type {
+	AnyDirectory,
+	AnyEntry,
+	AnyFileNode,
+	FsDirectory,
+	FsDirectoryNode,
+	FsEntry,
+	FsFileNode,
+	FsRecord,
+	FsSubfsNode,
+	JsonBlobRef,
+	SubfsDirectory,
+	SubfsDirectoryNode,
+	SubfsEntry,
+	SubfsFileNode,
+	SubfsRecord,
+	SubfsSubfsNode,
+	UnknownNode,
+} from './site-tree'
+export { isDirectoryNode, isFileNode, isSubfsNode } from './site-tree'
 // Subfs splitting utilities
 export {
 	estimateDirectorySize,
@@ -41,13 +62,19 @@ export {
 	replaceDirectoryWithSubfs,
 	splitDirectoryIntoChunks,
 } from './subfs-split'
-// Tree processing
 export type {
 	FileUploadResult,
 	ProcessedDirectory,
 	ProcessUploadedFilesOptions,
+	SiteTreeFile,
 	UpdateFileBlobsOptions,
 	UploadedFile,
 } from './tree'
-export { collectFileCidsFromEntries, countFilesInDirectory, processUploadedFiles, updateFileBlobs } from './tree'
+export {
+	buildSiteDirectory,
+	collectFileCidsFromEntries,
+	countFilesInDirectory,
+	processUploadedFiles,
+	updateFileBlobs,
+} from './tree'
 export { toSubfsDirectory } from './types'

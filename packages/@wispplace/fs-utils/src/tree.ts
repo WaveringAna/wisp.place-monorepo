@@ -1,6 +1,7 @@
 import type { BlobRef } from '@atproto/api'
-import { extractBlobCid } from '@wispplace/atproto-utils'
+import { extractBlobCid } from '@wispplace/atproto-utils/blob-ref'
 import type { Directory, Entry, File } from '@wispplace/lexicons/types/place/wisp/fs'
+import type { FsDirectory, FsDirectoryNode, FsFileNode } from './site-tree'
 
 export interface UploadedFile {
 	name: string
@@ -34,118 +35,83 @@ export interface ProcessUploadedFilesOptions {
 	skipNormalization?: boolean
 }
 
+/** One file of a site tree: its canonical site path and its finished node. */
+export interface SiteTreeFile<Blob> {
+	path: string
+	node: FsFileNode<Blob>
+}
+
 /**
- * Process uploaded files into a directory structure
+ * Build a `place.wisp.fs` directory tree from canonical file paths. Entry order
+ * is part of the record, so it is fixed: root files first, in input order; then
+ * each file's directory, in the order directories first hold a file, receives
+ * all of its files at once, its missing ancestors appended to their parents as
+ * it is reached. Throws on a duplicate path or a file used as a directory;
+ * callers validate paths first.
+ */
+export function buildSiteDirectory<Blob>(files: readonly SiteTreeFile<Blob>[]): FsDirectoryNode<Blob> {
+	const root: FsDirectoryNode<Blob> = { $type: 'place.wisp.fs#directory', type: 'directory', entries: [] }
+	const filesByDirectory = new Map<string, Array<{ name: string; node: FsFileNode<Blob> }>>()
+	for (const file of files) {
+		const slash = file.path.lastIndexOf('/')
+		if (slash === -1) {
+			addEntry(root, file.path, file.node)
+			continue
+		}
+		const directory = file.path.slice(0, slash)
+		const group = filesByDirectory.get(directory) ?? []
+		group.push({ name: file.path.slice(slash + 1), node: file.node })
+		filesByDirectory.set(directory, group)
+	}
+	for (const [directoryPath, group] of filesByDirectory) {
+		let directory = root
+		for (const segment of directoryPath.split('/')) directory = childDirectory(directory, segment)
+		for (const file of group) addEntry(directory, file.name, file.node)
+	}
+	return root
+}
+
+function addEntry<Blob>(directory: FsDirectory<Blob>, name: string, node: FsFileNode<Blob>): void {
+	if (directory.entries.some((entry) => entry.name === name)) throw new Error('Duplicate path in site tree')
+	directory.entries.push({ name, node })
+}
+
+function childDirectory<Blob>(directory: FsDirectory<Blob>, name: string): FsDirectoryNode<Blob> {
+	const existing = directory.entries.find((entry) => entry.name === name)
+	if (existing) {
+		if ('type' in existing.node && existing.node.type === 'directory') return existing.node
+		throw new Error('A file is used as a directory in site tree')
+	}
+	const created: FsDirectoryNode<Blob> = { $type: 'place.wisp.fs#directory', type: 'directory', entries: [] }
+	directory.entries.push({ name, node: created })
+	return created
+}
+
+/**
+ * Process uploaded files into a directory structure whose file nodes still
+ * need their blobs (see {@link updateFileBlobs}).
  */
 export function processUploadedFiles(files: UploadedFile[], options?: ProcessUploadedFilesOptions): ProcessedDirectory {
 	const { skipNormalization = false } = options || {}
-	const entries: Entry[] = []
-	let fileCount = 0
-
-	// Group files by directory
-	const directoryMap = new Map<string, UploadedFile[]>()
-
+	const treeFiles: Array<SiteTreeFile<BlobRef>> = []
 	for (const file of files) {
 		// Skip undefined/null files (defensive)
 		if (!file?.name) {
 			console.error('Skipping undefined or invalid file in processUploadedFiles')
 			continue
 		}
-
 		// Remove any base folder name from the path (for web uploads)
 		// Skip if paths are already relative (CLI use case)
-		const normalizedPath = skipNormalization ? file.name : file.name.replace(/^[^/]*\//, '')
-
+		const path = skipNormalization ? file.name : file.name.replace(/^[^/]*\//, '')
 		// Skip files in .git directories
-		if (normalizedPath.startsWith('.git/') || normalizedPath === '.git') {
-			continue
-		}
-
-		const parts = normalizedPath.split('/')
-
-		if (parts.length === 1) {
-			// Root level file
-			entries.push({
-				name: parts[0]!,
-				node: {
-					$type: 'place.wisp.fs#file' as const,
-					type: 'file' as const,
-					blob: undefined as any, // Will be filled after upload
-				},
-			})
-			fileCount++
-		} else {
-			// File in subdirectory
-			const dirPath = parts.slice(0, -1).join('/')
-			if (!directoryMap.has(dirPath)) {
-				directoryMap.set(dirPath, [])
-			}
-			directoryMap.get(dirPath)!.push({
-				...file,
-				name: normalizedPath,
-			})
-		}
+		if (path.startsWith('.git/') || path === '.git') continue
+		treeFiles.push({
+			path,
+			// Will be filled after upload
+			node: { $type: 'place.wisp.fs#file', type: 'file', blob: undefined as unknown as BlobRef },
+		})
 	}
-
-	// Process subdirectories
-	for (const [dirPath, dirFiles] of directoryMap) {
-		const dirEntries: Entry[] = []
-
-		for (const file of dirFiles) {
-			const fileName = file.name.split('/').pop()!
-			dirEntries.push({
-				name: fileName,
-				node: {
-					$type: 'place.wisp.fs#file' as const,
-					type: 'file' as const,
-					blob: undefined as any, // Will be filled after upload
-				},
-			})
-			fileCount++
-		}
-
-		// Build nested directory structure
-		const pathParts = dirPath.split('/')
-		let currentEntries = entries
-
-		for (let i = 0; i < pathParts.length; i++) {
-			const part = pathParts[i]
-			const isLast = i === pathParts.length - 1
-
-			let existingEntry = currentEntries.find((e) => e.name === part)
-
-			if (!existingEntry) {
-				const newDir = {
-					$type: 'place.wisp.fs#directory' as const,
-					type: 'directory' as const,
-					entries: isLast ? dirEntries : [],
-				}
-
-				existingEntry = {
-					name: part!,
-					node: newDir,
-				}
-				currentEntries.push(existingEntry)
-			} else if ('entries' in existingEntry.node && isLast) {
-				;(existingEntry.node as any).entries.push(...dirEntries)
-			}
-
-			if (existingEntry && 'entries' in existingEntry.node) {
-				currentEntries = (existingEntry.node as any).entries
-			}
-		}
-	}
-
-	const result = {
-		directory: {
-			$type: 'place.wisp.fs#directory' as const,
-			type: 'directory' as const,
-			entries,
-		},
-		fileCount,
-	}
-
-	return result
+	return { directory: buildSiteDirectory(treeFiles), fileCount: treeFiles.length }
 }
 
 export interface UpdateFileBlobsOptions {
@@ -232,20 +198,7 @@ export function updateFileBlobs(
 	return result
 }
 
-/**
- * Count files in a directory tree
- */
-export function countFilesInDirectory(directory: Directory): number {
-	let count = 0
-	for (const entry of directory.entries) {
-		if ('type' in entry.node && entry.node.type === 'file') {
-			count++
-		} else if ('type' in entry.node && entry.node.type === 'directory') {
-			count += countFilesInDirectory(entry.node as Directory)
-		}
-	}
-	return count
-}
+export { countFilesInDirectory } from './subfs-split'
 
 /**
  * Recursively collect file CIDs from entries for incremental update tracking

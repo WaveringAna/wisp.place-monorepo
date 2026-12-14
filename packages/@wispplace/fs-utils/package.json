@@ -37,6 +37,10 @@
     "./html-rewriter": {
       "types": "./src/html-rewriter.ts",
       "default": "./src/html-rewriter.ts"
+    },
+    "./site-tree": {
+      "types": "./src/site-tree.ts",
+      "default": "./src/site-tree.ts"
     }
   },
   "dependencies": {
