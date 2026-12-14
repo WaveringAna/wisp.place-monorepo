@@ -1,0 +1,82 @@
+{
+  "lexicon": 1,
+  "id": "place.wisp.v2.transfer.accept",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Accept a live offer made to the caller. The subject changes owner at once. A custom domain moves only when its _wisp TXT record already names the recipient; it may name both accounts during the move.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "subject"
+          ],
+          "properties": {
+            "subject": {
+              "type": "union",
+              "refs": [
+                "place.wisp.v2.transfer.defs#domainSubject",
+                "place.wisp.v2.transfer.defs#privateSiteSubject"
+              ],
+              "closed": true
+            },
+            "siteRkey": {
+              "type": "string",
+              "format": "record-key",
+              "description": "Domains only: map the domain to this site of the caller on arrival."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "subject",
+            "sender"
+          ],
+          "properties": {
+            "subject": {
+              "type": "union",
+              "refs": [
+                "place.wisp.v2.transfer.defs#domainSubject",
+                "place.wisp.v2.transfer.defs#privateSiteSubject"
+              ],
+              "closed": true
+            },
+            "sender": {
+              "type": "string",
+              "format": "did"
+            },
+            "siteRkey": {
+              "type": "string",
+              "format": "record-key"
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthenticationRequired"
+        },
+        {
+          "name": "NotFound",
+          "description": "No live offer to the caller, or the sender no longer holds the subject."
+        },
+        {
+          "name": "DomainLimitReached"
+        },
+        {
+          "name": "SiteNotReady",
+          "description": "The site named by siteRkey is still being processed."
+        },
+        {
+          "name": "OwnershipNotProven",
+          "description": "The custom domain's _wisp TXT record does not name the caller yet; the message names the record to add."
+        }
+      ]
+    }
+  }
+}

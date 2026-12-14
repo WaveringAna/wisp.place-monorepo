@@ -10,12 +10,14 @@ import {
   createServer as createXrpcServer,
 } from '@atproto/xrpc-server'
 import { schemas } from './lexicons.js'
+import * as PlaceWispV2AccountGetStatus from './types/place/wisp/v2/account/getStatus.js'
 import * as PlaceWispV2DomainAddSite from './types/place/wisp/v2/domain/addSite.js'
 import * as PlaceWispV2DomainClaimSubdomain from './types/place/wisp/v2/domain/claimSubdomain.js'
 import * as PlaceWispV2DomainClaim from './types/place/wisp/v2/domain/claim.js'
 import * as PlaceWispV2DomainDelete from './types/place/wisp/v2/domain/delete.js'
 import * as PlaceWispV2DomainGetList from './types/place/wisp/v2/domain/getList.js'
 import * as PlaceWispV2DomainGetStatus from './types/place/wisp/v2/domain/getStatus.js'
+import * as PlaceWispV2DomainRemoveSite from './types/place/wisp/v2/domain/removeSite.js'
 import * as PlaceWispV2DomainSetDefault from './types/place/wisp/v2/domain/setDefault.js'
 import * as PlaceWispV2DomainVerify from './types/place/wisp/v2/domain/verify.js'
 import * as PlaceWispV2PrivateSiteCreateShare from './types/place/wisp/v2/privateSite/createShare.js'
@@ -23,6 +25,7 @@ import * as PlaceWispV2PrivateSiteCreate from './types/place/wisp/v2/privateSite
 import * as PlaceWispV2PrivateSiteDelete from './types/place/wisp/v2/privateSite/delete.js'
 import * as PlaceWispV2PrivateSiteListShares from './types/place/wisp/v2/privateSite/listShares.js'
 import * as PlaceWispV2PrivateSiteList from './types/place/wisp/v2/privateSite/list.js'
+import * as PlaceWispV2PrivateSiteOpen from './types/place/wisp/v2/privateSite/open.js'
 import * as PlaceWispV2PrivateSiteRevokeShare from './types/place/wisp/v2/privateSite/revokeShare.js'
 import * as PlaceWispV2SecretCreate from './types/place/wisp/v2/secret/create.js'
 import * as PlaceWispV2SecretDelete from './types/place/wisp/v2/secret/delete.js'
@@ -32,6 +35,12 @@ import * as PlaceWispV2SiteDelete from './types/place/wisp/v2/site/delete.js'
 import * as PlaceWispV2SiteGetDomains from './types/place/wisp/v2/site/getDomains.js'
 import * as PlaceWispV2SiteGetList from './types/place/wisp/v2/site/getList.js'
 import * as PlaceWispV2SiteSetAddress from './types/place/wisp/v2/site/setAddress.js'
+import * as PlaceWispV2SiteSync from './types/place/wisp/v2/site/sync.js'
+import * as PlaceWispV2TransferAccept from './types/place/wisp/v2/transfer/accept.js'
+import * as PlaceWispV2TransferCancel from './types/place/wisp/v2/transfer/cancel.js'
+import * as PlaceWispV2TransferList from './types/place/wisp/v2/transfer/list.js'
+import * as PlaceWispV2TransferOffer from './types/place/wisp/v2/transfer/offer.js'
+import * as PlaceWispV2WebhookListDeliveries from './types/place/wisp/v2/webhook/listDeliveries.js'
 
 export function createServer(options?: XrpcOptions): Server {
   return new Server(options)
@@ -69,17 +78,43 @@ export class PlaceWispNS {
 
 export class PlaceWispV2NS {
   _server: Server
+  account: PlaceWispV2AccountNS
   domain: PlaceWispV2DomainNS
   privateSite: PlaceWispV2PrivateSiteNS
   secret: PlaceWispV2SecretNS
   site: PlaceWispV2SiteNS
+  transfer: PlaceWispV2TransferNS
+  webhook: PlaceWispV2WebhookNS
 
   constructor(server: Server) {
     this._server = server
+    this.account = new PlaceWispV2AccountNS(server)
     this.domain = new PlaceWispV2DomainNS(server)
     this.privateSite = new PlaceWispV2PrivateSiteNS(server)
     this.secret = new PlaceWispV2SecretNS(server)
     this.site = new PlaceWispV2SiteNS(server)
+    this.transfer = new PlaceWispV2TransferNS(server)
+    this.webhook = new PlaceWispV2WebhookNS(server)
+  }
+}
+
+export class PlaceWispV2AccountNS {
+  _server: Server
+
+  constructor(server: Server) {
+    this._server = server
+  }
+
+  getStatus<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2AccountGetStatus.QueryParams,
+      PlaceWispV2AccountGetStatus.HandlerInput,
+      PlaceWispV2AccountGetStatus.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.account.getStatus' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
   }
 }
 
@@ -159,6 +194,18 @@ export class PlaceWispV2DomainNS {
     >,
   ) {
     const nsid = 'place.wisp.v2.domain.getStatus' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
+  }
+
+  removeSite<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2DomainRemoveSite.QueryParams,
+      PlaceWispV2DomainRemoveSite.HandlerInput,
+      PlaceWispV2DomainRemoveSite.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.domain.removeSite' // @ts-ignore
     return this._server.xrpc.method(nsid, cfg)
   }
 
@@ -251,6 +298,18 @@ export class PlaceWispV2PrivateSiteNS {
     >,
   ) {
     const nsid = 'place.wisp.v2.privateSite.list' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
+  }
+
+  open<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2PrivateSiteOpen.QueryParams,
+      PlaceWispV2PrivateSiteOpen.HandlerInput,
+      PlaceWispV2PrivateSiteOpen.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.privateSite.open' // @ts-ignore
     return this._server.xrpc.method(nsid, cfg)
   }
 
@@ -375,6 +434,94 @@ export class PlaceWispV2SiteNS {
     >,
   ) {
     const nsid = 'place.wisp.v2.site.setAddress' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
+  }
+
+  sync<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2SiteSync.QueryParams,
+      PlaceWispV2SiteSync.HandlerInput,
+      PlaceWispV2SiteSync.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.site.sync' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
+  }
+}
+
+export class PlaceWispV2TransferNS {
+  _server: Server
+
+  constructor(server: Server) {
+    this._server = server
+  }
+
+  accept<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2TransferAccept.QueryParams,
+      PlaceWispV2TransferAccept.HandlerInput,
+      PlaceWispV2TransferAccept.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.transfer.accept' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
+  }
+
+  cancel<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2TransferCancel.QueryParams,
+      PlaceWispV2TransferCancel.HandlerInput,
+      PlaceWispV2TransferCancel.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.transfer.cancel' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
+  }
+
+  list<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2TransferList.QueryParams,
+      PlaceWispV2TransferList.HandlerInput,
+      PlaceWispV2TransferList.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.transfer.list' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
+  }
+
+  offer<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2TransferOffer.QueryParams,
+      PlaceWispV2TransferOffer.HandlerInput,
+      PlaceWispV2TransferOffer.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.transfer.offer' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
+  }
+}
+
+export class PlaceWispV2WebhookNS {
+  _server: Server
+
+  constructor(server: Server) {
+    this._server = server
+  }
+
+  listDeliveries<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2WebhookListDeliveries.QueryParams,
+      PlaceWispV2WebhookListDeliveries.HandlerInput,
+      PlaceWispV2WebhookListDeliveries.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.webhook.listDeliveries' // @ts-ignore
     return this._server.xrpc.method(nsid, cfg)
   }
 }

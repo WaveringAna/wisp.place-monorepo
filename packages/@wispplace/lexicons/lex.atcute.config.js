@@ -1,6 +1,10 @@
 import { defineLexiconConfig } from '@atcute/lex-cli'
 
 export default defineLexiconConfig({
-	files: ['../../../lexicons/*json'],
-	outdir: 'src/atcute/lexicons',
+	generate: {
+		files: ['../../../lexicons/*.json'],
+		outdir: 'src/atcute/lexicons',
+		// The output directory holds nothing but generated modules.
+		clean: true,
+	},
 })

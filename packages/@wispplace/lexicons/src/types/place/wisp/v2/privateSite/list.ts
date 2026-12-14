@@ -48,6 +48,8 @@ export interface PrivateSiteSummary {
   /** Number of share links that currently grant access. */
   shareCount: number
   expired: boolean
+  /** Owner-facing URL. Opening it needs an owner session; place.wisp.v2.privateSite.open returns a link that starts one. */
+  url?: string
 }
 
 const hashPrivateSiteSummary = 'privateSiteSummary'

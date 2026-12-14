@@ -3,18 +3,21 @@
  */
 import { type ValidationResult, BlobRef } from '@atproto/lexicon'
 import { CID } from 'multiformats/cid'
-import { validate as _validate } from '../../../../../lexicons'
+import { validate as _validate } from '../../../../../lexicons.js'
 import {
   type $Typed,
   is$typed as _is$typed,
   type OmitKey,
-} from '../../../../../util'
+} from '../../../../../util.js'
 
 const is$typed = _is$typed,
   validate = _validate
 const id = 'place.wisp.v2.domain.getList'
 
-export type QueryParams = {}
+export type QueryParams = {
+  /** Read the primary database instead of a replica, for a client waiting to see its own change. */
+  fresh?: boolean
+}
 export type InputSchema = undefined
 
 export interface OutputSchema {
@@ -51,6 +54,18 @@ export interface DomainSummary {
   sitesDefault?: boolean
   /** Wisp subdomains only: the host its site addresses are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place. */
   sitesHost?: string
+  /** Custom domains only: identifier used to construct the DNS challenge targets. */
+  challengeId?: string
+  /** Custom domains only: TXT hostname to set for ownership proof. */
+  txtName?: string
+  /** Custom domains only: TXT value to set for ownership proof. */
+  txtValue?: string
+  /** Custom domains only: advisory CNAME target. */
+  cnameTarget?: string
+  /** Custom domains only: when the domain was claimed. */
+  createdAt?: string
+  /** Custom domains only: the warning stored by the last DNS check, such as extra TXT records. */
+  warning?: string
 }
 
 const hashDomainSummary = 'domainSummary'

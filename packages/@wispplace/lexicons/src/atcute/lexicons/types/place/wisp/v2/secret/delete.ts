@@ -1,35 +1,39 @@
-import type {} from "@atcute/lexicons";
-import * as v from "@atcute/lexicons/validations";
-import type {} from "@atcute/lexicons/ambient";
+import type {} from '@atcute/lexicons';
+import * as v from '@atcute/lexicons/validations';
+import type {} from '@atcute/lexicons/ambient';
 
-const _mainSchema = /*#__PURE__*/ v.procedure("place.wisp.v2.secret.delete", {
-  params: null,
-  input: {
-    type: "lex",
-    schema: /*#__PURE__*/ v.object({
-      /**
-       * 1–64 character server-managed secret ID. Use ASCII letters, digits, dots, underscores, and hyphens only.
-       * @maxLength 64
-       */
-      name: /*#__PURE__*/ v.constrain(/*#__PURE__*/ v.recordKeyString(), [
-        /*#__PURE__*/ v.stringLength(0, 64),
-      ]),
-    }),
-  },
-  output: null,
-});
-
+const _mainSchema = /*#__PURE__*/ v.procedure(
+	"place.wisp.v2.secret.delete",
+	{
+		"params": null,
+		"input": {
+			"type": "lex",
+			"schema": /*#__PURE__*/ v.object(
+				{
+					/**
+					 * 1–64 character server-managed secret ID. Use ASCII letters, digits, dots, underscores, and hyphens only.
+					 * @maxLength 64
+					 */
+					"name": /*#__PURE__*/ v.constrain(
+						/*#__PURE__*/ v.recordKeyString(),
+						[/*#__PURE__*/ v.stringLength(0, 64)]
+					),
+				}
+			),
+		},
+		"output": null
+	}
+);
 type main$schematype = typeof _mainSchema;
 
 export interface mainSchema extends main$schematype {}
-
 export const mainSchema = _mainSchema as mainSchema;
 
 export interface $params {}
-export interface $input extends v.InferXRPCBodyInput<mainSchema["input"]> {}
 
-declare module "@atcute/lexicons/ambient" {
-  interface XRPCProcedures {
-    "place.wisp.v2.secret.delete": mainSchema;
-  }
+export interface $input extends v.InferXRPCBodyInput<mainSchema['input']> {}
+declare module '@atcute/lexicons/ambient' {
+	interface XRPCProcedures {
+		"place.wisp.v2.secret.delete": mainSchema;
+	}
 }

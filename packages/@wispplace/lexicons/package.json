@@ -94,6 +94,46 @@
       "types": "./src/types/place/wisp/v2/privateSite/revokeShare.ts",
       "default": "./src/types/place/wisp/v2/privateSite/revokeShare.ts"
     },
+    "./types/place/wisp/v2/account/getStatus": {
+      "types": "./src/types/place/wisp/v2/account/getStatus.ts",
+      "default": "./src/types/place/wisp/v2/account/getStatus.ts"
+    },
+    "./types/place/wisp/v2/domain/removeSite": {
+      "types": "./src/types/place/wisp/v2/domain/removeSite.ts",
+      "default": "./src/types/place/wisp/v2/domain/removeSite.ts"
+    },
+    "./types/place/wisp/v2/privateSite/open": {
+      "types": "./src/types/place/wisp/v2/privateSite/open.ts",
+      "default": "./src/types/place/wisp/v2/privateSite/open.ts"
+    },
+    "./types/place/wisp/v2/site/sync": {
+      "types": "./src/types/place/wisp/v2/site/sync.ts",
+      "default": "./src/types/place/wisp/v2/site/sync.ts"
+    },
+    "./types/place/wisp/v2/transfer/accept": {
+      "types": "./src/types/place/wisp/v2/transfer/accept.ts",
+      "default": "./src/types/place/wisp/v2/transfer/accept.ts"
+    },
+    "./types/place/wisp/v2/transfer/cancel": {
+      "types": "./src/types/place/wisp/v2/transfer/cancel.ts",
+      "default": "./src/types/place/wisp/v2/transfer/cancel.ts"
+    },
+    "./types/place/wisp/v2/transfer/defs": {
+      "types": "./src/types/place/wisp/v2/transfer/defs.ts",
+      "default": "./src/types/place/wisp/v2/transfer/defs.ts"
+    },
+    "./types/place/wisp/v2/transfer/list": {
+      "types": "./src/types/place/wisp/v2/transfer/list.ts",
+      "default": "./src/types/place/wisp/v2/transfer/list.ts"
+    },
+    "./types/place/wisp/v2/transfer/offer": {
+      "types": "./src/types/place/wisp/v2/transfer/offer.ts",
+      "default": "./src/types/place/wisp/v2/transfer/offer.ts"
+    },
+    "./types/place/wisp/v2/webhook/listDeliveries": {
+      "types": "./src/types/place/wisp/v2/webhook/listDeliveries.ts",
+      "default": "./src/types/place/wisp/v2/webhook/listDeliveries.ts"
+    },
     "./atcute": {
       "types": "./src/atcute/lexicons/index.ts",
       "default": "./src/atcute/lexicons/index.ts"
@@ -118,12 +158,12 @@
     "codegen:verify": "test -f ./src/atcute/lexicons/index.ts"
   },
   "dependencies": {
-    "@atcute/lexicons": "^1.2.9",
+    "@atcute/lexicons": "^2.1.1",
     "@atproto/lexicon": "^0.7.7",
     "@atproto/xrpc-server": "^0.11.9"
   },
   "devDependencies": {
-    "@atcute/lex-cli": "^2.5.3",
+    "@atcute/lex-cli": "^3.3.0",
     "@atproto/lex-cli": "^0.10.6",
     "multiformats": "^13.4.1"
   }

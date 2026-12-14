@@ -1,0 +1,81 @@
+{
+  "lexicon": 1,
+  "id": "place.wisp.v2.account.getStatus",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "The caller's account standing and the limits that apply to it.",
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "did",
+            "supporter",
+            "limits"
+          ],
+          "properties": {
+            "did": {
+              "type": "string",
+              "format": "did"
+            },
+            "supporter": {
+              "type": "boolean"
+            },
+            "limits": {
+              "type": "ref",
+              "ref": "#limits"
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthenticationRequired"
+        }
+      ]
+    },
+    "limits": {
+      "type": "object",
+      "required": [
+        "siteBytes",
+        "fileBytes",
+        "fileCount",
+        "privateSiteBytes",
+        "privateSiteFileCount"
+      ],
+      "properties": {
+        "siteBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Largest total size of one site, in bytes."
+        },
+        "fileBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Largest single file, in bytes."
+        },
+        "fileCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Most files in one site."
+        },
+        "privateSiteBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Largest total size of one private site, in bytes."
+        },
+        "privateSiteFileCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Most files in one private site."
+        },
+        "wispSubdomains": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Most wisp subdomains the account may hold. Absent when there is no limit."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "lexicon": 1,
+  "id": "place.wisp.v2.domain.removeSite",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Unmap an owned domain from its site. The domain stays claimed and serves nothing until it is mapped again.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "domain"
+          ],
+          "properties": {
+            "domain": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 253,
+              "description": "Fully-qualified domain to unmap."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "domain",
+            "kind",
+            "status",
+            "mapped"
+          ],
+          "properties": {
+            "domain": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "wisp",
+                "custom"
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "pendingVerification",
+                "verified"
+              ]
+            },
+            "mapped": {
+              "type": "boolean",
+              "const": false
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthenticationRequired"
+        },
+        {
+          "name": "InvalidDomain"
+        },
+        {
+          "name": "NotFound"
+        }
+      ]
+    }
+  }
+}

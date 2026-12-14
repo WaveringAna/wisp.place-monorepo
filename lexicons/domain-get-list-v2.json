@@ -5,6 +5,15 @@
     "main": {
       "type": "query",
       "description": "List domains for the authenticated DID (wisp subdomains + custom).",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "fresh": {
+            "type": "boolean",
+            "description": "Read the primary database instead of a replica, for a client waiting to see its own change."
+          }
+        }
+      },
       "output": {
         "encoding": "application/json",
         "schema": {
@@ -63,6 +72,39 @@
         "sitesHost": {
           "type": "string",
           "description": "Wisp subdomains only: the host its site addresses are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place."
+        },
+        "challengeId": {
+          "type": "string",
+          "description": "Custom domains only: identifier used to construct the DNS challenge targets.",
+          "minLength": 8,
+          "maxLength": 64
+        },
+        "txtName": {
+          "type": "string",
+          "description": "Custom domains only: TXT hostname to set for ownership proof.",
+          "minLength": 3,
+          "maxLength": 253
+        },
+        "txtValue": {
+          "type": "string",
+          "format": "did",
+          "description": "Custom domains only: TXT value to set for ownership proof."
+        },
+        "cnameTarget": {
+          "type": "string",
+          "description": "Custom domains only: advisory CNAME target.",
+          "minLength": 3,
+          "maxLength": 253
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "Custom domains only: when the domain was claimed."
+        },
+        "warning": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Custom domains only: the warning stored by the last DNS check, such as extra TXT records."
         }
       }
     }

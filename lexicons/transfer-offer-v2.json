@@ -1,0 +1,55 @@
+{
+  "lexicon": 1,
+  "id": "place.wisp.v2.transfer.offer",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Offer a domain or private site the caller holds to another account. A new offer for the same subject replaces the old one; offers expire after 7 days.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "subject",
+            "recipient"
+          ],
+          "properties": {
+            "subject": {
+              "type": "union",
+              "refs": [
+                "place.wisp.v2.transfer.defs#domainSubject",
+                "place.wisp.v2.transfer.defs#privateSiteSubject"
+              ],
+              "closed": true
+            },
+            "recipient": {
+              "type": "string",
+              "format": "did",
+              "description": "The account to offer it to; not the caller."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "ref",
+          "ref": "place.wisp.v2.transfer.defs#offerView"
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthenticationRequired"
+        },
+        {
+          "name": "InvalidRequest",
+          "description": "The recipient is the caller."
+        },
+        {
+          "name": "NotFound",
+          "description": "The caller does not hold the subject."
+        }
+      ]
+    }
+  }
+}

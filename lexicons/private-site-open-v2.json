@@ -1,0 +1,49 @@
+{
+  "lexicon": 1,
+  "id": "place.wisp.v2.privateSite.open",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Get a short-lived, single-use link that signs the owner in to an owned private site.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "siteId"
+          ],
+          "properties": {
+            "siteId": {
+              "type": "string",
+              "format": "record-key"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string",
+              "format": "uri",
+              "description": "Open it promptly: it expires within minutes and works once."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthenticationRequired"
+        },
+        {
+          "name": "NotFound"
+        }
+      ]
+    }
+  }
+}

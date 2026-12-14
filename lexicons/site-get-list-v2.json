@@ -5,6 +5,15 @@
     "main": {
       "type": "query",
       "description": "List owned sites and the domains currently mapped to each site.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "fresh": {
+            "type": "boolean",
+            "description": "Read the primary database instead of a replica, for a client waiting to see its own change."
+          }
+        }
+      },
       "output": {
         "encoding": "application/json",
         "schema": {
@@ -56,6 +65,15 @@
           "type": "ref",
           "ref": "#siteAddress",
           "description": "Where the site answers on a wisp subdomain. Absent when the caller holds no wisp subdomain; the site is then served at sites.<base host>/<did>/<siteRkey>/ only."
+        },
+        "recordCid": {
+          "type": "string",
+          "format": "cid",
+          "description": "CID of the place.wisp.fs record the cached site was built from, so a client can tell when its own deploy has landed."
+        },
+        "needsAttention": {
+          "type": "boolean",
+          "description": "True when the host gave up fetching some of the site's files; it answers 503 for them until the site is deployed again."
         }
       }
     },

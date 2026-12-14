@@ -10,6 +10,85 @@ import {
 import { type $Typed, is$typed, maybe$typed } from './util.js'
 
 export const schemaDict = {
+  PlaceWispV2AccountGetStatus: {
+    lexicon: 1,
+    id: 'place.wisp.v2.account.getStatus',
+    defs: {
+      main: {
+        type: 'query',
+        description:
+          "The caller's account standing and the limits that apply to it.",
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['did', 'supporter', 'limits'],
+            properties: {
+              did: {
+                type: 'string',
+                format: 'did',
+              },
+              supporter: {
+                type: 'boolean',
+              },
+              limits: {
+                type: 'ref',
+                ref: 'lex:place.wisp.v2.account.getStatus#limits',
+              },
+            },
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+        ],
+      },
+      limits: {
+        type: 'object',
+        required: [
+          'siteBytes',
+          'fileBytes',
+          'fileCount',
+          'privateSiteBytes',
+          'privateSiteFileCount',
+        ],
+        properties: {
+          siteBytes: {
+            type: 'integer',
+            minimum: 0,
+            description: 'Largest total size of one site, in bytes.',
+          },
+          fileBytes: {
+            type: 'integer',
+            minimum: 0,
+            description: 'Largest single file, in bytes.',
+          },
+          fileCount: {
+            type: 'integer',
+            minimum: 0,
+            description: 'Most files in one site.',
+          },
+          privateSiteBytes: {
+            type: 'integer',
+            minimum: 0,
+            description: 'Largest total size of one private site, in bytes.',
+          },
+          privateSiteFileCount: {
+            type: 'integer',
+            minimum: 0,
+            description: 'Most files in one private site.',
+          },
+          wispSubdomains: {
+            type: 'integer',
+            minimum: 0,
+            description:
+              'Most wisp subdomains the account may hold. Absent when there is no limit.',
+          },
+        },
+      },
+    },
+  },
   PlaceWispV2DomainAddSite: {
     lexicon: 1,
     id: 'place.wisp.v2.domain.addSite',
@@ -317,6 +396,16 @@ export const schemaDict = {
         type: 'query',
         description:
           'List domains for the authenticated DID (wisp subdomains + custom).',
+        parameters: {
+          type: 'params',
+          properties: {
+            fresh: {
+              type: 'boolean',
+              description:
+                'Read the primary database instead of a replica, for a client waiting to see its own change.',
+            },
+          },
+        },
         output: {
           encoding: 'application/json',
           schema: {
@@ -382,6 +471,43 @@ export const schemaDict = {
             description:
               'Wisp subdomains only: the host its site addresses are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place.',
           },
+          challengeId: {
+            type: 'string',
+            description:
+              'Custom domains only: identifier used to construct the DNS challenge targets.',
+            minLength: 8,
+            maxLength: 64,
+          },
+          txtName: {
+            type: 'string',
+            description:
+              'Custom domains only: TXT hostname to set for ownership proof.',
+            minLength: 3,
+            maxLength: 253,
+          },
+          txtValue: {
+            type: 'string',
+            format: 'did',
+            description:
+              'Custom domains only: TXT value to set for ownership proof.',
+          },
+          cnameTarget: {
+            type: 'string',
+            description: 'Custom domains only: advisory CNAME target.',
+            minLength: 3,
+            maxLength: 253,
+          },
+          createdAt: {
+            type: 'string',
+            format: 'datetime',
+            description: 'Custom domains only: when the domain was claimed.',
+          },
+          warning: {
+            type: 'string',
+            maxLength: 1000,
+            description:
+              'Custom domains only: the warning stored by the last DNS check, such as extra TXT records.',
+          },
         },
       },
     },
@@ -445,6 +571,67 @@ export const schemaDict = {
             },
           },
         },
+      },
+    },
+  },
+  PlaceWispV2DomainRemoveSite: {
+    lexicon: 1,
+    id: 'place.wisp.v2.domain.removeSite',
+    defs: {
+      main: {
+        type: 'procedure',
+        description:
+          'Unmap an owned domain from its site. The domain stays claimed and serves nothing until it is mapped again.',
+        input: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['domain'],
+            properties: {
+              domain: {
+                type: 'string',
+                minLength: 3,
+                maxLength: 253,
+                description: 'Fully-qualified domain to unmap.',
+              },
+            },
+          },
+        },
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['domain', 'kind', 'status', 'mapped'],
+            properties: {
+              domain: {
+                type: 'string',
+              },
+              kind: {
+                type: 'string',
+                enum: ['wisp', 'custom'],
+              },
+              status: {
+                type: 'string',
+                enum: ['pendingVerification', 'verified'],
+              },
+              mapped: {
+                type: 'boolean',
+                const: false,
+              },
+            },
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+          {
+            name: 'InvalidDomain',
+          },
+          {
+            name: 'NotFound',
+          },
+        ],
       },
     },
   },
@@ -1193,7 +1380,59 @@ export const schemaDict = {
           expired: {
             type: 'boolean',
           },
+          url: {
+            type: 'string',
+            description:
+              'Owner-facing URL. Opening it needs an owner session; place.wisp.v2.privateSite.open returns a link that starts one.',
+          },
         },
+      },
+    },
+  },
+  PlaceWispV2PrivateSiteOpen: {
+    lexicon: 1,
+    id: 'place.wisp.v2.privateSite.open',
+    defs: {
+      main: {
+        type: 'procedure',
+        description:
+          'Get a short-lived, single-use link that signs the owner in to an owned private site.',
+        input: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['siteId'],
+            properties: {
+              siteId: {
+                type: 'string',
+                format: 'record-key',
+              },
+            },
+          },
+        },
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['url'],
+            properties: {
+              url: {
+                type: 'string',
+                format: 'uri',
+                description:
+                  'Open it promptly: it expires within minutes and works once.',
+              },
+            },
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+          {
+            name: 'NotFound',
+          },
+        ],
       },
     },
   },
@@ -1705,6 +1944,16 @@ export const schemaDict = {
         type: 'query',
         description:
           'List owned sites and the domains currently mapped to each site.',
+        parameters: {
+          type: 'params',
+          properties: {
+            fresh: {
+              type: 'boolean',
+              description:
+                'Read the primary database instead of a replica, for a client waiting to see its own change.',
+            },
+          },
+        },
         output: {
           encoding: 'application/json',
           schema: {
@@ -1759,6 +2008,17 @@ export const schemaDict = {
             ref: 'lex:place.wisp.v2.site.getList#siteAddress',
             description:
               'Where the site answers on a wisp subdomain. Absent when the caller holds no wisp subdomain; the site is then served at sites.<base host>/<did>/<siteRkey>/ only.',
+          },
+          recordCid: {
+            type: 'string',
+            format: 'cid',
+            description:
+              'CID of the place.wisp.fs record the cached site was built from, so a client can tell when its own deploy has landed.',
+          },
+          needsAttention: {
+            type: 'boolean',
+            description:
+              "True when the host gave up fetching some of the site's files; it answers 503 for them until the site is deployed again.",
           },
         },
       },
@@ -1880,6 +2140,50 @@ export const schemaDict = {
       },
     },
   },
+  PlaceWispV2SiteSync: {
+    lexicon: 1,
+    id: 'place.wisp.v2.site.sync',
+    defs: {
+      main: {
+        type: 'procedure',
+        description:
+          "Queue every place.wisp.fs record on the caller's PDS that the host is missing or holds at an older CID. Records are listed through the caller's public repo; the host then fetches the files as it does for any update.",
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['found', 'queued'],
+            properties: {
+              found: {
+                type: 'integer',
+                minimum: 0,
+                description: "place.wisp.fs records found on the caller's PDS.",
+              },
+              queued: {
+                type: 'integer',
+                minimum: 0,
+                description: 'Sites handed to the host to fetch.',
+              },
+            },
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+          {
+            name: 'RateLimitExceeded',
+            description: 'The caller synced moments ago; try again shortly.',
+          },
+          {
+            name: 'UpstreamFailure',
+            description:
+              "The caller's PDS could not be resolved or did not answer.",
+          },
+        ],
+      },
+    },
+  },
   PlaceWispSubfs: {
     lexicon: 1,
     id: 'place.wisp.subfs',
@@ -1987,6 +2291,392 @@ export const schemaDict = {
             format: 'at-uri',
             description:
               "AT-URI pointing to another place.wisp.subfs record for nested subtrees. When expanded, the referenced record's root entries are merged (flattened) into the parent directory, allowing recursive splitting of large directory structures.",
+          },
+        },
+      },
+    },
+  },
+  PlaceWispV2TransferAccept: {
+    lexicon: 1,
+    id: 'place.wisp.v2.transfer.accept',
+    defs: {
+      main: {
+        type: 'procedure',
+        description:
+          'Accept a live offer made to the caller. The subject changes owner at once. A custom domain moves only when its _wisp TXT record already names the recipient; it may name both accounts during the move.',
+        input: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['subject'],
+            properties: {
+              subject: {
+                type: 'union',
+                refs: [
+                  'lex:place.wisp.v2.transfer.defs#domainSubject',
+                  'lex:place.wisp.v2.transfer.defs#privateSiteSubject',
+                ],
+                closed: true,
+              },
+              siteRkey: {
+                type: 'string',
+                format: 'record-key',
+                description:
+                  'Domains only: map the domain to this site of the caller on arrival.',
+              },
+            },
+          },
+        },
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['subject', 'sender'],
+            properties: {
+              subject: {
+                type: 'union',
+                refs: [
+                  'lex:place.wisp.v2.transfer.defs#domainSubject',
+                  'lex:place.wisp.v2.transfer.defs#privateSiteSubject',
+                ],
+                closed: true,
+              },
+              sender: {
+                type: 'string',
+                format: 'did',
+              },
+              siteRkey: {
+                type: 'string',
+                format: 'record-key',
+              },
+            },
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+          {
+            name: 'NotFound',
+            description:
+              'No live offer to the caller, or the sender no longer holds the subject.',
+          },
+          {
+            name: 'DomainLimitReached',
+          },
+          {
+            name: 'SiteNotReady',
+            description: 'The site named by siteRkey is still being processed.',
+          },
+          {
+            name: 'OwnershipNotProven',
+            description:
+              "The custom domain's _wisp TXT record does not name the caller yet; the message names the record to add.",
+          },
+        ],
+      },
+    },
+  },
+  PlaceWispV2TransferCancel: {
+    lexicon: 1,
+    id: 'place.wisp.v2.transfer.cancel',
+    defs: {
+      main: {
+        type: 'procedure',
+        description:
+          'Withdraw an offer the caller made, or decline one made to the caller.',
+        input: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['subject'],
+            properties: {
+              subject: {
+                type: 'union',
+                refs: [
+                  'lex:place.wisp.v2.transfer.defs#domainSubject',
+                  'lex:place.wisp.v2.transfer.defs#privateSiteSubject',
+                ],
+                closed: true,
+              },
+            },
+          },
+        },
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['subject', 'cancelled'],
+            properties: {
+              subject: {
+                type: 'union',
+                refs: [
+                  'lex:place.wisp.v2.transfer.defs#domainSubject',
+                  'lex:place.wisp.v2.transfer.defs#privateSiteSubject',
+                ],
+                closed: true,
+              },
+              cancelled: {
+                type: 'boolean',
+                const: true,
+              },
+            },
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+          {
+            name: 'NotFound',
+          },
+        ],
+      },
+    },
+  },
+  PlaceWispV2TransferDefs: {
+    lexicon: 1,
+    id: 'place.wisp.v2.transfer.defs',
+    defs: {
+      domainSubject: {
+        type: 'object',
+        required: ['domain'],
+        properties: {
+          domain: {
+            type: 'string',
+            minLength: 3,
+            maxLength: 253,
+            description: 'A wisp subdomain or custom domain the sender holds.',
+          },
+        },
+      },
+      privateSiteSubject: {
+        type: 'object',
+        required: ['siteId'],
+        properties: {
+          siteId: {
+            type: 'string',
+            format: 'record-key',
+          },
+        },
+      },
+      offerView: {
+        type: 'object',
+        description:
+          'An offer to hand a domain or private site to another account.',
+        required: ['subject', 'sender', 'recipient', 'createdAt', 'expiresAt'],
+        properties: {
+          subject: {
+            type: 'union',
+            refs: [
+              'lex:place.wisp.v2.transfer.defs#domainSubject',
+              'lex:place.wisp.v2.transfer.defs#privateSiteSubject',
+            ],
+            closed: true,
+          },
+          sender: {
+            type: 'string',
+            format: 'did',
+          },
+          recipient: {
+            type: 'string',
+            format: 'did',
+          },
+          createdAt: {
+            type: 'string',
+            format: 'datetime',
+          },
+          expiresAt: {
+            type: 'string',
+            format: 'datetime',
+          },
+        },
+      },
+    },
+  },
+  PlaceWispV2TransferList: {
+    lexicon: 1,
+    id: 'place.wisp.v2.transfer.list',
+    defs: {
+      main: {
+        type: 'query',
+        description:
+          'Live offers made to and by the caller. Offers whose sender no longer holds the subject are left out.',
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['incoming', 'outgoing'],
+            properties: {
+              incoming: {
+                type: 'array',
+                items: {
+                  type: 'ref',
+                  ref: 'lex:place.wisp.v2.transfer.defs#offerView',
+                },
+              },
+              outgoing: {
+                type: 'array',
+                items: {
+                  type: 'ref',
+                  ref: 'lex:place.wisp.v2.transfer.defs#offerView',
+                },
+              },
+            },
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+        ],
+      },
+    },
+  },
+  PlaceWispV2TransferOffer: {
+    lexicon: 1,
+    id: 'place.wisp.v2.transfer.offer',
+    defs: {
+      main: {
+        type: 'procedure',
+        description:
+          'Offer a domain or private site the caller holds to another account. A new offer for the same subject replaces the old one; offers expire after 7 days.',
+        input: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['subject', 'recipient'],
+            properties: {
+              subject: {
+                type: 'union',
+                refs: [
+                  'lex:place.wisp.v2.transfer.defs#domainSubject',
+                  'lex:place.wisp.v2.transfer.defs#privateSiteSubject',
+                ],
+                closed: true,
+              },
+              recipient: {
+                type: 'string',
+                format: 'did',
+                description: 'The account to offer it to; not the caller.',
+              },
+            },
+          },
+        },
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'ref',
+            ref: 'lex:place.wisp.v2.transfer.defs#offerView',
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+          {
+            name: 'InvalidRequest',
+            description: 'The recipient is the caller.',
+          },
+          {
+            name: 'NotFound',
+            description: 'The caller does not hold the subject.',
+          },
+        ],
+      },
+    },
+  },
+  PlaceWispV2WebhookListDeliveries: {
+    lexicon: 1,
+    id: 'place.wisp.v2.webhook.listDeliveries',
+    defs: {
+      main: {
+        type: 'query',
+        description:
+          "The caller's most recent webhook deliveries, newest first.",
+        parameters: {
+          type: 'params',
+          properties: {
+            limit: {
+              type: 'integer',
+              minimum: 1,
+              maximum: 100,
+              default: 100,
+            },
+          },
+        },
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['deliveries'],
+            properties: {
+              deliveries: {
+                type: 'array',
+                items: {
+                  type: 'ref',
+                  ref: 'lex:place.wisp.v2.webhook.listDeliveries#delivery',
+                },
+              },
+            },
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+        ],
+      },
+      delivery: {
+        type: 'object',
+        required: [
+          'rkey',
+          'url',
+          'eventKind',
+          'eventDid',
+          'eventCollection',
+          'eventRkey',
+          'status',
+          'deliveredAt',
+        ],
+        properties: {
+          rkey: {
+            type: 'string',
+            format: 'record-key',
+            description: 'The place.wisp.v2.wh record that made the delivery.',
+          },
+          url: {
+            type: 'string',
+            description: 'Where the delivery was sent.',
+          },
+          eventKind: {
+            type: 'string',
+            description: 'create, update or delete.',
+          },
+          eventDid: {
+            type: 'string',
+            format: 'did',
+          },
+          eventCollection: {
+            type: 'string',
+            format: 'nsid',
+          },
+          eventRkey: {
+            type: 'string',
+          },
+          cid: {
+            type: 'string',
+            description:
+              'CID of the record the event carried; absent for deletes.',
+          },
+          status: {
+            type: 'string',
+            description:
+              'The delivery outcome as the webhook service recorded it.',
+          },
+          deliveredAt: {
+            type: 'string',
+            format: 'datetime',
           },
         },
       },
@@ -2110,12 +2800,14 @@ export function validate(
 }
 
 export const ids = {
+  PlaceWispV2AccountGetStatus: 'place.wisp.v2.account.getStatus',
   PlaceWispV2DomainAddSite: 'place.wisp.v2.domain.addSite',
   PlaceWispV2DomainClaimSubdomain: 'place.wisp.v2.domain.claimSubdomain',
   PlaceWispV2DomainClaim: 'place.wisp.v2.domain.claim',
   PlaceWispV2DomainDelete: 'place.wisp.v2.domain.delete',
   PlaceWispV2DomainGetList: 'place.wisp.v2.domain.getList',
   PlaceWispV2DomainGetStatus: 'place.wisp.v2.domain.getStatus',
+  PlaceWispV2DomainRemoveSite: 'place.wisp.v2.domain.removeSite',
   PlaceWispV2DomainSetDefault: 'place.wisp.v2.domain.setDefault',
   PlaceWispV2DomainVerify: 'place.wisp.v2.domain.verify',
   PlaceWispV2Domains: 'place.wisp.v2.domains',
@@ -2125,6 +2817,7 @@ export const ids = {
   PlaceWispV2PrivateSiteDelete: 'place.wisp.v2.privateSite.delete',
   PlaceWispV2PrivateSiteListShares: 'place.wisp.v2.privateSite.listShares',
   PlaceWispV2PrivateSiteList: 'place.wisp.v2.privateSite.list',
+  PlaceWispV2PrivateSiteOpen: 'place.wisp.v2.privateSite.open',
   PlaceWispV2PrivateSiteRevokeShare: 'place.wisp.v2.privateSite.revokeShare',
   PlaceWispV2SecretCreate: 'place.wisp.v2.secret.create',
   PlaceWispV2SecretDelete: 'place.wisp.v2.secret.delete',
@@ -2135,6 +2828,13 @@ export const ids = {
   PlaceWispV2SiteGetDomains: 'place.wisp.v2.site.getDomains',
   PlaceWispV2SiteGetList: 'place.wisp.v2.site.getList',
   PlaceWispV2SiteSetAddress: 'place.wisp.v2.site.setAddress',
+  PlaceWispV2SiteSync: 'place.wisp.v2.site.sync',
   PlaceWispSubfs: 'place.wisp.subfs',
+  PlaceWispV2TransferAccept: 'place.wisp.v2.transfer.accept',
+  PlaceWispV2TransferCancel: 'place.wisp.v2.transfer.cancel',
+  PlaceWispV2TransferDefs: 'place.wisp.v2.transfer.defs',
+  PlaceWispV2TransferList: 'place.wisp.v2.transfer.list',
+  PlaceWispV2TransferOffer: 'place.wisp.v2.transfer.offer',
+  PlaceWispV2WebhookListDeliveries: 'place.wisp.v2.webhook.listDeliveries',
   PlaceWispV2Wh: 'place.wisp.v2.wh',
 } as const

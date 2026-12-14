@@ -3,18 +3,21 @@
  */
 import { type ValidationResult, BlobRef } from '@atproto/lexicon'
 import { CID } from 'multiformats/cid'
-import { validate as _validate } from '../../../../../lexicons'
+import { validate as _validate } from '../../../../../lexicons.js'
 import {
   type $Typed,
   is$typed as _is$typed,
   type OmitKey,
-} from '../../../../../util'
+} from '../../../../../util.js'
 
 const is$typed = _is$typed,
   validate = _validate
 const id = 'place.wisp.v2.site.getList'
 
-export type QueryParams = {}
+export type QueryParams = {
+  /** Read the primary database instead of a replica, for a client waiting to see its own change. */
+  fresh?: boolean
+}
 export type InputSchema = undefined
 
 export interface OutputSchema {
@@ -45,6 +48,10 @@ export interface SiteSummary {
   updatedAt?: string
   domains: SiteDomain[]
   address?: SiteAddress
+  /** CID of the place.wisp.fs record the cached site was built from, so a client can tell when its own deploy has landed. */
+  recordCid?: string
+  /** True when the host gave up fetching some of the site's files; it answers 503 for them until the site is deployed again. */
+  needsAttention?: boolean
 }
 
 const hashSiteSummary = 'siteSummary'
@@ -62,7 +69,7 @@ export interface SiteAddress {
   siteRkey: string
   /** The wisp subdomain the site answers under, such as bunny.wisp.place. */
   domain: string
-  /** The site's canonical URL, such as https://bunny.sites.wisp.place/my-blog/. */
+  /** The site's canonical URL, such as https://my-blog--bunny.sites.wisp.place/. */
   url: string
   /** True when the site chose this subdomain itself; false when it follows the account default. */
   pinned: boolean

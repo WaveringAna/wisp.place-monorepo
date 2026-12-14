@@ -1,0 +1,61 @@
+{
+  "lexicon": 1,
+  "id": "place.wisp.v2.transfer.cancel",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Withdraw an offer the caller made, or decline one made to the caller.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "subject"
+          ],
+          "properties": {
+            "subject": {
+              "type": "union",
+              "refs": [
+                "place.wisp.v2.transfer.defs#domainSubject",
+                "place.wisp.v2.transfer.defs#privateSiteSubject"
+              ],
+              "closed": true
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "subject",
+            "cancelled"
+          ],
+          "properties": {
+            "subject": {
+              "type": "union",
+              "refs": [
+                "place.wisp.v2.transfer.defs#domainSubject",
+                "place.wisp.v2.transfer.defs#privateSiteSubject"
+              ],
+              "closed": true
+            },
+            "cancelled": {
+              "type": "boolean",
+              "const": true
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthenticationRequired"
+        },
+        {
+          "name": "NotFound"
+        }
+      ]
+    }
+  }
+}

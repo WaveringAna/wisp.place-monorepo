@@ -1,0 +1,95 @@
+{
+  "lexicon": 1,
+  "id": "place.wisp.v2.webhook.listDeliveries",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "The caller's most recent webhook deliveries, newest first.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 100
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "deliveries"
+          ],
+          "properties": {
+            "deliveries": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#delivery"
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthenticationRequired"
+        }
+      ]
+    },
+    "delivery": {
+      "type": "object",
+      "required": [
+        "rkey",
+        "url",
+        "eventKind",
+        "eventDid",
+        "eventCollection",
+        "eventRkey",
+        "status",
+        "deliveredAt"
+      ],
+      "properties": {
+        "rkey": {
+          "type": "string",
+          "format": "record-key",
+          "description": "The place.wisp.v2.wh record that made the delivery."
+        },
+        "url": {
+          "type": "string",
+          "description": "Where the delivery was sent."
+        },
+        "eventKind": {
+          "type": "string",
+          "description": "create, update or delete."
+        },
+        "eventDid": {
+          "type": "string",
+          "format": "did"
+        },
+        "eventCollection": {
+          "type": "string",
+          "format": "nsid"
+        },
+        "eventRkey": {
+          "type": "string"
+        },
+        "cid": {
+          "type": "string",
+          "description": "CID of the record the event carried; absent for deletes."
+        },
+        "status": {
+          "type": "string",
+          "description": "The delivery outcome as the webhook service recorded it."
+        },
+        "deliveredAt": {
+          "type": "string",
+          "format": "datetime"
+        }
+      }
+    }
+  }
+}
