@@ -14,13 +14,25 @@
       "types": "./src/blob.ts",
       "default": "./src/blob.ts"
     },
+    "./blob-ref": {
+      "types": "./src/blob-ref.ts",
+      "default": "./src/blob-ref.ts"
+    },
     "./compression": {
       "types": "./src/compression.ts",
       "default": "./src/compression.ts"
     },
+    "./compression-policy": {
+      "types": "./src/compression-policy.ts",
+      "default": "./src/compression-policy.ts"
+    },
     "./subfs": {
       "types": "./src/subfs.ts",
       "default": "./src/subfs.ts"
+    },
+    "./subfs-refs": {
+      "types": "./src/subfs-refs.ts",
+      "default": "./src/subfs-refs.ts"
     },
     "./webhook-secret-encryption": {
       "types": "./src/webhook-secret-encryption.ts",

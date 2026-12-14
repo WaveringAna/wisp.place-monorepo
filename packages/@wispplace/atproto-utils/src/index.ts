@@ -1,8 +1,23 @@
 // Blob utilities
-export { computeCID, computeCIDFromDigest, extractBlobCid, extractBlobMap } from './blob'
+export type { BlobTreeDirectory } from './blob'
+export {
+	computeCID,
+	computeCIDFromDigest,
+	extractBlobCid,
+	extractBlobMap,
+	extractBlobMimeType,
+	extractBlobSize,
+} from './blob'
 
 // Compression utilities
-export { compressFile, isTextMimeType, shouldCompressFile, shouldCompressMimeType } from './compression'
+export {
+	compressFile,
+	GZIP_COMPRESSIBLE_MIME_PREFIXES,
+	isTextMimeType,
+	isTextMimeTypeInGzipDomain,
+	shouldCompressFile,
+	shouldCompressMimeType,
+} from './compression'
 export type {
 	CachedIdentityGetFetcher,
 	IdentityCacheOptions,
@@ -43,6 +58,7 @@ export type {
 	SubfsExpansionErrorCode,
 	SubfsExpansionLimits,
 	SubfsSubject,
+	SubfsTreeDirectory,
 	WalkOwnedSubfsOptions,
 } from './subfs'
 // Subfs utilities
@@ -51,8 +67,10 @@ export {
 	expandSubfs,
 	expandSubfsNodes,
 	extractSubfsUris,
+	ownedSubfsRkey,
 	parseSubfsSubject,
 	SubfsExpansionError,
+	subfsMountPath,
 	walkOwnedSubfs,
 } from './subfs'
 export type {
