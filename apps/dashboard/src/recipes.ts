@@ -1,4 +1,4 @@
-export const WISPCTL_VERSION = '2.1.2'
+export const WISPCTL_VERSION = '2.2.0'
 
 export interface PreviewWorkflowInput {
 	/** Pull requests into this branch get previews. */

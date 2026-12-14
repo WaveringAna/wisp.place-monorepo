@@ -41,7 +41,7 @@ steps:
       set -euo pipefail
       export PATH="$HOME/.nix-profile/bin:$PATH"
       # Pinned and run with npx: nothing is installed into the read-only Nix store.
-      npx --yes wispctl@2.1.2 deploy "$WISP_HANDLE" \
+      npx --yes wispctl@2.2.0 deploy "$WISP_HANDLE" \
         --path "$SITE_PATH" \
         --site "$SITE_NAME" \
         --password "$WISP_APP_PASSWORD"

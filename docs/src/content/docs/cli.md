@@ -41,7 +41,7 @@ Or download a binary directly:
 
 <div class="downloads">
 
-<h2>Download v2.1.2</h2>
+<h2>Download v2.2.0</h2>
 
 <a href="https://sites.wisp.place/nekomimi.pet/wisp-cli-binaries/wisp-cli-aarch64-darwin" class="download-link" download="">
 
@@ -76,12 +76,12 @@ Or download a binary directly:
 <h3 style="margin-top: 1.5rem; margin-bottom: 0.5rem;">SHA-256 Checksums</h3>
 
 <pre style="font-size: 0.75rem; padding: 1rem;" class="language-bash" tabindex="0"><code class="language-bash">
-28026797cc909a9101e459ff901768203e5bcbefc96eff1d00cf00f190601940  wisp-cli-aarch64-darwin
-ac5d72d1ddda95dc992add98bda56cb8519120407f6d31b8c1a58182d22f2299  wisp-cli-aarch64-linux
-655fb3b7fcd5285338e22620548466d49023386973e4005465bcca93c4b9950b  wisp-cli-darwin-universal
-537f2d7905b9b2c07ff778bd7d1aa6b7ee7c082bd8f6f59ef86a0e4729e5a4e7  wisp-cli-x86_64-darwin
-79a6250c5bcc0d2cf6b93a7a7550255bba78351af73566aca908f07a5def8fbc  wisp-cli-x86_64-linux
-0ea68a9f0c9bf3a9973882645adc13befdc3698fdd8c11556594be2d7979f002  wisp-cli-x86_64-windows.exe
+637be7109514acf08911b2b680932a778f744cfa9837e7250bcfa4c0844d2829  wisp-cli-aarch64-darwin
+65f485d085dab6422b29f8109bf7600fcf5c5131ea4a4fdd292e059434e52408  wisp-cli-aarch64-linux
+a4283e947021afd47344ac52fe2b40b48ccdd0b361c7e7235945f6127113c5a0  wisp-cli-darwin-universal
+b4fd7bde5af2673b5d3d88a1d3ca7e988209cf26aff65e0ba44126a162a222b0  wisp-cli-x86_64-darwin
+c829778cba4da1b5a70b424eca32dddbec1f09a9e9efb00db70d25db33ca9c5a  wisp-cli-x86_64-linux
+2af60ed9cc2cfcc1e39a8378aa4a3151ac2975aa2e189a4339968f214dff502f  wisp-cli-x86_64-windows.exe
 </code></pre>
 
 </div>
@@ -139,7 +139,7 @@ steps:
 
   - name: deploy
     command: |
-      npx --yes wispctl@2.1.2 deploy "$WISP_HANDLE" --path "$SITE_PATH" --site "$SITE_NAME" --yes
+      npx --yes wispctl@2.2.0 deploy "$WISP_HANDLE" --path "$SITE_PATH" --site "$SITE_NAME" --yes
 ```
 
 Add an app password as the secret `WISPCTL_APP_PASSWORD` in the repository's spindle settings on Tangled.
