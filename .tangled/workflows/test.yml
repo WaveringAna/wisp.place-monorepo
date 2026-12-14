@@ -30,11 +30,17 @@ steps:
 
   # main-app serves the dashboard's build and refuses to start without it, so a
   # dashboard that does not build must fail here, not at deploy.
+  # The stylesheet step runs the tailwind CLI, whose file watcher is a native
+  # module linked against libstdc++. NixOS keeps that library out of the
+  # loader's path, so the step names the store path for this one command.
   - name: build dashboard
     command: |
       export PATH="$HOME/.nix-profile/bin:$PATH"
+      libstdcxx="$(nix build --no-link --print-out-paths \
+        --extra-experimental-features 'nix-command flakes' \
+        'github:NixOS/nixpkgs/nixpkgs-unstable#stdenv.cc.cc.lib')"
       cd apps/dashboard
-      NODE_ENV=production bun run build
+      LD_LIBRARY_PATH="$libstdcxx/lib" NODE_ENV=production bun run build
 
   # Scoped to the first-party workspaces on purpose. A bare `bun test` with no
   # path filter also matches any directory whose path contains "packages",
