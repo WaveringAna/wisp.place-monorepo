@@ -1,3 +1,4 @@
+import type { Did } from '@atcute/lexicons'
 import { useQuery } from '@tanstack/react-query'
 import { type FormEvent, Fragment, type ReactNode, useEffect, useState } from 'react'
 import { moveTargets } from '../accounts/move-targets'
@@ -509,6 +510,12 @@ function useDebouncedValue<T>(value: T, delay: number): T {
 
 type Availability = { available: true } | { available: false; reason: 'taken' | 'invalid' }
 
+/** The acting account's DID inside an action; a form is only ever submitted as someone. */
+const signedIn = (did: Did | undefined): Did => {
+	if (!did) throw new Error('nobody is signed in')
+	return did
+}
+
 /** Asks wisp whether a subdomain is free. A name wisp will not accept at all is its own answer, not a failure. */
 const checkAvailability = async ({ wisp }: AccountClients, domain: string): Promise<Availability> => {
 	try {
@@ -528,18 +535,19 @@ export function useSubdomainClaim(actor: Account | undefined) {
 	const [handle, setHandle] = useState('')
 	const name = handle.trim().toLowerCase()
 	const checked = useDebouncedValue(name, 300)
+	// Taken here, not as `actor.did` inside the callbacks: with nobody signed in there is no actor, and
+	// what a callback reads off its captures is read while rendering.
+	const did = actor?.did
 	const availability = useQuery({
 		queryKey: keys.wispAvailability(checked),
-		queryFn: () => checkAvailability(clients((actor as Account).did), `${checked}.${baseHost}`),
-		enabled: checked !== '' && actor !== undefined,
+		queryFn: () => checkAvailability(clients(signedIn(did)), `${checked}.${baseHost}`),
+		enabled: checked !== '' && did !== undefined,
 		staleTime: 10_000,
 	})
 	// Sites gain their subdomain address with a first claim, so the site list is refetched too.
 	const claim = useAction(
 		(label: string) =>
-			ok(
-				clients((actor as Account).did).wisp.post('place.wisp.v2.domain.claimSubdomain', { input: { handle: label } }),
-			),
+			ok(clients(signedIn(did)).wisp.post('place.wisp.v2.domain.claimSubdomain', { input: { handle: label } })),
 		{
 			invalidates: () => (actor ? [keys.domains(actor.did), keys.sites(actor.did)] : []),
 			success: ({ domain }) => `claimed ${domain} ✦`,
@@ -631,9 +639,9 @@ function AddDomainForm({ onAdded }: { onAdded: (key: string) => void }) {
 	const { clients } = useServices()
 	const acting = useActingAs()
 	const { actor } = acting
+	const did = actor?.did
 	const add = useAction(
-		(domain: string) =>
-			ok(clients((actor as Account).did).wisp.post('place.wisp.v2.domain.claim', { input: { domain } })),
+		(domain: string) => ok(clients(signedIn(did)).wisp.post('place.wisp.v2.domain.claim', { input: { domain } })),
 		{
 			invalidates: () => (actor ? [keys.domains(actor.did)] : []),
 			success: ({ domain }) => `added ${domain}, now set up its dns`,
