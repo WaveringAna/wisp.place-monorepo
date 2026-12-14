@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { WISPCTL_VERSION } from '../apps/main-app/public/editor/recipes'
+import { WISPCTL_VERSION } from '../apps/dashboard/src/recipes'
 
 const guide = await readFile(new URL('../docs/src/content/docs/guides/preview-deploys.md', import.meta.url), 'utf8')
 const workflows = [...guide.matchAll(/```yaml\n([\s\S]*?)```/g)].map(

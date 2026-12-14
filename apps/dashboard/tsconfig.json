@@ -1,0 +1,19 @@
+{
+	"extends": "../../tsconfig.json",
+	"compilerOptions": {
+		// Browser code: no Bun or Node globals, so a server API cannot slip into the bundle unnoticed.
+		"types": [],
+		"lib": ["ES2023", "DOM", "DOM.Iterable"],
+		"target": "ES2022",
+		// Bundled, never run as written: imports stay as they are, attributes (`with { type: 'file' }`) included.
+		"module": "preserve",
+		"jsx": "react-jsx",
+		"noUncheckedIndexedAccess": true,
+		"baseUrl": ".",
+		"paths": {
+			"@wispplace/*": ["../../packages/@wispplace/*/src"]
+		}
+	},
+	"include": ["src/**/*"],
+	"exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/**/*.test.tsx"]
+}

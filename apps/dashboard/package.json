@@ -1,0 +1,35 @@
+{
+  "name": "@wispplace/dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun run build.ts",
+    "dev": "bun run dev.ts",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "NODE_ENV=test bun test --isolate"
+  },
+  "dependencies": {
+    "@atcute/atproto": "^4.0.5",
+    "@atcute/client": "^5.1.2",
+    "@atcute/identity-resolver": "^2.0.3",
+    "@atcute/lexicons": "^2.1.1",
+    "@atcute/oauth-browser-client": "^5.1.0",
+    "@tanstack/react-query": "^5.101.2",
+    "@wispplace/atproto-utils": "workspace:*",
+    "@wispplace/constants": "workspace:*",
+    "@wispplace/lexicons": "workspace:*",
+    "@wispplace/preview-setup": "workspace:*",
+    "@wispplace/site-records": "workspace:*",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.2",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "playwright": "^1.61.1",
+    "tailwindcss": "^4.3.2",
+    "typescript": "^5.9.3"
+  }
+}

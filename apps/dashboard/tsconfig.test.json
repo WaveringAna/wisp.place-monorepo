@@ -1,0 +1,9 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		// The tests run under Bun, so they get its types on top of the browser's; the app itself stays browser-only.
+		"types": ["bun"]
+	},
+	"include": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/**/*.d.ts"],
+	"exclude": ["node_modules", "dist"]
+}

@@ -25,6 +25,10 @@
     "./preview-host": {
       "types": "./src/preview-host.ts",
       "default": "./src/preview-host.ts"
+    },
+    "./dashboard-config": {
+      "types": "./src/dashboard-config.ts",
+      "default": "./src/dashboard-config.ts"
     }
   }
 }

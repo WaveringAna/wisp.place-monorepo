@@ -28,10 +28,18 @@ steps:
       export PATH="$HOME/.nix-profile/bin:$PATH"
       BIOME_BINARY=@biomejs/cli-linux-x64-musl/biome bun run lint
 
+  # main-app serves the dashboard's build and refuses to start without it, so a
+  # dashboard that does not build must fail here, not at deploy.
+  - name: build dashboard
+    command: |
+      export PATH="$HOME/.nix-profile/bin:$PATH"
+      cd apps/dashboard
+      NODE_ENV=production bun run build
+
   # Scoped to the first-party workspaces on purpose. A bare `bun test` with no
   # path filter also matches any directory whose path contains "packages",
   # including the gitignored repos/effect checkout when one is present locally.
   - name: run all tests
     command: |
       export PATH="$HOME/.nix-profile/bin:$PATH"
-      bun test --isolate apps packages/@wispplace
+      bun test --isolate apps packages/@wispplace scripts
