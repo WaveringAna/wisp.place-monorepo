@@ -2,17 +2,17 @@ import { Agent } from '@atproto/api'
 import { TID } from '@atproto/common-web'
 import type { NodeOAuthClient } from '@atproto/oauth-client-node'
 import { MAX_WEBHOOK_SECRET_ID_LENGTH, WEBHOOK_SECRET_ID_PATTERN } from '@wispplace/atproto-utils'
-import { createLogger } from '@wispplace/observability'
-import { Elysia, t } from 'elysia'
-import type * as database from '../lib/db'
-import { sqlStateFromError } from '../lib/migration-runner'
 import {
 	isWebhookOwnerAtCapacity,
 	MAX_WEBHOOK_LIST_LIMIT,
 	MAX_WEBHOOKS_PER_OWNER,
 	normalizeWebhookListLimit,
 	validateWebhookCreateInput,
-} from '../lib/webhook-policy'
+} from '@wispplace/atproto-utils/webhook-policy'
+import { createLogger } from '@wispplace/observability'
+import { Elysia, t } from 'elysia'
+import type * as database from '../lib/db'
+import { sqlStateFromError } from '../lib/migration-runner'
 import { requireAuth, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
 
 const logger = createLogger('main-app')

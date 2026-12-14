@@ -2,6 +2,13 @@ import { createHash } from 'node:crypto'
 import { Agent } from '@atproto/api'
 import type { NodeOAuthClient } from '@atproto/oauth-client-node'
 import {
+	applyMarqueDns,
+	MARQUE_DOMAIN_COLLECTION,
+	type MarquePorts,
+	marqueStatus,
+	type StoredZone,
+} from '@wispplace/atproto-utils/marque-dns'
+import {
 	BASE_HOST,
 	isPreviewHostname,
 	MARQUE_DNS_COLLECTION,
@@ -15,13 +22,6 @@ import { publishDomainCacheInvalidation } from '../lib/cache-invalidation'
 import type * as database from '../lib/db'
 import { lookupNameservers, verifyCustomDomain } from '../lib/dns-verify'
 import { extractWispHandle, isValidHandle, normalizeDomain, toDomain, validateCustomDomain } from '../lib/domain-utils'
-import {
-	applyMarqueDns,
-	MARQUE_DOMAIN_COLLECTION,
-	type MarquePorts,
-	marqueStatus,
-	type StoredZone,
-} from '../lib/marque-dns'
 import { grantedAddOns } from '../lib/oauth-authorize'
 import { privateHostname } from '../lib/private-site-origin'
 import type { hasLivePrivateSite } from '../lib/private-sites-db'

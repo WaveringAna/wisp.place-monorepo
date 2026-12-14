@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import type { PreviewSetupPorts } from '@wispplace/preview-setup'
 import { signCookie } from 'elysia/utils'
-import type { PreviewSetupPorts } from '../lib/preview-setup'
 import { clearSessionCache, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
 import { createPreviewRoutes } from './previews'
 

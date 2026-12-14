@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { validateWebhookCreateInput } from '@wispplace/atproto-utils/webhook-policy'
 import { parsePreviewHook, previewHookRecord, previewHookRkey, previewRows, toTangledRepos } from './previews'
-import { validateWebhookCreateInput } from './webhook-policy'
 
 const BOT = 'https://preview-bot.wisp.place'
 const DID = 'did:plc:3rwz3xfw2crswgifqgc3g7zh'

@@ -26,6 +26,10 @@
       "types": "./src/compression-policy.ts",
       "default": "./src/compression-policy.ts"
     },
+    "./marque-dns": {
+      "types": "./src/marque-dns.ts",
+      "default": "./src/marque-dns.ts"
+    },
     "./subfs": {
       "types": "./src/subfs.ts",
       "default": "./src/subfs.ts"
@@ -33,6 +37,10 @@
     "./subfs-refs": {
       "types": "./src/subfs-refs.ts",
       "default": "./src/subfs-refs.ts"
+    },
+    "./webhook-policy": {
+      "types": "./src/webhook-policy.ts",
+      "default": "./src/webhook-policy.ts"
     },
     "./webhook-secret-encryption": {
       "types": "./src/webhook-secret-encryption.ts",

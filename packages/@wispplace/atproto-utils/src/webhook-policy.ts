@@ -1,9 +1,9 @@
+import type { Main as WebhookRecord } from '@wispplace/lexicons/types/place/wisp/v2/wh'
 import {
 	validateWebhookRecord,
 	type WebhookEventKind,
 	type WebhookRecordValidationErrorKind,
-} from '@wispplace/atproto-utils'
-import type { Main as WebhookRecord } from '@wispplace/lexicons/types/place/wisp/v2/wh'
+} from './webhook-record-validation'
 
 export const MAX_WEBHOOKS_PER_OWNER = 50
 export const MAX_WEBHOOK_LIST_LIMIT = 50
