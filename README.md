@@ -46,7 +46,8 @@ bun install
 # PostgreSQL, Redis, MinIO, local PLC, and seeded reference PDS
 bun run dev:infra
 
-# Backend
+# Builds the dashboard (development mode), then runs main-app with hot reload;
+# the dashboard is at http://127.0.0.1:8000/editor
 bun run dev
 ```
 

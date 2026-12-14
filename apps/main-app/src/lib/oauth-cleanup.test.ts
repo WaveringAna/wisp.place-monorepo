@@ -26,27 +26,37 @@ const recordingLogger = () => {
 
 describe('expired OAuth cleanup', () => {
 	test('logs at debug when nothing expired', async () => {
-		const { sql } = fakeSql([0, 0])
+		const { sql } = fakeSql([0, 0, 0])
 		const { lines, log } = recordingLogger()
 
-		expect(await deleteExpiredOAuthRows(sql, log, 1_800_000_000)).toEqual({ sessions: 0, states: 0 })
-		expect(lines).toEqual([{ level: 'debug', message: '[Cleanup] Deleted 0 expired sessions and 0 expired states' }])
+		expect(await deleteExpiredOAuthRows(sql, log, 1_800_000_000)).toEqual({ sessions: 0, states: 0, dashboardKeys: 0 })
+		expect(lines).toEqual([
+			{
+				level: 'debug',
+				message: '[Cleanup] Deleted 0 expired sessions, 0 expired states and 0 unused dashboard session keys',
+			},
+		])
 	})
 
 	test('logs at info with the affected row counts when rows were deleted', async () => {
-		const { sql, queries } = fakeSql([2, 5])
+		const { sql, queries } = fakeSql([2, 5, 3])
 		const { lines, log } = recordingLogger()
 
-		expect(await deleteExpiredOAuthRows(sql, log, 1_800_000_000)).toEqual({ sessions: 2, states: 5 })
-		expect(queries).toHaveLength(2)
-		expect(lines).toEqual([{ level: 'info', message: '[Cleanup] Deleted 2 expired sessions and 5 expired states' }])
+		expect(await deleteExpiredOAuthRows(sql, log, 1_800_000_000)).toEqual({ sessions: 2, states: 5, dashboardKeys: 3 })
+		expect(queries).toHaveLength(3)
+		expect(lines).toEqual([
+			{
+				level: 'info',
+				message: '[Cleanup] Deleted 2 expired sessions, 5 expired states and 3 unused dashboard session keys',
+			},
+		])
 	})
 
 	test('logs an error and reports nothing deleted when a delete fails', async () => {
 		const sql = (() => Promise.reject(new Error('connection reset'))) as unknown as SQL
 		const { lines, log } = recordingLogger()
 
-		expect(await deleteExpiredOAuthRows(sql, log)).toEqual({ sessions: 0, states: 0 })
+		expect(await deleteExpiredOAuthRows(sql, log)).toEqual({ sessions: 0, states: 0, dashboardKeys: 0 })
 		expect(lines.map((line) => line.level)).toEqual(['error'])
 	})
 })

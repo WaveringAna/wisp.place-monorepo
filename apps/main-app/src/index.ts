@@ -10,6 +10,7 @@ import { observabilityMiddleware } from '@wispplace/observability/middleware/ely
 import type { Context } from 'elysia'
 import { Elysia } from 'elysia'
 import { csrfProtection } from './lib/csrf'
+import { dashboardClientMetadata, resolveDashboardConfig } from './lib/dashboard-config'
 import {
 	closeDatabase,
 	connectionWarmingIntervalMs,
@@ -44,8 +45,10 @@ import { ensureServiceIdentityKeypair } from './lib/service-identity'
 import { closeSiteUploadLockDatabase } from './lib/site-upload-lock'
 import type { Config } from './lib/types'
 import { SESSION_COOKIE_NAME } from './lib/wisp-auth'
+import { createDashboardRoutes, readDashboardBuild } from './routes/dashboard'
 import {
 	authRoutes,
+	dashboardAssertionRoutes,
 	domainRoutes,
 	previewRoutes,
 	secretRoutes,
@@ -224,8 +227,8 @@ export const app = new Elysia({
 		set.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
 		// Referrer policy - limit referrer information
 		set.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
-		// Content Security Policy
-		set.headers['Content-Security-Policy'] =
+		// Content Security Policy. A route that set a policy of its own (the dashboard page) keeps it.
+		set.headers['Content-Security-Policy'] ??=
 			"default-src 'self'; " +
 			"script-src 'self' 'unsafe-inline' 'unsafe-eval'; " +
 			"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
@@ -332,19 +335,19 @@ export const app = new Elysia({
 			prefix: '/dist',
 		}),
 	)
-	.use(await staticPlugin({ assets: './apps/main-app/dist/editor', prefix: '/editor' }))
-	// Serve built HTML for /editor in both dev and production.
+	// The dashboard is a browser app of its own (apps/dashboard): its built files, and the page for
+	// every other path under /editor, which carries this deployment's config and its own content policy.
 	.use(
-		new Elysia()
-			.get('/editor', async ({ set }) => {
-				set.headers['Content-Type'] = 'text/html; charset=utf-8'
-				return await Bun.file('./apps/main-app/dist/editor/index.html').text()
-			})
-			.get('/editor/*', async ({ set }) => {
-				set.headers['Content-Type'] = 'text/html; charset=utf-8'
-				return await Bun.file('./apps/main-app/dist/editor/index.html').text()
-			}),
+		await createDashboardRoutes({
+			loadBuild: () => readDashboardBuild('./apps/dashboard/dist'),
+			rereadBuild: isLocalDev,
+			config: resolveDashboardConfig(Bun.env, xrpcService),
+			clientMetadata: isLocalDev ? null : dashboardClientMetadata(Bun.env),
+			allowLoopback: isLocalDev,
+		}),
 	)
+	// Signs the client assertions that keep the dashboard's sign-ins alive for months.
+	.use(dashboardAssertionRoutes())
 	// Keep XRPC after static in dev, since staticPlugin(prefix='/') installs GET /* fallback.
 	.use(xrpcRoutes())
 	.get('/acceptable-use', async ({ set }) => {

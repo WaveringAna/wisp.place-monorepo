@@ -51,6 +51,25 @@ With the infrastructure healthy, run the main app from the repository root:
 bun run dev
 ```
 
+This first builds the dashboard (`apps/dashboard`) in development mode, into
+`apps/dashboard/dist`, then starts main-app with hot reload. The dashboard is at
+`http://127.0.0.1:8000/editor`. The main-app watcher does not watch the dashboard. Rebuild
+it in a second terminal after changing it:
+
+```sh
+cd apps/dashboard
+NODE_ENV=development bun run build
+```
+
+With `LOCAL_DEV=true` main-app reads the build again on every request, so reloading
+the page picks up the change without restarting main-app. A development build also
+contains the demo page, which runs the whole dashboard on canned accounts with no
+network. To work on its design alone, without main-app or the infrastructure, run:
+
+```sh
+bun run apps/dashboard/dev.ts   # http://127.0.0.1:5199/editor?scene=two
+```
+
 Run the hosting and firehose services in separate terminals:
 
 ```sh

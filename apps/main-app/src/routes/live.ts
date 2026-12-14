@@ -4,20 +4,28 @@
  * opening a database.
  */
 
-import { createPinnedIdentityFetcher } from '@wispplace/atproto-utils'
+import { createPinnedIdentityFetcher, isIdentityLoopbackDevelopmentAllowed } from '@wispplace/atproto-utils'
 import { BASE_HOST } from '@wispplace/constants'
 import { publishAddressesCacheInvalidation } from '../lib/cache-invalidation'
+import { createDashboardAssertions } from '../lib/dashboard-assertion'
+import { joseAssertionKeyset } from '../lib/dashboard-assertion-keys'
+import { dashboardAssertionEndpoint, dashboardClientId, dashboardOrigin } from '../lib/dashboard-config'
+import { createDashboardSessionKeyStore } from '../lib/dashboard-session-keys'
 import * as database from '../lib/db'
 import { verifyCustomDomain } from '../lib/dns-verify'
+import { logger } from '../lib/logger'
+import { getCurrentKeys } from '../lib/oauth-client'
 import { backfillThroughSession, createPdsBackfill } from '../lib/pds-backfill'
 import { hasLivePrivateSite, listShares } from '../lib/private-sites-db'
 import * as privateSitesService from '../lib/private-sites-service'
 import { defaultPublicRepoFetchJson, publicSiteRecordPages } from '../lib/public-site-records'
+import { publicUploadSourceKey } from '../lib/public-upload-gate'
 import { getConnectedRedisClient } from '../lib/redis'
 import { resolveServiceIdentity } from '../lib/service-did'
 import { createSiteAddresses } from '../lib/site-addresses'
 import { createTransfers } from '../lib/transfers'
 import { createAuthRoutes } from './auth'
+import { createDashboardAssertionRoutes } from './dashboard-assertion'
 import { createDomainRoutes } from './domain'
 import { createPreviewRoutes, httpPreviewPorts } from './previews'
 import { resolvePrivateShareState } from './private-redeem'
@@ -75,3 +83,23 @@ export const xrpcRoutes = () =>
 		syncSitesFromPublicRepo,
 		connectSiteFenceReader: getConnectedRedisClient,
 	})
+
+/** The dashboard's client assertion backend; nothing answers there where the client is public. */
+export const dashboardAssertionRoutes = () => {
+	const endpoint = dashboardAssertionEndpoint(Bun.env)
+	return createDashboardAssertionRoutes({
+		assertions: endpoint
+			? createDashboardAssertions({
+					clientId: dashboardClientId(Bun.env),
+					endpoint,
+					origin: dashboardOrigin(Bun.env),
+					keys: joseAssertionKeyset(getCurrentKeys),
+					store: createDashboardSessionKeyStore(database.db),
+					allowLoopbackAudience: isIdentityLoopbackDevelopmentAllowed(),
+					warn: (message) => logger.warn(message),
+				})
+			: null,
+		clientAddress: publicUploadSourceKey,
+		secureCookie: Bun.env.LOCAL_DEV !== 'true',
+	})
+}

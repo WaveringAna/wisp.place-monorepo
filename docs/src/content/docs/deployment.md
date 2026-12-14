@@ -137,7 +137,71 @@ PUBLIC_UPLOAD_MEMORY_BUDGET_BYTES="805306368"
 WEBHOOK_SECRET_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 # Optional decrypt-only comma-separated old keys during a key rotation.
 WEBHOOK_SECRET_ENCRYPTION_PREVIOUS_KEYS=""
+
+# The browser dashboard signs in as a confidential OAuth client by default, so a PDS
+# keeps its sessions for months. Set to "true" to make it a public client again
+# (two-week sessions, no assertion endpoint). Local development is always public.
+WISP_DASHBOARD_PUBLIC_CLIENT=""
 ```
+
+### Building and serving the dashboard
+
+The dashboard (`apps/dashboard`) is a browser app that main-app serves under
+`/editor`. Build it before starting main-app:
+
+```bash
+bun run build:dashboard   # or: cd apps/dashboard && NODE_ENV=production bun run build
+```
+
+The build writes `apps/dashboard/dist`. main-app reads it from
+`./apps/dashboard/dist`, relative to its working directory, and refuses to start
+when it is missing or has no `index.html`. In production the build is read once at
+startup, so deploy a new build by restarting main-app. With `LOCAL_DEV=true` it is
+read again on every request. The root `Dockerfile` builds the dashboard and copies
+`dist` into the image next to the server binary. The build needs only Bun. The gzip
+WebAssembly module in `apps/dashboard/src/gzip` is committed, so no Rust toolchain
+is needed.
+
+The build holds no deployment settings. main-app writes a configuration object into
+the page when it serves it, using these variables:
+
+| Variable | Used for | Default |
+| --- | --- | --- |
+| `DOMAIN` | The dashboard's origin: OAuth client id, redirect URI and assertion endpoint | `https://$BASE_DOMAIN` |
+| `BASE_DOMAIN` | Claim domains (`<label>.$BASE_DOMAIN`) and the shared host `sites.$BASE_DOMAIN` | `wisp.place` |
+| `SERVICE_DID`, `SERVICE_IDS` | The service the browser's PDS proxies `place.wisp.v2.*` calls to | `did:web:wisp.place`, `#wisp_xrpc` |
+| `WISP_HANDLE_RESOLVER_URL` | The service the browser resolves handles through | `https://slingshot.microcosm.blue` |
+| `WISP_PLC_DIRECTORY_URL` | The PLC directory the browser resolves DIDs with | the public directory |
+| `SIGNUP_PDS` | The PDS offered for new accounts | `pds.wisp.place` |
+| `PREVIEW_HOST`, `PREVIEW_BOT_URL` | Preview deploy settings shown in the dashboard | none, `https://preview-bot.wisp.place` |
+| `WISP_DASHBOARD_PUBLIC_CLIENT` | Public instead of confidential OAuth client (see below) | confidential |
+| `LOCAL_DEV`, `PORT` | Loopback client on `http://127.0.0.1:$PORT`, `http` sites, build reread per request | off, `8000` |
+
+### Dashboard sign-ins
+
+The dashboard keeps its OAuth sessions in the browser. As a confidential client, it
+asks main-app for a short client assertion before each PAR and token request, at
+`POST /oauth/dashboard-client-assertion`. The assertion is signed with the same keys
+main-app publishes at `/jwks.json`. main-app records each browser session key in
+`dashboard_session_keys`, with a hash of that browser's device cookie and the key it is
+signed with, and signs for it only from that browser. The table holds no account, token
+or handle. The device cookie is set again on every answer, so it stays alive as long as
+the browser keeps refreshing.
+
+New session keys are rate limited per client address (60 an hour), per device (20 an
+hour) and per main-app instance (3000 an hour, whoever asks). The per-instance limit
+bounds the table's growth even against a client that rotates its address and cookie;
+when it trips, new sign-ins are refused for the rest of the hour and one warning is
+logged, while existing sessions keep refreshing.
+
+A PDS refuses a refresh signed with a different key than the session started with, so
+each session keeps its original signing key after a key rotation. Retiring an old key
+from `oauth_keys` ends every dashboard session still signed with it; those browsers are
+asked to sign in again. Unused rows are removed by the hourly OAuth cleanup.
+
+Flipping `WISP_DASHBOARD_PUBLIC_CLIENT` changes how the client authenticates. A PDS
+refuses a refresh that authenticates differently from how its session began, so every
+dashboard session ends at its next refresh, and its user signs in again.
 
 ### Server-managed webhook secret encryption
 
@@ -165,9 +229,9 @@ migration completes.
 
 ```bash
 bun install
+bun run build       # build the dashboard and the old editor's bundles
 bun run start       # production
-bun run dev         # dev with hot reload
-bun run build       # compile to a binary
+bun run dev         # development builds, then main-app with hot reload
 ```
 
 ## Firehose Service

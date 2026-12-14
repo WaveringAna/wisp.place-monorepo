@@ -791,6 +791,24 @@ export const runDatabaseMigrations = async (primaryDb: SQL): Promise<void> => {
 			await db`CREATE INDEX IF NOT EXISTS idx_transfers_recipient ON transfers(recipient_did)`
 		})
 
+		// The browser dashboard's session keys, for its client assertion backend: each DPoP key a
+		// browser signs in with, the hash of that browser's device cookie, and the oauth_keys kid its
+		// assertions are signed with. No account, token or handle: the server never learns whose key
+		// it is. Times are unix seconds, like the other OAuth tables.
+		await runMigration('create dashboard_session_keys', async () => {
+			await db`
+				CREATE TABLE IF NOT EXISTS dashboard_session_keys (
+					jkt TEXT PRIMARY KEY,
+					device_hash TEXT NOT NULL,
+					kid TEXT NOT NULL,
+					created_at BIGINT NOT NULL,
+					last_used_at BIGINT NOT NULL
+				)
+			`
+			await db`CREATE INDEX IF NOT EXISTS idx_dashboard_session_keys_device ON dashboard_session_keys(device_hash)`
+			await db`CREATE INDEX IF NOT EXISTS idx_dashboard_session_keys_last_used ON dashboard_session_keys(last_used_at)`
+		})
+
 		// Seed initial supporter DID
 		await runMigration('seed initial supporter', async () => {
 			await db`
