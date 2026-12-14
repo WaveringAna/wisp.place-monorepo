@@ -11,12 +11,9 @@ import type { SiteCache } from '@wispplace/database'
 import {
 	type FileObjects,
 	hasEmptyPathSegment,
+	isRewrittenHtmlPath,
 	originalOfRewrittenPath,
-	REWRITTEN_HTML_PREFIXES,
-	type RewrittenHtmlPrefix,
-	rewrittenHtmlPrefixOf,
 	SHARED_PATH_REWRITTEN_PREFIX,
-	SITE_ADDRESS_REWRITTEN_PREFIX,
 } from '@wispplace/fs-utils'
 import { isHtmlContent, rewriteHtmlPaths } from '@wispplace/fs-utils/html-rewriter'
 import type { Record as WispSettings } from '@wispplace/lexicons/types/place/wisp/settings'
@@ -134,8 +131,6 @@ interface FileServingStrategy {
 	readonly sharedOrigin: boolean
 	readonly adjustSharedPathRedirect: boolean
 	readonly basePath?: string
-	/** Which pre-rewritten HTML copy matches `basePath`. */
-	readonly rewrittenPrefix?: RewrittenHtmlPrefix
 }
 
 const ORIGINAL_FILE_STRATEGY: FileServingStrategy = {
@@ -145,18 +140,23 @@ const ORIGINAL_FILE_STRATEGY: FileServingStrategy = {
 	adjustSharedPathRedirect: false,
 }
 
-function createSharedOriginFileStrategy(
-	basePath: string,
-	rewrittenPrefix: RewrittenHtmlPrefix = SHARED_PATH_REWRITTEN_PREFIX,
-): FileServingStrategy {
+function createSharedOriginFileStrategy(basePath: string): FileServingStrategy {
 	return {
 		fileLookup: 'prefer-pre-rewritten-html',
 		rewriteMissingHtmlOnDemand: true,
 		sharedOrigin: true,
 		adjustSharedPathRedirect: true,
 		basePath,
-		rewrittenPrefix,
 	}
+}
+
+/**
+ * A site address serves from the root, so its files and `_redirects` targets are the originals, as on a
+ * custom domain. The host is still under the shared `sites.` domain, so the shared-origin header rules apply.
+ */
+const SITE_ADDRESS_FILE_STRATEGY: FileServingStrategy = {
+	...ORIGINAL_FILE_STRATEGY,
+	sharedOrigin: true,
 }
 
 /**
@@ -273,7 +273,7 @@ function directoryPrefix(requestPath: string): string {
 }
 
 function addDirectoryEntry(entries: DirectoryEntryMap, relativePath: string): void {
-	if (!relativePath || rewrittenHtmlPrefixOf(relativePath) !== null) return
+	if (!relativePath || isRewrittenHtmlPath(relativePath)) return
 
 	const [name, ...rest] = relativePath.split('/')
 	if (!name || name === '.metadata.json' || name.endsWith('.meta')) return
@@ -754,8 +754,7 @@ function buildStyled404Response(): Response {
 function manifestLookupPaths(filePath: string, strategy: FileServingStrategy): string[] {
 	const originalPath = normalizeFilePath(filePath)
 	if (strategy.fileLookup === 'original') return [originalPath]
-	// Any copy listed in a legacy manifest still names an original, so a miss there is a repair, not a 404.
-	return orderedUniquePaths([originalPath, ...REWRITTEN_HTML_PREFIXES.map((prefix) => `${prefix}${originalPath}`)])
+	return orderedUniquePaths([originalPath, `${SHARED_PATH_REWRITTEN_PREFIX}${originalPath}`])
 }
 
 function manifestMayContainFile(
@@ -1330,7 +1329,7 @@ export function createFileServing(deps: FileServingDependencies) {
 
 		const mimeTypeGuess = lookup(filePath) || 'application/octet-stream'
 		if (strategy.fileLookup === 'prefer-pre-rewritten-html' && isHtmlContent(filePath, mimeTypeGuess)) {
-			const rewrittenPath = `${strategy.rewrittenPrefix ?? SHARED_PATH_REWRITTEN_PREFIX}${filePath}`
+			const rewrittenPath = `${SHARED_PATH_REWRITTEN_PREFIX}${filePath}`
 			const rewrittenStream = await readStreamCandidate(rewrittenPath, true)
 			if (rewrittenStream.kind === 'stream') return rewrittenStream.file
 			if (rewrittenStream.kind === 'fallback') {
@@ -2067,8 +2066,8 @@ export function createFileServing(deps: FileServingDependencies) {
 	}
 
 	/**
-	 * Serve files for a site address, `<rkey>--<label>.sites.wisp.place/`: the shared-origin rules with
-	 * HTML rewritten for base `/<rkey>/`, read from its own pre-rewritten copy.
+	 * Serve files for a site address, `<rkey>--<label>.sites.wisp.place/`: the original files, served from
+	 * the root as on a custom domain, with the shared-origin header rules.
 	 */
 	async function serveFromCacheAtAddress(
 		did: string,
@@ -2086,7 +2085,7 @@ export function createFileServing(deps: FileServingDependencies) {
 			requestHeaders: headers,
 			requestMethod: options?.method,
 			signal: options?.signal,
-			strategy: createSharedOriginFileStrategy('/', SITE_ADDRESS_REWRITTEN_PREFIX),
+			strategy: SITE_ADDRESS_FILE_STRATEGY,
 		})
 	}
 

@@ -1,4 +1,4 @@
-import { type FileObjects, rewrittenHtmlPrefixOf } from '@wispplace/fs-utils'
+import { type FileObjects, isRewrittenHtmlPath } from '@wispplace/fs-utils'
 import { createLogger } from '@wispplace/observability'
 import { resolveStorageKey } from './site-storage-keys'
 import { storage } from './storage'
@@ -44,11 +44,7 @@ function isHtmlStorageKey(key: string): boolean {
 
 function isPrewarmEligiblePath(path: string): boolean {
 	const normalized = (path.startsWith('/') ? path.slice(1) : path).toLowerCase()
-	return (
-		rewrittenHtmlPrefixOf(normalized) === null &&
-		!normalized.endsWith('.metadata.json') &&
-		!normalized.endsWith('.meta')
-	)
+	return !isRewrittenHtmlPath(normalized) && !normalized.endsWith('.metadata.json') && !normalized.endsWith('.meta')
 }
 
 export function createHtmlPrewarm({ storage }: HtmlPrewarmDependencies): HtmlPrewarm {

@@ -27,7 +27,6 @@ describe('S3 read log line', () => {
 		expect(s3ReadLine(request('sites/cas/bafyabc.css'))?.keyKind).toBe('cas')
 		expect(s3ReadLine(request('cas/bafyabc.css'))?.keyKind).toBe('cas')
 		expect(s3ReadLine(request('did:plc:abc/site/index.html'))?.keyKind).toBe('other')
-		expect(s3ReadLine(request('did:plc:abc/site/.rewritten-rkey/index.html'))?.keyKind).toBe('rewritten')
 	})
 
 	test('carries the failure name of a failed read', () => {

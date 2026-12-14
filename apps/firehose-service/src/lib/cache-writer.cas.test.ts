@@ -160,7 +160,6 @@ function update(
 const lastCommit = () => commits[commits.length - 1]
 const bodyWrites = () => writes.filter((key) => key.startsWith('cas/'))
 const rewrittenWrites = (rkey: string) => writes.filter((key) => key.startsWith(`${did}/${rkey}/.rewritten/`))
-const addressWrites = (rkey: string) => writes.filter((key) => key.startsWith(`${did}/${rkey}/.rewritten-rkey/`))
 
 beforeEach(() => {
 	objects = createMemorySiteObjectStore()
@@ -189,22 +188,21 @@ describe('CAS cache writer', () => {
 		const indexKey = keyOf(record, 'index.html')
 		const styleKey = keyOf(record, 'style.css', 'text/css')
 		expect(bodyWrites().sort()).toEqual([indexKey, styleKey].sort())
-		expect(writes.filter((key) => key.startsWith(`${did}/site-a/`) && !/\/\.rewritten(-rkey)?\//.test(key))).toEqual([])
+		expect(writes.filter((key) => key.startsWith(`${did}/site-a/`) && !key.includes('/.rewritten/'))).toEqual([])
 		expect(rewrittenWrites('site-a')).toEqual([`${did}/site-a/.rewritten/index.html`])
-		expect(addressWrites('site-a')).toEqual([`${did}/site-a/.rewritten-rkey/index.html`])
 		expect(commits).toHaveLength(1)
 		expect(commits[0]?.fileObjects).toEqual({ 'index.html': indexKey, 'style.css': styleKey })
 		expect(registered.map((r) => r.key).sort()).toEqual([indexKey, styleKey].sort())
 	})
 
-	test('rewrites each HTML file once for the shared path and once for the site address', async () => {
+	test('rewrites HTML only for the shared path; a site address serves the original', async () => {
 		const record = await recordOf({ name: 'index.html', content: '<a href="/about">about</a>' })
 
 		await update('site-a', record)
 
 		const text = async (key: string) => new TextDecoder().decode((await storedObject(key))?.data)
 		expect(await text(`${did}/site-a/.rewritten/index.html`)).toContain(`href="/${did}/site-a/about"`)
-		expect(await text(`${did}/site-a/.rewritten-rkey/index.html`)).toContain('href="/about"')
+		expect(writes.filter((key) => key.startsWith(`${did}/site-a/`))).toEqual([`${did}/site-a/.rewritten/index.html`])
 	})
 
 	test('a second site with identical files fetches no blobs and writes no bodies', async () => {
@@ -225,7 +223,6 @@ describe('CAS cache writer', () => {
 		// Pre-rewritten HTML embeds the site's own path prefix, so the new site still gets its own copy,
 		// built from the stored body rather than from the PDS.
 		expect(rewrittenWrites('site-b')).toEqual([`${did}/site-b/.rewritten/index.html`])
-		expect(addressWrites('site-b')).toEqual([`${did}/site-b/.rewritten-rkey/index.html`])
 		const rewritten = new TextDecoder().decode((await storedObject(`${did}/site-b/.rewritten/index.html`))?.data)
 		expect(rewritten).toContain('home')
 		expect(lastCommit()?.fileObjects).toEqual({
@@ -293,7 +290,7 @@ describe('CAS cache writer', () => {
 		const second = await recordOf({ name: 'index.html', content: '<h1>home</h1>' })
 		await update('site-a', second)
 
-		expect(deleted).toEqual([`${did}/site-a/.rewritten/old.html`, `${did}/site-a/.rewritten-rkey/old.html`])
+		expect(deleted).toEqual([`${did}/site-a/.rewritten/old.html`])
 		expect(await objects.readFile(oldKey)).not.toBeNull()
 		expect(lastCommit()?.fileObjects).toEqual({ 'index.html': keyOf(second, 'index.html') })
 	})

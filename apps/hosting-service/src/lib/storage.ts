@@ -891,10 +891,6 @@ function initializeStorage(): TieredStorage<Uint8Array> {
 				pattern: '**/.rewritten/**/*.html',
 				tiers: ['hot', 'warm', 'cold'],
 			},
-			{
-				pattern: '**/.rewritten-rkey/**/*.html',
-				tiers: ['hot', 'warm', 'cold'],
-			},
 
 			// index.html is critical: write to all tiers for instant serving
 			{

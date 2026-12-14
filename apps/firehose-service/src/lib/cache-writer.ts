@@ -20,8 +20,8 @@ import {
 	MAX_REDIRECT_FILE_BYTES,
 	normalizeFileCids,
 	normalizeFileObjects,
-	REWRITTEN_HTML_PREFIXES,
-	rewrittenHtmlVariants,
+	SHARED_PATH_REWRITTEN_PREFIX,
+	sharedPathBasePath,
 } from '@wispplace/fs-utils'
 import { isHtmlContent, rewriteHtmlPaths } from '@wispplace/fs-utils/html-rewriter'
 import { parseLexiconJson, parseWispTreeJson } from '@wispplace/lexicons/public-json'
@@ -1204,7 +1204,7 @@ function collectFileInfo(
 function assertVerifiedRepairOutputPaths(files: FileInfo[]): void {
 	const originals = new Set(files.map((file) => file.path))
 	for (const file of files) {
-		if (REWRITTEN_HTML_PREFIXES.some((prefix) => originals.has(`${prefix}${file.path}`)))
+		if (originals.has(`${SHARED_PATH_REWRITTEN_PREFIX}${file.path}`))
 			throw new Error('Verified repair has overlapping original and derived paths')
 	}
 }
@@ -1442,36 +1442,30 @@ async function writeRewrittenHtml(
 		if (strict) {
 			// Hosting also recognizes MIME-derived HTML paths (for example .shtml).
 			// Remove variants we cannot regenerate so they fall back to verified raw bytes.
-			for (const prefix of REWRITTEN_HTML_PREFIXES) {
-				assertRevalidationActive(resources)
-				await storage.deleteFile(`${did}/${rkey}/${prefix}${file.path}`)
-			}
+			assertRevalidationActive(resources)
+			await storage.deleteFile(`${did}/${rkey}/${SHARED_PATH_REWRITTEN_PREFIX}${file.path}`)
 		}
 		return
 	}
-	const htmlString = new TextDecoder().decode(prepared.decodedHtml ?? prepared.content)
-	// One copy per address the site answers at; a copy that fails only costs that address an on-demand rewrite.
-	for (const { prefix, basePath } of rewrittenHtmlVariants(did, rkey)) {
-		try {
-			assertRevalidationActive(resources)
-			const rewritten = await rewriteHtmlPaths(htmlString, basePath)
-			const rewrittenContent = new TextEncoder().encode(rewritten)
-			assertRevalidationActive(resources)
-			if (rewrittenContent.byteLength > MAX_BLOB_SIZE) {
-				throw new Error(`Rewritten HTML exceeds the ${MAX_BLOB_SIZE}-byte file limit`)
-			}
-			const rewrittenKey = `${did}/${rkey}/${prefix}${file.path}`
-			await storage.writeFile(rewrittenKey, rewrittenContent, createRewrittenHtmlMetadata(file))
-			logger.debug(`Wrote rewritten HTML: ${rewrittenKey}`)
-		} catch (error) {
-			if (strict) throw error
-			logger.error(`Failed to cache rewritten HTML for ${file.path}; continuing with original`, undefined, {
-				did,
-				rkey,
-				path: file.path,
-				prefix,
-			})
+	try {
+		assertRevalidationActive(resources)
+		const htmlString = new TextDecoder().decode(prepared.decodedHtml ?? prepared.content)
+		const rewritten = await rewriteHtmlPaths(htmlString, sharedPathBasePath(did, rkey))
+		const rewrittenContent = new TextEncoder().encode(rewritten)
+		assertRevalidationActive(resources)
+		if (rewrittenContent.byteLength > MAX_BLOB_SIZE) {
+			throw new Error(`Rewritten HTML exceeds the ${MAX_BLOB_SIZE}-byte file limit`)
 		}
+		const rewrittenKey = `${did}/${rkey}/${SHARED_PATH_REWRITTEN_PREFIX}${file.path}`
+		await storage.writeFile(rewrittenKey, rewrittenContent, createRewrittenHtmlMetadata(file))
+		logger.debug(`Wrote rewritten HTML: ${rewrittenKey}`)
+	} catch (error) {
+		if (strict) throw error
+		logger.error(`Failed to cache rewritten HTML for ${file.path}; continuing with original`, undefined, {
+			did,
+			rkey,
+			path: file.path,
+		})
 	}
 }
 
@@ -2055,8 +2049,7 @@ async function downloadSiteFiles(
  */
 function getDeleteKeys(plan: SiteFilePlan): string[] {
 	const prefix = `${plan.update.request.did}/${plan.update.request.rkey}/`
-	const outputKeys = (path: string) =>
-		isHtmlContent(path) ? REWRITTEN_HTML_PREFIXES.map((rewritten) => `${prefix}${rewritten}${path}`) : []
+	const outputKeys = (path: string) => (isHtmlContent(path) ? [`${prefix}${SHARED_PATH_REWRITTEN_PREFIX}${path}`] : [])
 	const currentOutputs = new Set(plan.newFiles.flatMap((file) => outputKeys(file.path)))
 	return plan.pathsToDelete.flatMap(outputKeys).filter((key) => !currentOutputs.has(key))
 }

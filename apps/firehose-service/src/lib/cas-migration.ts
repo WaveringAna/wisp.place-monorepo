@@ -1,5 +1,5 @@
 import { computeCID } from '@wispplace/atproto-utils'
-import { casKey, type FileObjects, rewrittenHtmlPrefixOf } from '@wispplace/fs-utils'
+import { casKey, type FileObjects, isRewrittenHtmlPath } from '@wispplace/fs-utils'
 import type { StorageMetadata } from '@wispplace/tiered-storage'
 import { shouldStayCompressed } from './stored-file-rules'
 
@@ -159,7 +159,7 @@ export async function migrateSite(
 	const sizes = new Map<string, number>()
 
 	for (const [path, cid] of Object.entries(site.fileCids)) {
-		if (rewrittenHtmlPrefixOf(path) !== null) continue
+		if (isRewrittenHtmlPath(path)) continue
 		const legacyKey = `${site.did}/${site.rkey}/${path}`
 		const metadata = await ports.getMetadata(legacyKey)
 		const classification = classifyLegacyFile({ path, cid }, metadata)
@@ -239,7 +239,7 @@ export async function deleteLegacyObjects(
 	}
 
 	const prefix = `${site.did}/${site.rkey}/`
-	const legacy = new Set(paths.filter((path) => rewrittenHtmlPrefixOf(path) === null).map((path) => `${prefix}${path}`))
+	const legacy = new Set(paths.filter((path) => !isRewrittenHtmlPath(path)).map((path) => `${prefix}${path}`))
 	let deleted = 0
 	for (const key of await ports.listLegacyKeys(prefix)) {
 		if (!legacy.has(key)) continue

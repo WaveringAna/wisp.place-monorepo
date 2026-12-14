@@ -89,9 +89,9 @@ file CIDs in the database.
 
 This is what makes previews and redeploys cheap. Updating a site, or publishing a second site from the same
 files, fetches nothing from the PDS for files that are already stored, and stores nothing twice. Per-site
-state is only the mapping and the pre-rewritten HTML, one copy per address the site answers at, each embedding
-that address's path prefix: `{did}/{rkey}/.rewritten/...` for the shared host (base `/{did}/{rkey}/`) and
-`{did}/{rkey}/.rewritten-rkey/...` for site addresses (base `/{rkey}/`).
+state is only the mapping and the pre-rewritten HTML (`{did}/{rkey}/.rewritten/...`), which embeds the site's
+path prefix on the shared host. A site address and a mapped domain serve from the root, so they serve the
+original HTML.
 
 Because a body's key contains its CID, bodies are immutable: a site update never has to invalidate one.
 A garbage collector deletes a body only when no site references it and it has been unreferenced for a grace

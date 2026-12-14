@@ -25,9 +25,6 @@ describe('resolveStorageKey', () => {
 		expect(resolveStorageKey('did:plc:x', 'site', '.rewritten/a.html', { '.rewritten/a.html': OBJECT })).toBe(
 			'did:plc:x/site/.rewritten/a.html',
 		)
-		expect(resolveStorageKey('did:plc:x', 'site', '.rewritten-rkey/a.html', { '.rewritten-rkey/a.html': OBJECT })).toBe(
-			'did:plc:x/site/.rewritten-rkey/a.html',
-		)
 	})
 
 	test.each([
@@ -44,11 +41,5 @@ describe('rewrittenStorageKey', () => {
 	test('joins did, rkey and path under .rewritten/', () => {
 		expect(rewrittenStorageKey('did:plc:x', 'site', 'dir/a.html')).toBe('did:plc:x/site/.rewritten/dir/a.html')
 		expect(rewrittenStorageKey('did:plc:x', 'site', '/dir/a.html')).toBe('did:plc:x/site/.rewritten/dir/a.html')
-	})
-
-	test('joins under the site-address prefix when asked', () => {
-		expect(rewrittenStorageKey('did:plc:x', 'site', 'a.html', '.rewritten-rkey/')).toBe(
-			'did:plc:x/site/.rewritten-rkey/a.html',
-		)
 	})
 })

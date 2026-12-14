@@ -7,7 +7,7 @@ Minimal microservice for hosting static sites from the AT Protocol. Built with H
 - **Custom Domain Hosting**: Serve verified custom domains
 - **Wisp.place Subdomains**: Serve registered `*.wisp.place` subdomains
 - **DNS Hash Routing**: Support DNS verification via `hash.dns.wisp.place`
-- **Site Addresses**: Serve each account's sites at `:label.sites.wisp.place/:site/*`, one origin per account
+- **Site Addresses**: Serve each site at its own host, `:site--:label.sites.wisp.place/*`
 - **Direct File Serving**: Access sites via `sites.wisp.place/:identifier/:site/*`
 - **Automatic Caching**: Downloads and caches sites locally on first access or via invalidation events from the firehose service
 - **SSRF Protection**: Hardened fetch with timeout, size limits, and private IP blocking
@@ -26,13 +26,13 @@ Minimal microservice for hosting static sites from the AT Protocol. Built with H
    - DNS verification routing for custom domains
    - DB lookup: `custom_domains` by hash
 
-4. **Site Addresses** (`/:label.sites.wisp.place/:site/*`)
-   - Serves the sites of the account that claimed `:label.wisp.place`
+4. **Site Addresses** (`/:site--:label.sites.wisp.place/*`)
+   - Serves the site `:site` of the account that claimed `:label.wisp.place`, from the root
    - DB lookup: `domains` for the owner, then the owner's claims, default claim and site pins (`domains` joined to `site_addresses`)
    - Each site has one canonical address: the claim it is pinned to, else the account's default claim, else its oldest claim. The owner's other claims 308 there, keeping path and query
-   - An unclaimed label is a 404; `/:site` without a trailing slash 301s to `/:site/`
+   - An unclaimed label is a 404
    - If the address lookup fails, answers 503 rather than guess the canonical address
-   - **Automatic HTML path rewriting** with base `/:site/`
+   - HTML is served as uploaded, as on a custom domain; the shared-origin rules for custom headers and `_redirects` targets still apply
 
 5. **Direct Serving** (`/sites.wisp.place/:identifier/:site/*`)
    - `:identifier` can be DID or handle
@@ -91,9 +91,9 @@ Returns firehose connection status and last event time.
 
 ## HTML Path Rewriting
 
-When serving sites under a path prefix (`sites.wisp.place/:identifier/:site/` or `:label.sites.wisp.place/:site/`), HTML files are processed to rewrite absolute paths to work correctly in the subdirectory context.
+When serving sites under the shared path prefix (`sites.wisp.place/:identifier/:site/`), HTML files are processed to rewrite absolute paths to work correctly in the subdirectory context. Site addresses and custom domains serve from the root, so they serve the original HTML.
 
-The firehose service writes one pre-rewritten copy of each HTML file per address: `{did}/{rkey}/.rewritten/{path}` with base `/{did}/{rkey}/` for the shared host, and `{did}/{rkey}/.rewritten-rkey/{path}` with base `/{rkey}/` for site addresses. Each host reads only its own copy. When it is missing, the file is rewritten on demand and a `rewrite-miss` revalidation asks the firehose to write it.
+The firehose service writes one pre-rewritten copy of each HTML file, `{did}/{rkey}/.rewritten/{path}` with base `/{did}/{rkey}/`. When it is missing, the file is rewritten on demand and a `rewrite-miss` revalidation asks the firehose to write it.
 
 **What gets rewritten:**
 - `src` attributes (images, scripts, iframes)
@@ -119,7 +119,7 @@ The firehose service writes one pre-rewritten copy of each HTML file per address
 <link rel="stylesheet" href="/did:plc:abc123/mysite/style.css">
 <img src="/did:plc:abc123/mysite/images/logo.png">
 
-<!-- Served at mysite--alice.sites.wisp.place/ stays -->
+<!-- Served at mysite--alice.sites.wisp.place/ is unchanged -->
 <link rel="stylesheet" href="/style.css">
 <img src="/images/logo.png">
 ```

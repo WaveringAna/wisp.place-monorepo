@@ -24,15 +24,12 @@ export {
 	parseRedirectsFile,
 	parseRedirectsFileBytes,
 } from './redirects'
-// Pre-rewritten HTML copies, one per address a site answers at
-export type { RewrittenHtmlPrefix } from './rewritten-html'
+// Pre-rewritten HTML copies for the shared host
 export {
+	isRewrittenHtmlPath,
 	originalOfRewrittenPath,
-	REWRITTEN_HTML_PREFIXES,
-	rewrittenHtmlPrefixOf,
-	rewrittenHtmlVariants,
 	SHARED_PATH_REWRITTEN_PREFIX,
-	SITE_ADDRESS_REWRITTEN_PREFIX,
+	sharedPathBasePath,
 } from './rewritten-html'
 
 // Subfs splitting utilities

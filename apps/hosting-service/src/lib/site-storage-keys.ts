@@ -1,10 +1,10 @@
 import type { SiteCache } from '@wispplace/database'
 import {
 	type FileObjects,
+	isRewrittenHtmlPath,
 	normalizeFileCids,
 	normalizeFileObjects,
-	type RewrittenHtmlPrefix,
-	rewrittenHtmlPrefixOf,
+	originalOfRewrittenPath,
 	SHARED_PATH_REWRITTEN_PREFIX,
 } from '@wispplace/fs-utils'
 
@@ -34,16 +34,11 @@ function stripLeadingSlash(path: string): string {
 }
 
 /**
- * Pre-rewritten HTML embeds the base path of one address the site answers at, so it cannot be shared
- * by content and lives per site, under `{did}/{rkey}/{prefix}{path}`.
+ * Pre-rewritten HTML embeds the site's own path prefix, so it cannot be shared by content and lives
+ * per site, under `{did}/{rkey}/.rewritten/{path}`.
  */
-export function rewrittenStorageKey(
-	did: string,
-	rkey: string,
-	path: string,
-	prefix: RewrittenHtmlPrefix = SHARED_PATH_REWRITTEN_PREFIX,
-): string {
-	return `${did}/${rkey}/${prefix}${stripLeadingSlash(path)}`
+export function rewrittenStorageKey(did: string, rkey: string, path: string): string {
+	return `${did}/${rkey}/${SHARED_PATH_REWRITTEN_PREFIX}${stripLeadingSlash(path)}`
 }
 
 /**
@@ -59,10 +54,7 @@ export function resolveStorageKey(
 	fileObjects: FileObjects | null,
 ): string | null {
 	const path = stripLeadingSlash(filePath)
-	const rewrittenPrefix = rewrittenHtmlPrefixOf(path)
-	if (rewrittenPrefix !== null) {
-		return rewrittenStorageKey(did, rkey, path.slice(rewrittenPrefix.length), rewrittenPrefix)
-	}
+	if (isRewrittenHtmlPath(path)) return rewrittenStorageKey(did, rkey, originalOfRewrittenPath(path))
 	// Own-property only: manifest paths are user data, so "constructor" must not find Object.prototype's.
 	if (fileObjects && Object.getOwnPropertyDescriptor(fileObjects, path) !== undefined) {
 		return fileObjects[path] as string

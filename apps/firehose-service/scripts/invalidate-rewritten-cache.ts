@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Per-site rewrite-cache reset: invalidate every pre-rewritten HTML copy
- * (`<did>/<rkey>/.rewritten/*`, `<did>/<rkey>/.rewritten-rkey/*`) in S3
+ * Per-site rewrite-cache reset: invalidate `<did>/<rkey>/.rewritten/*` in S3
  * and enqueue a `rewrite-miss` revalidate event so the worker regenerates
  * the pre-rewritten HTML from source.
  *
@@ -18,7 +17,7 @@
  *   cat sites.txt | bun apps/firehose-service/scripts/invalidate-rewritten-cache.ts --stdin
  */
 
-import { REWRITTEN_HTML_PREFIXES } from '@wispplace/fs-utils'
+import { SHARED_PATH_REWRITTEN_PREFIX } from '@wispplace/fs-utils'
 import { S3StorageTier } from '@wispplace/tiered-storage'
 import Redis from 'ioredis'
 import { config } from '../src/config'
@@ -57,17 +56,16 @@ redis.on('error', (err) => console.error('[invalidate] redis error:', err.messag
 const log = (msg: string) => process.stderr.write(`[invalidate] ${msg}\n`)
 
 async function resetSite(did: string, rkey: string): Promise<void> {
+	const prefix = `${did}/${rkey}/${SHARED_PATH_REWRITTEN_PREFIX}`
 	let batch: string[] = []
 	let deleted = 0
 
-	for (const rewritten of REWRITTEN_HTML_PREFIXES) {
-		for await (const key of tier.listKeys(`${did}/${rkey}/${rewritten}`)) {
-			batch.push(key)
-			if (batch.length >= BATCH_SIZE) {
-				await tier.deleteMany(batch)
-				deleted += batch.length
-				batch = []
-			}
+	for await (const key of tier.listKeys(prefix)) {
+		batch.push(key)
+		if (batch.length >= BATCH_SIZE) {
+			await tier.deleteMany(batch)
+			deleted += batch.length
+			batch = []
 		}
 	}
 	if (batch.length) {

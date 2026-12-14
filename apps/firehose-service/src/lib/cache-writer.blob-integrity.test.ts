@@ -194,8 +194,7 @@ describe('verified cache materialization', () => {
 		record.root.entries = [entry]
 		body = encoded
 		await update({ forceDownload: true })
-		// The body plus one rewritten copy per address the site answers at.
-		expect(writes).toHaveLength(3)
+		expect(writes).toHaveLength(2)
 		expect(commits).toBe(1)
 	})
 
@@ -214,15 +213,12 @@ describe('verified cache materialization', () => {
 			},
 		})
 		expect(blobsFetched).toHaveLength(1)
-		expect(events).toEqual(['write', 'write', 'write', 'commit', 'publish', 'proof'])
+		expect(events).toEqual(['write', 'write', 'commit', 'publish', 'proof'])
 	})
 
-	test.each([
-		'.rewritten',
-		'.rewritten-rkey',
-	])('rejects original/derived collisions under %s in both preflight and locked repair before mutation', async (derivedDirectory) => {
+	test('rejects original/derived collisions in both preflight and locked repair before mutation', async () => {
 		record.root.entries.push({
-			name: derivedDirectory,
+			name: '.rewritten',
 			node: { $type: 'place.wisp.fs#directory', type: 'directory', entries: [await fileEntry('index.html')] },
 		})
 		await expect(verifySiteBlobs(did, 'site', record, recordCid, undefined, dependencies())).rejects.toThrow(
@@ -236,7 +232,7 @@ describe('verified cache materialization', () => {
 				record.root,
 				new Map([
 					['index.html', did],
-					[`${derivedDirectory}/index.html`, did],
+					['.rewritten/index.html', did],
 				]),
 			),
 		}
@@ -258,9 +254,7 @@ describe('verified cache materialization', () => {
 	test('removes MIME-only HTML variants rather than reporting a stale .shtml repair', async () => {
 		record.root.entries = [await fileEntry('page.shtml')]
 		const key = `${did}/site/.rewritten/page.shtml`
-		const addressKey = `${did}/site/.rewritten-rkey/page.shtml`
 		await store.writeFile(key, Buffer.from('stale rewritten html'))
-		await store.writeFile(addressKey, Buffer.from('stale rewritten html'))
 		const verifiedRepair = {
 			token: 'token',
 			recordCid,
@@ -270,12 +264,10 @@ describe('verified cache materialization', () => {
 			verifiedRepair,
 			onVerifiedRepairComplete: async () => {
 				expect(await store.readFile(key)).toBeNull()
-				expect(await store.readFile(addressKey)).toBeNull()
 				expect(await stored(casKey({ cid: blobCid, path: 'page.shtml', mimeType: 'text/html' }))).toEqual(bytes)
 			},
 		})
 		expect(deleted).toContain(key)
-		expect(deleted).toContain(addressKey)
 		expect(strictPublications).toBe(1)
 	})
 

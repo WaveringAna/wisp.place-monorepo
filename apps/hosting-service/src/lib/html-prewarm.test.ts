@@ -90,7 +90,6 @@ describe('HTML prewarm', () => {
 			'style.css',
 			'_redirects',
 			'.rewritten/index.html',
-			'.rewritten-rkey/index.html',
 			'.metadata.json',
 		])
 
@@ -115,7 +114,7 @@ describe('HTML prewarm', () => {
 	})
 
 	test('normalizes leading slashes before excluding rewritten and metadata paths', async () => {
-		await warmup(['/.rewritten/foo.html', '/.rewritten-rkey/foo.html', '/.metadata.json', '/nested/page.html'])
+		await warmup(['/.rewritten/foo.html', '/.metadata.json', '/nested/page.html'])
 
 		expect(promotedKeys).toEqual([key('nested/page.html')])
 	})

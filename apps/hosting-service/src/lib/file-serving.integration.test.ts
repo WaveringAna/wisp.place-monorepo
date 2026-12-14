@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { computeCID } from '@wispplace/atproto-utils'
 import { MAX_BLOB_SIZE } from '@wispplace/constants'
-import { casKey, originalOfRewrittenPath, rewrittenHtmlPrefixOf } from '@wispplace/fs-utils'
+import { casKey, isRewrittenHtmlPath, originalOfRewrittenPath } from '@wispplace/fs-utils'
+import type { Record as WispSettings } from '@wispplace/lexicons/types/place/wisp/settings'
 import {
 	applyCacheInvalidationForTests,
 	isSiteUpdating,
@@ -45,6 +46,7 @@ let legacyMetadataHealResult: boolean | Error = true
 const legacyMetadataHealCalls: Array<{ key: string; checksum: string; sourceCid: string }> = []
 let siteFileCids: Record<string, string> | null = null
 let siteAbsentSince: number | null = null
+let siteSettings: WispSettings | null = null
 let gatedStorageReadKey: string | null = null
 let gatedStorageReadStarted: (() => void) | null = null
 let gatedStorageReadGate: Promise<void> | null = null
@@ -120,7 +122,7 @@ function isTestGzip(data: Uint8Array): boolean {
 // back to its path and never depends on the CID a test puts in the manifest. Pre-rewritten HTML keeps
 // its per-site key.
 function storageKey(path: string, did = DID, rkey = RKEY): string {
-	if (rewrittenHtmlPrefixOf(path) !== null) return `${did}/${rkey}/${path}`
+	if (isRewrittenHtmlPath(path)) return `${did}/${rkey}/${path}`
 	return casKey({ cid: `bafkrei${Buffer.from(path).toString('hex')}`, path })
 }
 
@@ -142,7 +144,7 @@ function currentFileCids(): Record<string, string> | null {
 function siteFileObjects(fileCids: Record<string, string>): Record<string, string> {
 	return Object.fromEntries(
 		Object.keys(fileCids)
-			.filter((path) => rewrittenHtmlPrefixOf(path) === null)
+			.filter((path) => !isRewrittenHtmlPath(path))
 			.map((path) => [path, storageKey(path)]),
 	)
 }
@@ -260,7 +262,7 @@ const {
 				}
 			: null
 	},
-	getCachedSettings: async () => null,
+	getCachedSettings: async () => siteSettings,
 	enqueueRevalidate: async (did, rkey, reason) => {
 		revalidateCalls.push({ did, rkey, reason })
 		return { result: 'enqueued' }
@@ -309,6 +311,7 @@ function resetServingState() {
 	legacyMetadataHealCalls.length = 0
 	siteFileCids = null
 	siteAbsentSince = null
+	siteSettings = null
 	gatedStorageReadKey = null
 	gatedStorageReadStarted = null
 	gatedStorageReadGate = null
@@ -833,25 +836,16 @@ describe('shared-origin file-serving strategy', () => {
 		expect(sharedResponse.headers.get('Location')).toBe('/did/site/new')
 	})
 
-	test('a site address serves its own pre-rewritten copy, never the shared-path one', async () => {
-		storeFile('page.html', '<html>original</html>')
-		storeFile('.rewritten/page.html', '<html>for the shared path</html>')
-		storeFile('.rewritten-rkey/page.html', '<html>for the site address</html>')
-		siteFileCids = { 'page.html': 'page-cid' }
-
-		const response = await serveFromCacheAtAddress(
-			DID,
-			RKEY,
-			'page.html',
-			`https://${RKEY}--bunny.sites.wisp.place/page.html`,
-		)
-
-		expect(await response.text()).toBe('<html>for the site address</html>')
-		expect(storageGetWithMetadataKeys).not.toContain(storageKey('.rewritten/page.html'))
-		expect(revalidateCalls).toEqual([])
-	})
-
-	test('a site address without its copy rewrites for its own base path and asks for the copy', async () => {
+	test('a site address serves the original HTML with the shared-origin header restrictions', async () => {
+		siteSettings = {
+			$type: 'place.wisp.settings',
+			directoryListing: false,
+			cleanUrls: false,
+			headers: [
+				{ name: 'Service-Worker-Allowed', value: '/' },
+				{ name: 'X-Site-Header', value: 'address' },
+			],
+		}
 		storeFile('page.html', '<a href="/about">about</a>')
 		storeFile('.rewritten/page.html', `<a href="/${DID}/${RKEY}/about">about</a>`)
 		siteFileCids = { 'page.html': 'page-cid' }
@@ -864,10 +858,13 @@ describe('shared-origin file-serving strategy', () => {
 		)
 
 		expect(await response.text()).toBe('<a href="/about">about</a>')
-		expect(revalidateCalls).toEqual([{ did: DID, rkey: RKEY, reason: 'rewrite-miss:page.html' }])
+		expect(response.headers.get('Service-Worker-Allowed')).toBeNull()
+		expect(response.headers.get('X-Site-Header')).toBe('address')
+		expect(storageGetWithMetadataKeys).not.toContain(storageKey('.rewritten/page.html'))
+		expect(revalidateCalls).toEqual([])
 	})
 
-	test('a site address adds its base path to relative redirect targets', async () => {
+	test('a site address keeps root-relative redirect targets at its root', async () => {
 		siteFileCids = { _redirects: 'redirects-cid' }
 		storeFile('_redirects', '/old /new 301', 'text/plain')
 
