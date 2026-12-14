@@ -476,10 +476,16 @@ async function serveSiteAddress(
 		return c.text(SITE_ADDRESS_UNAVAILABLE, 503, { 'Cache-Control': 'no-store', 'Retry-After': '5' })
 	}
 	const canonical = canonicalAddressClaim(lookup.addresses, rkey)
-	const canonicalHost = canonical === null || canonical === claim ? null : siteAddressHost(canonical, rkey, deps.hosts)
-	if (canonicalHost !== null) return siteAddressRedirect(c, request, canonicalHost, request.url.pathname)
+	if (canonical !== null && canonical !== claim) {
+		const canonicalHost = siteAddressHost(canonical, rkey, deps.hosts)
+		if (canonicalHost !== null) return siteAddressRedirect(c, request, canonicalHost, request.url.pathname)
+		// Its own claim is too long to hold this rkey, so the site lives on the shared path, not under a shorter claim.
+		const sharedPath = `/${owner.did}/${rkey}${request.url.pathname}`
+		return siteAddressRedirect(c, request, deps.hosts.sharedSitesHost, sharedPath)
+	}
 
-	const filePath = request.normalizedPath
+	// The trailing slash is kept, as on a mapped domain: `/docs/` asks for the directory's index, not a file named docs.
+	const filePath = request.publicPath
 	if (deps.isTakenDown(owner.did, rkey)) return takedownResponse(c.req.method)
 
 	const headers = extractHeaders(c.req.raw.headers)

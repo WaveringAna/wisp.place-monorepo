@@ -12,6 +12,16 @@ const BUNNY_ADDRESSES: AccountAddresses = {
 	],
 	pins: { notes: 'other.wisp.place' },
 }
+// Long's default claim is too long to hold the rkey `a-rather-long-site-name`; its other claim would fit.
+const LONG = 'did:plc:longlonglonglonglonglong'
+const LONG_LABEL = 'l'.repeat(45)
+const LONG_ADDRESSES: AccountAddresses = {
+	claims: [
+		{ domain: `${LONG_LABEL}.wisp.place`, sitesDefault: true, createdAt: 1 },
+		{ domain: 'short.wisp.place', sitesDefault: false, createdAt: 2 },
+	],
+	pins: {},
+}
 // Plain holds no claim, so their sites keep their shared-path address.
 const PLAIN = 'did:plc:plainplainplainplainplai'
 // Broken's address lookup fails, as it does before the read role may select site_addresses.
@@ -28,6 +38,7 @@ const app = createApp({
 		if (domain === 'bunny.wisp.place') return { did: BUNNY, rkey: 'blog' }
 		if (domain === 'other.wisp.place') return { did: BUNNY, rkey: null }
 		if (domain === 'broken.wisp.place') return { did: BROKEN, rkey: null }
+		if (domain === 'short.wisp.place' || domain === `${LONG_LABEL}.wisp.place`) return { did: LONG, rkey: null }
 		return null
 	},
 	getCustomDomain: async () => null,
@@ -35,6 +46,7 @@ const app = createApp({
 	getSiteAddresses: async (did) => {
 		addressLookups.push(did)
 		if (did === BROKEN) throw Object.assign(new Error('permission denied for table site_addresses'), { code: '42501' })
+		if (did === LONG) return LONG_ADDRESSES
 		return did === BUNNY ? BUNNY_ADDRESSES : NO_ADDRESSES
 	},
 	serveFromCache: async () => new Response('unexpected'),
@@ -70,6 +82,23 @@ describe('site addresses', () => {
 		const response = await app.request('https://notes--other.sites.wisp.place/')
 		expect(response.status).toBe(200)
 		expect(served).toEqual([{ via: 'address', did: BUNNY, rkey: 'notes', path: '' }])
+	})
+
+	test('a trailing slash reaches the site, as it does on a mapped domain', async () => {
+		await app.request('https://blog--bunny.sites.wisp.place/docs/')
+		await app.request('https://blog--bunny.sites.wisp.place/docs')
+		expect(served.map((entry) => entry.path)).toEqual(['docs/', 'docs'])
+	})
+
+	test('a site its canonical claim cannot hold lives on the shared path, not under a shorter claim', async () => {
+		const response = await app.request('https://a-rather-long-site-name--short.sites.wisp.place/docs/?x=1')
+		expect(response.status).toBe(308)
+		expect(response.headers.get('location')).toBe(`https://sites.wisp.place/${LONG}/a-rather-long-site-name/docs/?x=1`)
+		expect(served).toEqual([])
+
+		const shared = await app.request(`https://sites.wisp.place/${LONG}/a-rather-long-site-name/docs/`)
+		expect(shared.status).toBe(200)
+		expect(served.map((entry) => entry.via)).toEqual(['shared'])
 	})
 
 	test.each([
