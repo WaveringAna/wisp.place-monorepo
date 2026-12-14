@@ -69,7 +69,7 @@ pub async fn set_default(agent: &WispAgent, service: &str, domain: &str) -> Resu
 fn relogin(error: anyhow::Error, action: &str) -> anyhow::Error {
     if xrpc::is_permission_error(&error) {
         anyhow::anyhow!(
-            "{action} was refused, likely because this login predates it; run `wispctl login <handle>` again, or use an app password"
+            "{action} was refused; run `wispctl login <handle>` again, or use an app password"
         )
     } else {
         error

@@ -166,35 +166,33 @@ wispctl deploy your-handle.bsky.social \
   --site my-site
 ```
 
-The deploy ends with the site's `URL:` line. Once you hold a wisp subdomain, every site you deploy
-lives under it, at `https://my-site--alice.sites.wisp.place/`, an origin no one else's sites share.
-Without one, the site is at `https://sites.wisp.place/your-handle/my-site`.
+The deploy ends with the site's `URL:` line. Once you hold a wisp subdomain, the site is at
+`https://my-site--alice.sites.wisp.place/`. Without one, it is at
+`https://sites.wisp.place/your-handle/my-site`.
 
 ### Site Addresses
 
-Each wisp subdomain you claim (`alice.wisp.place`) names a sites origin, `alice.sites.wisp.place`, and
-each of your sites lives under exactly one of them. A site follows your default subdomain unless it has
-chosen one of its own.
+Each wisp subdomain you claim (`alice.wisp.place`) gives your sites an address,
+`https://<site>--alice.sites.wisp.place/`. A site follows your default subdomain unless you choose
+another for it. With several subdomains and no default chosen, the oldest is the default.
 
 ```bash
-# Choose the subdomain while deploying (label or full domain); the choice is remembered
+# Choose the subdomain while deploying (label or full domain)
 wispctl deploy your-handle.bsky.social --path ./dist --site my-site --subdomain zines
 
 # Move a site, or let it follow the default again
 wispctl site address your-handle.bsky.social --site my-site --subdomain zines
 wispctl site address your-handle.bsky.social --site my-site --default
 
-# Change the default; every site that has not chosen its own subdomain moves with it
+# Change the default
 wispctl domain default your-handle.bsky.social --subdomain zines
 ```
 
-An interactive deploy of a new site asks which subdomain to use when you hold more than one; an
-existing site keeps its address, and `--yes` or a run without a terminal never asks. A `--subdomain` you
-do not hold fails after signing in, before anything is uploaded. `wispctl list sites` shows each site's
-address and `wispctl list domains` marks the default.
+`wispctl list sites` shows each site's address and `wispctl list domains` marks the default. A site
+whose name cannot be part of a host name (capitals, `_`, `.`) keeps its `sites.wisp.place` path.
 
-A login made before addresses existed was not granted the methods that change them. Deploys still work
-with it; changing an address then asks you to run `wispctl login` again.
+A login from before site addresses needs `wispctl login` once more before `site address` or
+`domain default`.
 
 ### Domain Management
 
@@ -395,7 +393,7 @@ Options:
       --force-gzip           Force gzip compression for all files regardless of type
       --password <password>  App password for headless authentication (or set WISPCTL_APP_PASSWORD)
       --db <path>            Account database path [default: ~/.config/wispctl/state.sqlite]
-      --subdomain <label|domain>  Your wisp subdomain the site lives under (remembered for the site)
+      --subdomain <label|domain>  Your wisp subdomain the site lives under
   -y, --yes                  Skip confirmation prompts
   -q, --quiet                Suppress progress output (or set WISPCTL_NO_PROGRESS=1)
   -h, --help                 Print help

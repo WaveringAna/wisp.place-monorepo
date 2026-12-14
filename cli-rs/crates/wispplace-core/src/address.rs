@@ -1,6 +1,6 @@
-//! Site addresses: every wisp subdomain claim (`bunny.wisp.place`) names a sites
-//! origin (`bunny.sites.wisp.place`) where each of the account's sites answers
-//! under its rkey. The server decides where a site lives
+//! Site addresses: every wisp subdomain claim (`bunny.wisp.place`) gives each
+//! of the account's sites a host of its own, `<rkey>--bunny.sites.wisp.place`.
+//! The server decides where a site lives
 //! (`packages/@wispplace/constants/src/site-address.ts`); these are the few
 //! decisions the CLI makes from what the server reports.
 
@@ -125,9 +125,29 @@ pub fn site_suffix(claim: &AddressClaim) -> Option<String> {
     ))
 }
 
+const MAX_LABEL_LENGTH: usize = 63;
+
+/// A DNS label, as the server's `LABEL_PATTERN` has it: lowercase letters and
+/// digits, single hyphens between them, at most 63 characters.
+fn is_dns_label(label: &str) -> bool {
+    label.len() <= MAX_LABEL_LENGTH
+        && !label.is_empty()
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && !label.contains("--")
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
 /// `my-blog--bunny.sites.wisp.place`: where a site answers under a claim.
+/// `None` for an rkey that cannot be part of a host name (capitals, dots, too
+/// long to fit beside the claim): the server gives that site no address, and
+/// it stays on the shared host.
 pub fn site_host(claim: &AddressClaim, rkey: &str) -> Option<String> {
-    Some(format!("{rkey}{}", site_suffix(claim)?))
+    let suffix = site_suffix(claim)?;
+    let fits = rkey.len() + 2 + claim_label(&claim.domain).len() <= MAX_LABEL_LENGTH;
+    (is_dns_label(rkey) && fits).then(|| format!("{rkey}{suffix}"))
 }
 
 /// `https://my-blog--bunny.sites.wisp.place/`, the form the server reports.
@@ -160,50 +180,6 @@ pub fn pinned_to(listed: Option<&Value>, domain: &str) -> bool {
     listed.is_some_and(|address| {
         address["pinned"] == true && address["domain"].as_str() == Some(domain)
     })
-}
-
-/// Interactive deploys of a new site ask which subdomain it lives under when
-/// there is a choice to make (and `--subdomain` has not made it).
-pub fn should_prompt_for_address(
-    existing: bool,
-    interactive: bool,
-    claims: &[AddressClaim],
-) -> bool {
-    !existing
-        && interactive
-        && claims
-            .iter()
-            .filter(|claim| claim.sites_host.is_some())
-            .count()
-            > 1
-}
-
-/// One row of the address prompt.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AddressChoice {
-    /// The claim to pin; `None` for the default, which a site follows unpinned.
-    pub pin: Option<String>,
-    /// `my-blog--bunny.sites.wisp.place`
-    pub address: String,
-    pub default: bool,
-}
-
-/// The prompt's rows, default first.
-pub fn address_choices(claims: &[AddressClaim], rkey: &str) -> Vec<AddressChoice> {
-    let default = default_claim(claims).map(|claim| claim.domain.as_str());
-    let mut choices: Vec<_> = claims
-        .iter()
-        .filter_map(|claim| {
-            let is_default = Some(claim.domain.as_str()) == default;
-            Some(AddressChoice {
-                pin: (!is_default).then(|| claim.domain.clone()),
-                address: site_host(claim, rkey)?,
-                default: is_default,
-            })
-        })
-        .collect();
-    choices.sort_by_key(|choice| !choice.default);
-    choices
 }
 
 #[cfg(test)]
@@ -320,6 +296,23 @@ mod tests {
     }
 
     #[test]
+    fn an_rkey_that_cannot_be_a_host_label_has_no_address() {
+        let bunny = claim("bunny", true);
+        assert_eq!(
+            site_host(&bunny, "my-blog").as_deref(),
+            Some("my-blog--bunny.sites.wisp.place")
+        );
+        // The same cases the server's site-address tests refuse.
+        for rkey in ["MyBlog", "my_blog", "my.blog", "a--b", "-blog", "blog-", ""] {
+            assert_eq!(site_host(&bunny, rkey), None, "{rkey}");
+        }
+        // 56 + "--" + "bunny" is 63 and fits; one more does not.
+        assert!(site_host(&bunny, &"x".repeat(56)).is_some());
+        assert_eq!(site_host(&bunny, &"x".repeat(57)), None);
+        assert_eq!(deploy_url(None, &[bunny], "MyBlog"), None);
+    }
+
+    #[test]
     fn only_an_explicit_pin_to_the_same_claim_is_already_done() {
         let listed = |domain: &str, pinned: bool| json!({"siteRkey": "docs", "domain": domain, "url": "https://x/docs/", "pinned": pinned});
         assert!(pinned_to(
@@ -336,36 +329,5 @@ mod tests {
             "zines.wisp.place"
         ));
         assert!(!pinned_to(None, "zines.wisp.place"));
-    }
-
-    #[test]
-    fn prompts_only_for_new_interactive_sites_with_a_choice() {
-        let two = [claim("bunny", true), claim("zines", false)];
-        let one = [claim("bunny", true)];
-        assert!(should_prompt_for_address(false, true, &two));
-        assert!(!should_prompt_for_address(true, true, &two));
-        assert!(!should_prompt_for_address(false, false, &two));
-        assert!(!should_prompt_for_address(false, true, &one));
-        assert!(!should_prompt_for_address(false, true, &[]));
-    }
-
-    #[test]
-    fn choosing_the_default_does_not_pin() {
-        let claims = [claim("bunny", false), claim("zines", true)];
-        assert_eq!(
-            address_choices(&claims, "garden-notes"),
-            vec![
-                AddressChoice {
-                    pin: None,
-                    address: "garden-notes--zines.sites.wisp.place".into(),
-                    default: true,
-                },
-                AddressChoice {
-                    pin: Some("bunny.wisp.place".into()),
-                    address: "garden-notes--bunny.sites.wisp.place".into(),
-                    default: false,
-                },
-            ]
-        );
     }
 }

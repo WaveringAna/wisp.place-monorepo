@@ -238,11 +238,10 @@ async fn set_default(
             return Err(error);
         }
     };
-    spinner.succeed(format!("Sites now default to {}", text(&data, "sitesHost")));
+    spinner.succeed(format!("Default subdomain is now {domain}"));
     if opts.json {
         return xrpc::json(&data);
     }
-    wispplace_ui::info("Sites that have not chosen a subdomain of their own moved there");
     Ok(())
 }
 

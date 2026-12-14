@@ -139,30 +139,33 @@ bun test --isolate scripts/wispctl-nix.test.ts
 
 ### Site addresses
 
-A wisp claim `bunny.wisp.place` names the sites origin `bunny.sites.wisp.place`, where every one of the
-account's sites answers under its rkey. The service decides each site's one canonical address (its pin,
-else the account default; `packages/@wispplace/constants/src/site-address.ts`); the CLI only picks pins
-and reports what the service says, with the few local decisions in `wispplace_core::address`.
+A wisp claim `bunny.wisp.place` gives each of the account's sites a host of its own,
+`<rkey>--bunny.sites.wisp.place`. The service decides each site's one canonical address (its pin, else
+the account default; `packages/@wispplace/constants/src/site-address.ts`); the CLI only picks pins and
+reports what the service says, with the few local decisions in `wispplace_core::address`. An rkey that
+cannot be a host label (capitals, `_`, `.`, or too long beside the claim) has no address and stays on the
+shared host; `site_host` mirrors the service's rule.
 
 - `deploy --subdomain <label|domain>` is checked against `domain.getList` right after authentication and
   before any upload; an unknown claim fails naming the held labels and `wispctl domain claim-subdomain -n`.
   After the manifest (and settings) are written it pins the site with `site.setAddress`, skipped when the
   site is already pinned there. A refused call warns and the deploy still succeeds: the files are live.
-- An interactive deploy (no `-y`, a terminal, not a `pr-` preview) of a site with no existing record,
-  holding more than one claim, asks for the address after the existing-site check, default first.
-  Choosing the default does not pin, so the site keeps following it.
+- Deploy never asks where a site lives: without `--subdomain` it follows the account default, which
+  the service picks even when no claim was ever marked (the oldest one).
 - Deploy prints one `URL:` line: the address the service reported (`setAddress`, else `site.getList` for
-  an existing site), else the default claim's `https://<sitesHost>/<rkey>/`. Without a claim it prints
-  the shared `https://sites.wisp.place/<handle or did>/<rkey>` and a muted tip naming
-  `wispctl domain claim-subdomain -n <name>`. When `domain.getList` fails or predates `sitesHost`, the
-  shared URL is printed without the tip. A pin that moved an existing site prints
-  `· Address changed: old → new`.
+  an existing site), else the default claim's `https://<rkey>--<label>.<sitesHost>/`. Without a claim, or
+  for an rkey with no address, it prints the shared `https://sites.wisp.place/<handle or did>/<rkey>`;
+  without a claim it adds the muted tip `Tip: claim a subdomain with wispctl domain claim-subdomain -n <name>`.
+  When `domain.getList` fails or predates `sitesHost`, the shared URL is printed without the tip. A pin
+  that moved an existing site prints `· Address changed: old → new`.
 - `site address -s <rkey> (-n <claim> | --default)` and `domain default -n <claim>` wrap `setAddress` and
   `domain.setDefault`; both prompt for what is missing and appear in the `site` and `domain` menus.
-  `list sites` prints each site's address URL; `list domains` marks the default `(default)`.
+  `site address` refuses a claim the rkey has no address under, before calling the service.
+  `domain default` ends with `Default subdomain is now <domain>`. `list sites` prints each site's address
+  URL; `list domains` marks the default `(default)`.
 - The address methods are in `WISP_HOSTING_LXMS` but also in `WISP_CLI_OPTIONAL_LXMS`, so sessions minted
-  before them still pass the scope check. A 401/403 or scope error from them says to run
-  `wispctl login <handle>` again. `xrpc::send` keeps the HTTP status of refused calls (`xrpc::Refused`)
+  before them still pass the scope check. A 401/403 or scope error from them says
+  `<action> was refused; run `wispctl login <handle>` again, or use an app password`. `xrpc::send` keeps the HTTP status of refused calls (`xrpc::Refused`)
   for this; its message reads as before.
 
 `scopes.fixture.json` is generated from the TypeScript source of truth, never edited by hand:

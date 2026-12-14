@@ -108,6 +108,14 @@ async fn set_address(
             )?
         }
     };
+    // The server would keep such a pin and still give the site no address.
+    if let Some(domain) = &domain
+        && let claim = find_claim(&claims, domain)?
+        && claim.sites_host.is_some()
+        && site_host(claim, &rkey).is_none()
+    {
+        bail!("{rkey} cannot be part of a host name, so it has no address under {domain}");
+    }
     let spinner = wispplace_ui::spinner(format!("Moving {rkey}..."));
     let data = match address::set(&agent, &service, &rkey, domain.as_deref()).await {
         Ok(data) => data,

@@ -12,10 +12,7 @@ use anyhow::{Result, bail};
 use jacquard::types::{string::Datetime, tid::Tid};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use wispplace_core::{
-    address::{
-        AddressClaim, address_choices, deploy_url, display_address, find_claim, pinned_to,
-        shared_site_url, should_prompt_for_address,
-    },
+    address::{deploy_url, display_address, find_claim, pinned_to, shared_site_url},
     blob::{is_text_mime, mime_for, should_compress},
     constants::{MAX_FILE_COUNT, MAX_FILE_SIZE, MAX_SITE_SIZE},
     convert::subfs_to_fs,
@@ -414,14 +411,11 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
     } else {
         None
     };
-    let interactive = !args.yes && wispplace_ui::can_prompt() && !is_preview_site(&site);
-    let pin = if let Some(claim) = &requested {
-        (!pinned_to(listed.as_ref(), &claim.domain)).then(|| claim.domain.clone())
-    } else if should_prompt_for_address(existing.is_some(), interactive, held) {
-        choose_address(held, &site)?
-    } else {
-        None
-    };
+    // Without `--subdomain` a site follows the account default; nothing asks.
+    let pin = requested
+        .as_ref()
+        .filter(|claim| !pinned_to(listed.as_ref(), &claim.domain))
+        .map(|claim| claim.domain.clone());
     let empty = BTreeMap::new();
     let blobs = existing.as_ref().map(|site| &site.blobs).unwrap_or(&empty);
     let mut uploads = upload::process(
@@ -528,7 +522,7 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
         ));
         if claims.as_ref().is_some_and(Vec::is_empty) {
             wispplace_ui::note(s::muted(
-                "  Tip: claim a subdomain to give your sites their own origin: wispctl domain claim-subdomain -n <name>",
+                "  Tip: claim a subdomain with wispctl domain claim-subdomain -n <name>",
             ));
         }
     }
@@ -539,27 +533,6 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
         wispplace_ui::success("Deployed successfully!");
     }
     Ok(())
-}
-
-/// The address prompt for a new site; `None` follows the account default.
-fn choose_address(claims: &[AddressClaim], site: &str) -> Result<Option<String>> {
-    let choices = address_choices(claims, site)
-        .into_iter()
-        .map(|choice| {
-            let row = wispplace_ui::Choice::new(choice.pin, choice.address);
-            if choice.default {
-                row.hint("default")
-            } else {
-                row
-            }
-        })
-        .collect();
-    prompts::select(
-        "Address",
-        choices,
-        "Deploy cancelled",
-        "Pass --subdomain <label>",
-    )
 }
 
 async fn put_manifest(
