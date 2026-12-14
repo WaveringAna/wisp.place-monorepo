@@ -334,6 +334,12 @@ for `*.priv.wisp.place` unless you have configured DNS-01 wildcard certificates;
 on-demand HTTPS block above obtains a certificate for an individual live private-site hostname
 only after its ask check succeeds.
 
+Site addresses (`<site>--<label>.sites.wisp.place`) are also one label below `sites.wisp.place`, and
+there is one per site. With DNS-01 available, give `*.sites.wisp.place` its own block with a wildcard
+certificate, before the on-demand block, so sites do not each need a certificate. Without it they fall
+through to the on-demand block: the ask check approves a site address only when the label is claimed
+and its owner has that site.
+
 Nginx works too, but custom domain TLS requires dynamic certificate provisioning that you'll need to manage separately.
 
 ```nginx

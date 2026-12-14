@@ -99,6 +99,7 @@ export type DomainRouteDeps = Pick<
 	| 'getCustomDomainById'
 	| 'getCustomDomainInfo'
 	| 'getDomainByDid'
+	| 'hasCachedSite'
 	| 'isDomainAvailable'
 	| 'isDomainRegistered'
 	| 'updateCustomDomainRkey'
@@ -121,6 +122,7 @@ export const createDomainRoutes =
 		getCustomDomainById,
 		getCustomDomainInfo,
 		getDomainByDid,
+		hasCachedSite,
 		isDomainAvailable,
 		isDomainRegistered,
 		updateCustomDomainRkey,
@@ -216,11 +218,17 @@ export const createDomainRoutes =
 						return { ...claim, domain, rkey: preview.rkey }
 					}
 
-					// A site address, <rkey>--<label>.sites.<base>, gets a certificate once its label is claimed.
+					// A site address, <rkey>--<label>.sites.<base>, gets a certificate when the label's owner has that
+					// site. The label alone is not enough: any rkey in front of it would be another certificate.
 					const sitesAddress = parseSiteAddressHost(domain, `sites.${BASE_HOST}`)
 					if (sitesAddress) {
 						const claim = await isDomainRegistered(toDomain(sitesAddress.label))
-						if (!claim.registered || claim.type !== 'wisp') {
+						if (
+							!claim.registered ||
+							claim.type !== 'wisp' ||
+							!claim.did ||
+							!(await hasCachedSite(claim.did, sitesAddress.rkey))
+						) {
 							set.status = 404
 							return { registered: false }
 						}

@@ -53,6 +53,7 @@ const domainApp = createDomainRoutes({
 	getCustomDomainById: fail,
 	getCustomDomainInfo: fail,
 	getDomainByDid: fail,
+	hasCachedSite: fail,
 	isDomainAvailable: fail,
 	isDomainRegistered: isDomainRegistered as DomainRouteDeps['isDomainRegistered'],
 	updateCustomDomainRkey: fail,

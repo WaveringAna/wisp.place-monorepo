@@ -482,15 +482,18 @@ export const deleteCustomDomain = async (id: string) => {
 
 export const getSitesByDid = primaryPresentationRead.getSitesByDid
 
+/** Whether the firehose has recorded this site and it has not been deleted since. Reads the primary. */
+export const hasCachedSite = async (did: string, rkey: string): Promise<boolean> => {
+	const rows = await db`
+		SELECT 1 FROM site_cache
+		WHERE did = ${did} AND rkey = ${rkey} AND record_cid <> ${DELETED_SITE_RECORD_CID}
+		LIMIT 1
+	`
+	return rows.length > 0
+}
+
 export const waitForSiteCache = async (did: string, rkey: string): Promise<boolean> =>
-	waitForSiteCacheProjection(async () => {
-		const rows = await db`
-			SELECT 1 FROM site_cache
-			WHERE did = ${did} AND rkey = ${rkey} AND record_cid <> ${DELETED_SITE_RECORD_CID}
-			LIMIT 1
-		`
-		return rows.length > 0
-	})
+	waitForSiteCacheProjection(() => hasCachedSite(did, rkey))
 
 // Get all domains (wisp + custom) mapped to a specific site
 export const getDomainsBySite = primaryPresentationRead.getDomainsBySite

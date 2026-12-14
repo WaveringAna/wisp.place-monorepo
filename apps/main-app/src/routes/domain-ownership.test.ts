@@ -10,6 +10,7 @@ const ID = '34eabdd5fdec1d1f'
 
 const verificationWrites: Array<[string, boolean]> = []
 const registrations = new Map<string, unknown>()
+const cachedSites = new Set<string>()
 
 const fail = async (): Promise<never> => {
 	throw new Error('unexpected database call')
@@ -24,6 +25,7 @@ const app = createDomainRoutes({
 		id === ID ? { id, domain: 'victim.example', did: OWNER, verified: true } : null) as never,
 	getCustomDomainInfo: fail,
 	getDomainByDid: fail,
+	hasCachedSite: async (did: string, rkey: string) => cachedSites.has(`${did}/${rkey}`),
 	isDomainAvailable: fail,
 	isDomainRegistered: (async (domain: string) =>
 		registrations.get(domain) ?? { registered: false }) as DomainRouteDeps['isDomainRegistered'],
@@ -52,6 +54,7 @@ beforeEach(() => {
 	clearSessionCache()
 	verificationWrites.length = 0
 	registrations.clear()
+	cachedSites.clear()
 })
 
 describe('custom domain ownership', () => {
@@ -72,14 +75,19 @@ describe('custom domain ownership', () => {
 		expect((await ask('sub.wisp.place')).status).toBe(200)
 	})
 
-	test('a sites origin gets a certificate only while its label is claimed', async () => {
+	test("a site address gets a certificate only for a site its label's owner has", async () => {
 		registrations.set('bunny.wisp.place', { registered: true, type: 'wisp', domain: 'bunny.wisp.place', did: OTHER })
 		registrations.set('shop.example', { registered: true, type: 'custom', domain: 'shop.example', verified: true })
+		cachedSites.add(`${OTHER}/my-blog`)
+		cachedSites.add(`${OWNER}/not-bunnys`)
 		const ask = (domain: string) => app.handle(new Request(`http://localhost/api/domain/registered?domain=${domain}`))
-		// The sites origin itself is not a site address, so it gets no certificate of its own.
+		// A bare label under the sites host is not a site address, so it gets no certificate of its own.
 		expect((await ask('bunny.sites.wisp.place')).status).toBe(404)
 		expect((await ask('zines.sites.wisp.place')).status).toBe(404)
 		expect((await ask('my-blog--bunny.sites.wisp.place')).status).toBe(200)
 		expect((await ask('my-blog--zines.sites.wisp.place')).status).toBe(404)
+		// A claimed label does not vouch for every name in front of it.
+		expect((await ask('anything--bunny.sites.wisp.place')).status).toBe(404)
+		expect((await ask('not-bunnys--bunny.sites.wisp.place')).status).toBe(404)
 	})
 })

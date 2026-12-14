@@ -49,6 +49,7 @@ const domainApp = createDomainRoutes({
 			'getCustomDomainById',
 			'getCustomDomainInfo',
 			'getDomainByDid',
+			'hasCachedSite',
 			'isDomainAvailable',
 			'isDomainRegistered',
 			'updateCustomDomainRkey',
