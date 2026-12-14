@@ -21,8 +21,7 @@ describe('previewWorkflow', () => {
 	})
 
 	test('deploys with the pinned cli and names no account, claim or host', () => {
-		expect(workflow).toContain(`wispctl@${WISPCTL_VERSION}`)
-		expect(workflow).toContain('wispctl preview deploy --path "./dist"')
+		expect(workflow).toContain(`npx --yes wispctl@${WISPCTL_VERSION} preview deploy --path "./dist"`)
 		for (const setting of ['PREVIEW_CLAIM', 'PREVIEW_HOST', 'WISP_HANDLE', '--sha', 'curl', 'preview-bot']) {
 			expect(workflow).not.toContain(setting)
 		}

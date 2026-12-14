@@ -72,9 +72,7 @@ steps:
 
   - name: deploy preview
     command: |
-      npm install --global --prefix "$HOME/.local" wispctl@2.1.2
-      export PATH="$HOME/.local/bin:$PATH"
-      wispctl preview deploy --path ./dist
+      npx --yes wispctl@2.1.2 preview deploy --path ./dist
 ```
 
 The workflow names no account, subdomain or host, so it is the same for every repo. `wispctl preview deploy` takes the rest from the pipeline and from your webhook record:
@@ -91,7 +89,7 @@ Changing the subdomain in the dashboard takes effect on the next deploy, with no
 
 As a collaborator, pass your own handle (`wispctl preview deploy <your handle> --path ./dist`), since the account would otherwise be the repo's owner.
 
-Replace the build commands and `./dist` with your own. The workflow pins `wispctl@2.1.2` and installs it under `$HOME/.local`, not into the read-only Nix store.
+Replace the build commands and `./dist` with your own. The workflow pins `wispctl@2.1.2` and runs it with `npx`, so nothing is installed into the read-only Nix store.
 
 ## Cleaning up
 
@@ -116,9 +114,7 @@ steps:
   - name: prune old previews
     command: |
       set -euo pipefail
-      npm install --global --prefix "$HOME/.local" wispctl@2.1.2
-      export PATH="$HOME/.local/bin:$PATH"
-      wispctl site prune "$WISP_HANDLE" \
+      npx --yes wispctl@2.1.2 site prune "$WISP_HANDLE" \
         --password "$WISP_APP_PASSWORD" \
         --prefix pr- \
         --older-than 7 \

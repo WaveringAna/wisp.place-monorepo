@@ -40,11 +40,8 @@ steps:
     command: |
       set -euo pipefail
       export PATH="$HOME/.nix-profile/bin:$PATH"
-      # Pinned and installed under $HOME, not the read-only Nix store.
-      npm install --global --prefix "$HOME/.local" wispctl@2.1.2
-      export PATH="$HOME/.local/bin:$PATH"
-
-      wispctl deploy "$WISP_HANDLE" \
+      # Pinned and run with npx: nothing is installed into the read-only Nix store.
+      npx --yes wispctl@2.1.2 deploy "$WISP_HANDLE" \
         --path "$SITE_PATH" \
         --site "$SITE_NAME" \
         --password "$WISP_APP_PASSWORD"

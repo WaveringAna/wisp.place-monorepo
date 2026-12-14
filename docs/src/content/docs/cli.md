@@ -106,7 +106,7 @@ A few things a script might notice:
   `SSL_CERT_FILE` points at a custom bundle, and `NODE_EXTRA_CA_CERTS` is still honoured.
 
 Version 2.1.2 updates the bundled Linux fallback roots to remove the emSign ECC Root CA - G3
-root following the eMudhra incident. Upgrade existing CI pins to 2.1.2. This fallback is used
+root following the eMudhra incident. Upgrade CI pins older than 2.1.2. This fallback is used
 only when Linux has no system roots and neither `SSL_CERT_FILE` nor `SSL_CERT_DIR` is set;
 keep system and custom CA stores updated separately.
 
@@ -139,14 +139,12 @@ steps:
 
   - name: deploy
     command: |
-      npm install --global --prefix "$HOME/.local" wispctl@2.1.2
-      export PATH="$HOME/.local/bin:$PATH"
-      wispctl deploy "$WISP_HANDLE" --path "$SITE_PATH" --site "$SITE_NAME" --yes
+      npx --yes wispctl@2.1.2 deploy "$WISP_HANDLE" --path "$SITE_PATH" --site "$SITE_NAME" --yes
 ```
 
 Add an app password as the secret `WISPCTL_APP_PASSWORD` in the repository's spindle settings on Tangled.
-The CLI reads it from the environment, so it never appears in the process arguments. `wispctl` is
-installed under `$HOME/.local` because the Nix store is read-only.
+The CLI reads it from the environment, so it never appears in the process arguments. `npx` runs the
+pinned version without installing it, since the Nix store is read-only.
 
 For a live preview of every pull request, with a comment linking to it, see
 [Preview deploys](/guides/preview-deploys/). `wispctl preview enable <handle> --repo <name> --claim <label>`

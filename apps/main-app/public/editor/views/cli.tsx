@@ -42,9 +42,7 @@ const LINKS = [
 	{ label: 'spindle ci', href: 'https://blog.tangled.org/ci' },
 ] as const
 
-const DEPLOY_STEP = `npm install --global --prefix "$HOME/.local" wispctl@${VERSION}
-      export PATH="$HOME/.local/bin:$PATH"
-      wispctl deploy "$WISP_HANDLE" \\
+const DEPLOY_STEP = `npx --yes wispctl@${VERSION} deploy "$WISP_HANDLE" \\
         --path "$SITE_PATH" \\
         --site "$SITE_NAME" \\
         --password "$WISP_APP_PASSWORD" \\

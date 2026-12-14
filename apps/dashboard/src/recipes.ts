@@ -38,8 +38,6 @@ dependencies:
 steps:
 ${buildStep}  - name: deploy preview
     command: |
-      npm install --global --prefix "$HOME/.local" wispctl@${WISPCTL_VERSION}
-      export PATH="$HOME/.local/bin:$PATH"
-      wispctl preview deploy --path ${quote(input.path)}
+      npx --yes wispctl@${WISPCTL_VERSION} preview deploy --path ${quote(input.path)}
 `
 }

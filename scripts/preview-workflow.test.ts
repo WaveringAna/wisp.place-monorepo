@@ -17,15 +17,14 @@ const bash = Bun.which('bash') ?? 'bash'
 const exercise = async (command: string, secret = 'fixture-password') => {
 	const dir = await mkdtemp(join(tmpdir(), 'wisp-preview-workflow-'))
 	try {
-		const npm = join(dir, 'npm')
+		const npx = join(dir, 'npx')
 		await writeFile(
-			npm,
+			npx,
 			`#!/usr/bin/env bash
 set -eu
-[ "$1" = install ] && [ "$2" = --global ] && [ "$3" = --prefix ]
-[ "$4" = "$HOME/.local" ] && [ "$5" = wispctl@2.1.2 ]
-mkdir -p "$4/bin"
-cp "$FAKE_CLI" "$4/bin/wispctl"
+[ "$1" = --yes ] && [ "$2" = wispctl@${WISPCTL_VERSION} ]
+shift 2
+exec "$FAKE_CLI" "$@"
 `,
 		)
 		const cli = join(dir, 'fixture-wispctl')
@@ -36,7 +35,7 @@ set -eu
 printf '%s\n' "$*" >> "$HOME/invocations"
 `,
 		)
-		await Promise.all([npm, cli].map((path) => chmod(path, 0o755)))
+		await Promise.all([npx, cli].map((path) => chmod(path, 0o755)))
 		const child = Bun.spawn([bash, '-c', command], {
 			env: {
 				HOME: dir,
@@ -56,8 +55,8 @@ printf '%s\n' "$*" >> "$HOME/invocations"
 	}
 }
 
-describe('preview workflow installation', () => {
-	test('deployment workflows and documentation install the current workspace release', async () => {
+describe('preview workflows', () => {
+	test('deployment workflows and documentation pin the current workspace release', async () => {
 		const cargo = await readFile(new URL('../cli-rs/Cargo.toml', import.meta.url), 'utf8')
 		expect(cargo.match(/^version = "(.+)"$/m)?.[1]).toBe(WISPCTL_VERSION)
 		for (const path of [
@@ -72,12 +71,12 @@ describe('preview workflow installation', () => {
 			for (const pin of pins) expect(pin).toBe(WISPCTL_VERSION)
 		}
 	})
-	test('deploy installs outside the read-only Nix store and leaves the rest to preview deploy', async () => {
+	test('deploy runs the pinned release with npx and leaves the rest to preview deploy', async () => {
 		const result = await exercise(deploy)
 		expect(result.exit).toBe(0)
 		expect(result.invocations).toBe('preview deploy --path ./dist\n')
 	})
-	test('prune installs into the same writable prefix', async () => {
+	test('prune runs the same pinned release', async () => {
 		const result = await exercise(prune)
 		expect(result.exit).toBe(0)
 		expect(result.invocations).toContain('site prune fixture.test')
