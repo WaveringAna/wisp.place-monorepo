@@ -23,8 +23,8 @@ wisp.place publishes four, all under the `place.wisp` authority:
 | --- | --- | --- |
 | `place.wisp.authSites` | Manage your wisp.place sites | write access to `place.wisp.fs`, `place.wisp.subfs`, `place.wisp.settings`, `place.wisp.domain` |
 | `place.wisp.authWebhooks` | Manage your wisp.place webhooks | write access to `place.wisp.v2.wh` |
-| `place.wisp.authHosting` | Use wisp.place hosting features | the `place.wisp.v2.{site,domain,privateSite}.*` XRPC methods |
-| `place.wisp.authFullAccess` | Full wisp.place access | everything above, plus `place.wisp.v2.secret.*` |
+| `place.wisp.authHosting` | Use wisp.place hosting features | the `place.wisp.v2.{site,domain,privateSite,account,transfer}.*` XRPC methods |
+| `place.wisp.authFullAccess` | Full wisp.place access | everything above, plus `place.wisp.v2.secret.*` and `place.wisp.v2.webhook.listDeliveries` |
 
 Third-party clients are welcome to request them. A read-only viewer wants none
 of these; a deploy tool wants `place.wisp.authSites`.
@@ -43,6 +43,18 @@ through proxied XRPC calls to the hosting service:
 ```
 atproto blob:*/* include:place.wisp.authSites include:place.wisp.authHosting
 ```
+
+The browser dashboard writes records and uploads blobs from the browser and
+reaches everything wisp.place holds itself through proxied XRPC, so it asks for
+the full set:
+
+```
+atproto blob:*/* include:place.wisp.authFullAccess
+```
+
+Methods added after a set was last published are granted once it is
+republished, but no client requires them, so a session granted earlier keeps
+working; a client asks for a fresh login only when it calls one.
 
 `atproto` and `blob:*/*` are always requested directly — neither can live
 inside a permission set.
@@ -94,13 +106,20 @@ what I asked for" has to compare meaning, not scope strings.
 ## Publishing
 
 The sets live in `packages/@wispplace/constants/src/oauth-scopes.ts` so the
-clients and the published records cannot drift. To regenerate
-`lexicons/permissions/*.json` and publish the records:
+clients and the published records cannot drift. `scripts/publish-permission-sets.ts`
+compares them with `lexicons/permissions/*.json` and with the records published in
+the `_lexicon.wisp.place` repo, and prints a diff for each:
 
 ```bash
-bun run publish:permission-sets --write   # regenerate the JSON only
-WISP_PUBLISH_APP_PASSWORD=xxxx-xxxx-xxxx-xxxx bun run publish:permission-sets
+bun run publish:permission-sets                # dry run: print what differs, write nothing
+bun run publish:permission-sets --write        # regenerate lexicons/permissions/*.json
+WISP_PUBLISH_APP_PASSWORD=xxxx-xxxx-xxxx-xxxx bun run publish:permission-sets --publish
 ```
 
-The app password must belong to the account that `_lexicon.wisp.place` points
-at. Publishing is idempotent — unchanged sets are skipped.
+Only `--publish` writes to the repo. It refuses while `lexicons/permissions` is out
+of date, so what is published matches what is committed. The app password must
+belong to the account that `_lexicon.wisp.place` points at. Unchanged sets are
+skipped. Each record is written with `swapRecord` set to the CID the run compared
+against, so a record that changed in between is refused rather than overwritten.
+Set `WISP_PLC_DIRECTORY_URL` to resolve the repo through a PLC directory other than
+`https://plc.directory`.

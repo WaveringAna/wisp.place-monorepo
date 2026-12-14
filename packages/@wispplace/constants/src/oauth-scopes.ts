@@ -74,12 +74,14 @@ export const WISP_WEBHOOK_COLLECTIONS = ['place.wisp.v2.wh'] as const
 
 /** XRPC methods the wisp.place hosting service exposes to site owners. */
 export const WISP_HOSTING_LXMS = [
+	'place.wisp.v2.account.getStatus',
 	'place.wisp.v2.domain.addSite',
 	'place.wisp.v2.domain.claim',
 	'place.wisp.v2.domain.claimSubdomain',
 	'place.wisp.v2.domain.delete',
 	'place.wisp.v2.domain.getList',
 	'place.wisp.v2.domain.getStatus',
+	'place.wisp.v2.domain.removeSite',
 	'place.wisp.v2.domain.setDefault',
 	'place.wisp.v2.domain.verify',
 	'place.wisp.v2.privateSite.create',
@@ -87,23 +89,47 @@ export const WISP_HOSTING_LXMS = [
 	'place.wisp.v2.privateSite.delete',
 	'place.wisp.v2.privateSite.list',
 	'place.wisp.v2.privateSite.listShares',
+	'place.wisp.v2.privateSite.open',
 	'place.wisp.v2.privateSite.revokeShare',
 	'place.wisp.v2.site.delete',
 	'place.wisp.v2.site.getDomains',
 	'place.wisp.v2.site.getList',
 	'place.wisp.v2.site.setAddress',
+	'place.wisp.v2.site.sync',
+	'place.wisp.v2.transfer.accept',
+	'place.wisp.v2.transfer.cancel',
+	'place.wisp.v2.transfer.list',
+	'place.wisp.v2.transfer.offer',
+] as const
+
+/**
+ * Methods added for the browser dashboard after the permission sets were last
+ * published. Sets grant them once republished, but no client requires them: a
+ * session granted before then must keep working without signing in again.
+ */
+export const WISP_DASHBOARD_ADDED_LXMS = [
+	'place.wisp.v2.account.getStatus',
+	'place.wisp.v2.domain.removeSite',
+	'place.wisp.v2.privateSite.open',
+	'place.wisp.v2.site.sync',
+	'place.wisp.v2.transfer.accept',
+	'place.wisp.v2.transfer.cancel',
+	'place.wisp.v2.transfer.list',
+	'place.wisp.v2.transfer.offer',
+	'place.wisp.v2.webhook.listDeliveries',
 ] as const
 
 /**
  * Methods the sets grant that a CLI session does not *require*: getDomains it never
- * calls, and the address methods added after permission sets shipped. Sessions minted
- * before them still pass the check; only the commands that set an address ask for a
- * fresh login when the grant lacks them.
+ * calls, and the methods added after permission sets shipped (the address methods,
+ * then {@link WISP_DASHBOARD_ADDED_LXMS}). Sessions minted before them still pass the
+ * check; only a command that calls one asks for a fresh login when the grant lacks it.
  */
 const WISP_CLI_OPTIONAL_LXMS: readonly string[] = [
 	'place.wisp.v2.site.getDomains',
 	'place.wisp.v2.site.setAddress',
 	'place.wisp.v2.domain.setDefault',
+	...WISP_DASHBOARD_ADDED_LXMS,
 ]
 
 /**
@@ -122,6 +148,12 @@ export const WISP_SECRET_LXMS = [
 	'place.wisp.v2.secret.list',
 	'place.wisp.v2.secret.rotate',
 ] as const
+
+/**
+ * Webhook delivery history. Only the full-access set grants it: it shows where
+ * the account's webhooks send their events.
+ */
+export const WISP_WEBHOOK_HISTORY_LXMS = ['place.wisp.v2.webhook.listDeliveries'] as const
 
 /**
  * Spindle methods the dashboard calls on the user's behalf while setting up
@@ -215,7 +247,7 @@ export const WISP_PERMISSION_SETS: Record<string, LexiconPermissionSet> = {
 				type: 'permission',
 				resource: 'rpc',
 				aud: '*',
-				lxm: [...WISP_HOSTING_LXMS, ...WISP_SECRET_LXMS],
+				lxm: [...WISP_HOSTING_LXMS, ...WISP_SECRET_LXMS, ...WISP_WEBHOOK_HISTORY_LXMS],
 			},
 		],
 	},
@@ -418,6 +450,12 @@ export const WISP_CLI_PERMISSION_SETS = [
 	WISP_PERMISSION_SET_WEBHOOKS,
 ] as const
 
+/**
+ * The browser dashboard writes records and uploads blobs from the browser, and
+ * reaches everything wisp holds itself through proxied XRPC, so it asks for all of it.
+ */
+export const WISP_DASHBOARD_PERMISSION_SETS = [WISP_PERMISSION_SET_FULL] as const
+
 const BLOB_CAPABILITY: WispCapability = { resource: 'blob', mime: '*/*' }
 
 /** What main-app must actually be able to do for the editor to work. */
@@ -451,4 +489,18 @@ export function wispCliRequiredCapabilities(): WispCapability[] {
 	)
 	const rpc = WISP_CLI_USED_LXMS.map((lxm): WispCapability => ({ resource: 'rpc', lxm, aud: '*' }))
 	return [...repo, ...rpc, BLOB_CAPABILITY]
+}
+
+/**
+ * What the browser dashboard must be able to do: everything its set grants plus
+ * blob uploads, except {@link WISP_DASHBOARD_ADDED_LXMS}, which a session granted
+ * before the sets were republished lacks without being any less usable.
+ */
+export function wispDashboardRequiredCapabilities(): WispCapability[] {
+	const optional: readonly string[] = WISP_DASHBOARD_ADDED_LXMS
+	const granted = WISP_DASHBOARD_PERMISSION_SETS.flatMap(permissionSetCapabilities)
+	return [
+		...granted.filter((capability) => capability.resource !== 'rpc' || !optional.includes(capability.lxm)),
+		BLOB_CAPABILITY,
+	]
 }

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {
 	buildWispScopes,
 	expandPermissionSets,
@@ -8,12 +10,15 @@ import {
 	WISP_APP_PERMISSION_SETS,
 	WISP_CLI_PERMISSION_SETS,
 	WISP_CLI_USED_LXMS,
+	WISP_DASHBOARD_ADDED_LXMS,
+	WISP_DASHBOARD_PERMISSION_SETS,
 	WISP_PERMISSION_SET_FULL,
 	WISP_PERMISSION_SET_HOSTING,
 	WISP_PERMISSION_SET_SITES,
 	WISP_PERMISSION_SETS,
 	wispAppRequiredCapabilities,
 	wispCliRequiredCapabilities,
+	wispDashboardRequiredCapabilities,
 } from './oauth-scopes'
 
 /**
@@ -199,5 +204,59 @@ describe('upgrade compatibility', () => {
 		for (const capability of wispCliRequiredCapabilities()) {
 			expect(granted.has(JSON.stringify(capability))).toBe(true)
 		}
+	})
+})
+
+describe('published permission-set documents', () => {
+	it('lexicons/permissions/*.json are exactly the sets defined here', () => {
+		const files: Record<string, string> = {
+			'place.wisp.authSites': 'auth-sites',
+			'place.wisp.authWebhooks': 'auth-webhooks',
+			'place.wisp.authHosting': 'auth-hosting',
+			'place.wisp.authFullAccess': 'auth-full-access',
+		}
+		expect(Object.keys(files).sort()).toEqual(Object.keys(WISP_PERMISSION_SETS).sort())
+		for (const [nsid, name] of Object.entries(files)) {
+			const path = resolve(import.meta.dir, '../../../../lexicons/permissions', `${name}.json`)
+			const document = JSON.parse(readFileSync(path, 'utf8'))
+			expect(document).toEqual({ lexicon: 1, id: nsid, defs: { main: WISP_PERMISSION_SETS[nsid] } })
+		}
+	})
+})
+
+describe('methods added after the sets were published', () => {
+	const added: readonly string[] = WISP_DASHBOARD_ADDED_LXMS
+	const rpcLxms = (capabilities: ReturnType<typeof permissionSetCapabilities>) =>
+		capabilities.flatMap((capability) => (capability.resource === 'rpc' ? [capability.lxm] : []))
+
+	it('are granted by the full-access set, and by hosting except webhook history', () => {
+		const full = rpcLxms(permissionSetCapabilities(WISP_PERMISSION_SET_FULL))
+		const hosting = rpcLxms(permissionSetCapabilities(WISP_PERMISSION_SET_HOSTING))
+		for (const lxm of added) {
+			expect(full).toContain(lxm)
+			expect(hosting.includes(lxm)).toBe(lxm !== 'place.wisp.v2.webhook.listDeliveries')
+		}
+	})
+
+	it('are required by neither the CLI nor the dashboard, so older sessions keep working', () => {
+		for (const required of [wispCliRequiredCapabilities(), wispDashboardRequiredCapabilities()]) {
+			expect(rpcLxms(required).filter((lxm) => added.includes(lxm))).toEqual([])
+		}
+		expect(WISP_CLI_USED_LXMS.filter((lxm) => added.includes(lxm))).toEqual([])
+	})
+})
+
+describe('dashboard scopes', () => {
+	it('asks for full access and requires everything it granted before, plus blob uploads', () => {
+		expect([...WISP_DASHBOARD_PERMISSION_SETS]).toEqual([WISP_PERMISSION_SET_FULL])
+		const required = wispDashboardRequiredCapabilities()
+		const published = permissionSetCapabilities(WISP_PERMISSION_SET_FULL).filter(
+			(capability) =>
+				capability.resource !== 'rpc' || !(WISP_DASHBOARD_ADDED_LXMS as readonly string[]).includes(capability.lxm),
+		)
+		expect(required).toEqual([...published, { resource: 'blob', mime: '*/*' }])
+		// A session the authorization server expanded from the sets satisfies it.
+		const { legacy } = buildWispScopes([...WISP_DASHBOARD_PERMISSION_SETS])
+		expect(missingCapabilities(legacy, required)).toEqual([])
 	})
 })

@@ -8,12 +8,14 @@ pub const WISP_SITE_COLLECTIONS: &[&str] = &[
 ];
 pub const WISP_WEBHOOK_COLLECTIONS: &[&str] = &["place.wisp.v2.wh"];
 pub const WISP_HOSTING_LXMS: &[&str] = &[
+    "place.wisp.v2.account.getStatus",
     "place.wisp.v2.domain.addSite",
     "place.wisp.v2.domain.claim",
     "place.wisp.v2.domain.claimSubdomain",
     "place.wisp.v2.domain.delete",
     "place.wisp.v2.domain.getList",
     "place.wisp.v2.domain.getStatus",
+    "place.wisp.v2.domain.removeSite",
     "place.wisp.v2.domain.setDefault",
     "place.wisp.v2.domain.verify",
     "place.wisp.v2.privateSite.create",
@@ -21,19 +23,35 @@ pub const WISP_HOSTING_LXMS: &[&str] = &[
     "place.wisp.v2.privateSite.delete",
     "place.wisp.v2.privateSite.list",
     "place.wisp.v2.privateSite.listShares",
+    "place.wisp.v2.privateSite.open",
     "place.wisp.v2.privateSite.revokeShare",
     "place.wisp.v2.site.delete",
     "place.wisp.v2.site.getDomains",
     "place.wisp.v2.site.getList",
     "place.wisp.v2.site.setAddress",
+    "place.wisp.v2.site.sync",
+    "place.wisp.v2.transfer.accept",
+    "place.wisp.v2.transfer.cancel",
+    "place.wisp.v2.transfer.list",
+    "place.wisp.v2.transfer.offer",
 ];
 /// Methods the sets grant that a CLI session does not *require*: getDomains it never
-/// calls, and the address methods added after permission sets shipped. Older sessions
-/// still pass the check; only the commands that set an address ask for a fresh login.
+/// calls, and the methods added after permission sets shipped (the address methods,
+/// then the dashboard's). Older sessions still pass the check; only a command that
+/// calls one asks for a fresh login.
 pub const WISP_CLI_OPTIONAL_LXMS: &[&str] = &[
     "place.wisp.v2.site.getDomains",
     "place.wisp.v2.site.setAddress",
     "place.wisp.v2.domain.setDefault",
+    "place.wisp.v2.account.getStatus",
+    "place.wisp.v2.domain.removeSite",
+    "place.wisp.v2.privateSite.open",
+    "place.wisp.v2.site.sync",
+    "place.wisp.v2.transfer.accept",
+    "place.wisp.v2.transfer.cancel",
+    "place.wisp.v2.transfer.list",
+    "place.wisp.v2.transfer.offer",
+    "place.wisp.v2.webhook.listDeliveries",
 ];
 pub const WISP_SECRET_LXMS: &[&str] = &[
     "place.wisp.v2.secret.create",
@@ -41,6 +59,8 @@ pub const WISP_SECRET_LXMS: &[&str] = &[
     "place.wisp.v2.secret.list",
     "place.wisp.v2.secret.rotate",
 ];
+/// Webhook delivery history; only the full-access set grants it.
+pub const WISP_WEBHOOK_HISTORY_LXMS: &[&str] = &["place.wisp.v2.webhook.listDeliveries"];
 pub const REPO_ACTIONS: &[&str] = &["create", "update", "delete"];
 pub const WISP_PERMISSION_SET_SITES: &str = "place.wisp.authSites";
 pub const WISP_PERMISSION_SET_WEBHOOKS: &str = "place.wisp.authWebhooks";
@@ -130,6 +150,7 @@ pub fn permission_set_capabilities(nsid: &str) -> Result<Vec<WispCapability>, St
             repo_capabilities(WISP_WEBHOOK_COLLECTIONS),
             rpc_capabilities(WISP_HOSTING_LXMS),
             rpc_capabilities(WISP_SECRET_LXMS),
+            rpc_capabilities(WISP_WEBHOOK_HISTORY_LXMS),
         ]
         .concat()),
         _ => Err(format!("Unknown wisp permission set: {nsid}")),
