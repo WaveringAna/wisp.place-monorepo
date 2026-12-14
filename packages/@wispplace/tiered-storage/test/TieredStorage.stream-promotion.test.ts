@@ -357,5 +357,9 @@ describe('DiskStorageTier staged writes', () => {
 		await restarted.getStats()
 		expect(await stagingEntries()).toEqual([])
 		expect(await restarted.exists(KEY)).toBe(false)
+
+		// A process that died took its file descriptors with it. This one is still alive, and Bun
+		// treats a FileHandle left for the garbage collector as an error in whichever test runs next.
+		await staged.abort()
 	})
 })
