@@ -9,6 +9,22 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./limits": {
+      "types": "./src/limits.ts",
+      "default": "./src/limits.ts"
+    },
+    "./oauth-scopes": {
+      "types": "./src/oauth-scopes.ts",
+      "default": "./src/oauth-scopes.ts"
+    },
+    "./site-address": {
+      "types": "./src/site-address.ts",
+      "default": "./src/site-address.ts"
+    },
+    "./preview-host": {
+      "types": "./src/preview-host.ts",
+      "default": "./src/preview-host.ts"
     }
   }
 }
