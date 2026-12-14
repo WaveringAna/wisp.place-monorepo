@@ -380,7 +380,7 @@ export const schemaDict = {
           sitesHost: {
             type: 'string',
             description:
-              'Wisp subdomains only: the sites origin it names, such as bunny.sites.wisp.place.',
+              'Wisp subdomains only: the host its site addresses are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place.',
           },
         },
       },
@@ -484,7 +484,7 @@ export const schemaDict = {
               sitesHost: {
                 type: 'string',
                 description:
-                  'The sites origin of the default subdomain, such as bunny.sites.wisp.place.',
+                  'The host site addresses of the default subdomain are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place.',
               },
             },
           },

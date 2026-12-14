@@ -39,7 +39,7 @@ pub struct DomainSummary<S: BosStr = DefaultStr> {
     /// Wisp subdomains only: whether this is the default address for the caller's sites.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sites_default: Option<bool>,
-    /// Wisp subdomains only: the sites origin it names, such as bunny.sites.wisp.place.
+    /// Wisp subdomains only: the host its site addresses are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sites_host: Option<S>,
     pub status: DomainSummaryStatus<S>,
@@ -730,7 +730,7 @@ fn lexicon_doc_place_wisp_v2_domain_getList() -> LexiconDoc<'static> {
                             LexObjectProperty::String(LexString {
                                 description: Some(
                                     CowStr::new_static(
-                                        "Wisp subdomains only: the sites origin it names, such as bunny.sites.wisp.place.",
+                                        "Wisp subdomains only: the host its site addresses are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place.",
                                     ),
                                 ),
                                 ..Default::default()

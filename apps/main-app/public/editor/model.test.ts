@@ -86,8 +86,8 @@ describe('site settings', () => {
 
 describe('domain mapping', () => {
 	const wisp = [
-		{ domain: 'a.wisp.place', rkey: 'blog', sitesDefault: true, sitesHost: 'a.sites.wisp.place' },
-		{ domain: 'b.wisp.place', rkey: 'other', sitesDefault: false, sitesHost: 'b.sites.wisp.place' },
+		{ domain: 'a.wisp.place', rkey: 'blog', sitesDefault: true, sitesHost: 'sites.wisp.place' },
+		{ domain: 'b.wisp.place', rkey: 'other', sitesDefault: false, sitesHost: 'sites.wisp.place' },
 	]
 	const custom = [
 		{

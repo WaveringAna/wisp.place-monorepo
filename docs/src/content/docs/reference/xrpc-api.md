@@ -51,7 +51,7 @@ Returns all domains (wisp subdomains and custom domains) owned by the authentica
       "verified": true,
       "siteRkey": "my-site",
       "sitesDefault": true,
-      "sitesHost": "alice.sites.wisp.place"
+      "sitesHost": "sites.wisp.place"
     },
     {
       "domain": "example.com",
@@ -64,8 +64,9 @@ Returns all domains (wisp subdomains and custom domains) owned by the authentica
 }
 ```
 
-Wisp subdomains also carry `sitesHost`, the sites origin the claim names, and `sitesDefault`, true for
-the one claim the caller's sites live under unless they chose another (see `setDefault`).
+Wisp subdomains also carry `sitesHost`, the host their site addresses are under (a site answers at
+`<siteRkey>--<label>.<sitesHost>`), and `sitesDefault`, true for the one claim the caller's sites live
+under unless they chose another (see `setDefault`).
 
 **Errors:** `AuthenticationRequired`
 
@@ -86,7 +87,7 @@ Without an explicit default, the oldest claim is the default.
 **Response:**
 
 ```json
-{ "domain": "alice.wisp.place", "sitesHost": "alice.sites.wisp.place" }
+{ "domain": "alice.wisp.place", "sitesHost": "sites.wisp.place" }
 ```
 
 **Errors:** `AuthenticationRequired`, `InvalidDomain`, `NotFound`

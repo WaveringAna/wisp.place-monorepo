@@ -34,7 +34,7 @@ It subscribes to Redis pub/sub for invalidation events from the firehose service
 
 ### Site Addresses
 
-Every wisp subdomain an account claims (`alice.wisp.place`) also names an origin for that account's sites, `alice.sites.wisp.place`, and each site answers at its rkey joined to that label by `--`: `my-blog--alice.sites.wisp.place/`. One account's sites never share an origin with another account's, so one person's site cannot read another person's cookies.
+Every wisp subdomain an account claims (`alice.wisp.place`) also gives each of that account's sites a host of its own: the rkey joined to the claim's label by `--`, `my-blog--alice.sites.wisp.place/`. No two sites share an origin, so one site cannot read another's cookies. An rkey that cannot be a DNS label, or is too long to fit beside the label, has no address and stays on the shared host.
 
 A site has exactly one canonical address: the claim its owner pinned it to, else the account's default claim, else the account's oldest claim. Requests to the owner's other claims return a 308 to the canonical address, keeping the path and query. On the shared host, `sites.wisp.place/{did-or-handle}/{rkey}/...` returns a 308 to the canonical address when the owner holds a claim; owners without one, and any `place.wisp.fs` record from anyone, keep being served on the shared host.
 

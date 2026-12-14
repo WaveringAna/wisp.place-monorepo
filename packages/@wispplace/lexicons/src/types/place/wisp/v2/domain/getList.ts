@@ -49,7 +49,7 @@ export interface DomainSummary {
   lastCheckedAt?: string
   /** Wisp subdomains only: whether this is the default address for the caller's sites. */
   sitesDefault?: boolean
-  /** Wisp subdomains only: the sites origin it names, such as bunny.sites.wisp.place. */
+  /** Wisp subdomains only: the host its site addresses are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place. */
   sitesHost?: string
 }
 

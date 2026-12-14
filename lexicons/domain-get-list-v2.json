@@ -62,7 +62,7 @@
         },
         "sitesHost": {
           "type": "string",
-          "description": "Wisp subdomains only: the sites origin it names, such as bunny.sites.wisp.place."
+          "description": "Wisp subdomains only: the host its site addresses are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place."
         }
       }
     }

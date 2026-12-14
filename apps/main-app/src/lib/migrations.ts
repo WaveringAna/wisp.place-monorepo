@@ -748,7 +748,7 @@ export const runDatabaseMigrations = async (primaryDb: SQL): Promise<void> => {
 			`
 		})
 
-		// Site addresses (<claim>.sites.<base host>/<rkey>/). The default claim lives on the
+		// Site addresses (<rkey>--<label>.sites.<base host>/). The default claim lives on the
 		// claim itself; a site's own choice is a pin. A pin may name a site that is not
 		// cached yet (it is set right after a deploy), so it does not reference site_cache.
 		// The (domain, did) key keeps a pin on its owner's claim, and releasing the claim

@@ -30,7 +30,7 @@ pub struct SetDefault<S: BosStr = DefaultStr> {
 #[serde(rename_all = "camelCase", bound(deserialize = "S: Deserialize<'de> + BosStr"))]
 pub struct SetDefaultOutput<S: BosStr = DefaultStr> {
     pub domain: S,
-    /// The sites origin of the default subdomain, such as bunny.sites.wisp.place.
+    /// The host site addresses of the default subdomain are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place.
     pub sites_host: S,
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub extra_data: Option<BTreeMap<SmolStr, Data<S>>>,

@@ -24,7 +24,7 @@ const _mainSchema = /*#__PURE__*/ v.procedure(
       schema: /*#__PURE__*/ v.object({
         domain: /*#__PURE__*/ v.string(),
         /**
-         * The sites origin of the default subdomain, such as bunny.sites.wisp.place.
+         * The host site addresses of the default subdomain are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place.
          */
         sitesHost: /*#__PURE__*/ v.string(),
       }),

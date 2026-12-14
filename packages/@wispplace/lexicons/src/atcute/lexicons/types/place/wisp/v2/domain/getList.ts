@@ -21,7 +21,7 @@ const _domainSummarySchema = /*#__PURE__*/ v.object({
    */
   sitesDefault: /*#__PURE__*/ v.optional(/*#__PURE__*/ v.boolean()),
   /**
-   * Wisp subdomains only: the sites origin it names, such as bunny.sites.wisp.place.
+   * Wisp subdomains only: the host its site addresses are under, such as sites.wisp.place for my-blog--bunny.sites.wisp.place.
    */
   sitesHost: /*#__PURE__*/ v.optional(/*#__PURE__*/ v.string()),
   status: /*#__PURE__*/ v.literalEnum(["pendingVerification", "verified"]),
