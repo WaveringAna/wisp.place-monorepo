@@ -29,7 +29,7 @@ export const SignInFailed = ({ what, failure }: { what: string; failure: string 
 
 interface SignInEntryProps {
 	sessions: Sessions
-	/** `handle=…` from the landing page's sign-in, or `pds=…` (with `create` for a new account). */
+	/** `handle=…` from the landing page's sign-in, or `pds=…` (with `create` for a new account, `sso=github` for GitHub). */
 	request: URLSearchParams
 }
 
@@ -48,7 +48,11 @@ export function SignInEntry({ sessions, request }: SignInEntryProps) {
 		const server = /^https?:\/\//i.test(identifier) ? identifier : `https://${identifier}`
 		const target = request.has('pds') && !request.has('handle') ? server : identifier
 		sessions
-			.signIn(target, { returnTo: '/editor', create: request.has('create') })
+			.signIn(target, {
+				returnTo: '/editor',
+				create: request.has('create'),
+				sso: request.get('sso') === 'github' ? 'github' : undefined,
+			})
 			.catch((error: unknown) => setFailure(errorText(error)))
 	}, [identifier, request, sessions])
 

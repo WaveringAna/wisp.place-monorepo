@@ -239,6 +239,7 @@ export function createOAuthSessions(config: DashboardConfig): Sessions {
 		returnTo: string | null
 		create: boolean
 		addOns: ScopeAddOn[]
+		sso?: 'github'
 	}
 
 	const authorize = async (identifier: string, ask: Ask, spelledOut: boolean): Promise<URL> => {
@@ -258,6 +259,7 @@ export function createOAuthSessions(config: DashboardConfig): Sessions {
 			if (spelledOut || !rejectsPermissionSets(error)) throw error
 			return authorize(identifier, ask, true)
 		})
+		if (ask.sso) url.searchParams.set('sso', ask.sso)
 		window.location.assign(url)
 		// The page is leaving; whoever awaits this should keep showing that it is on its way.
 		await new Promise<never>(() => {})
@@ -277,6 +279,7 @@ export function createOAuthSessions(config: DashboardConfig): Sessions {
 				returnTo: localPath(options.returnTo),
 				create: options.create === true,
 				addOns: options.addOn ? [...new Set([...held, options.addOn])] : [],
+				sso: options.sso,
 			})
 		},
 		resolveHandle: async (handle) => {

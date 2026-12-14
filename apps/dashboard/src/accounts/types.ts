@@ -21,6 +21,8 @@ export interface SignInOptions {
 	returnTo?: string
 	/** Open the server's sign-up page instead of its sign-in. */
 	create?: boolean
+	/** Ask the server to go straight to this outside sign-in; a server that does not know it shows its own page. */
+	sso?: 'github'
 	/** Also ask for this add-on, and again for the ones the account already holds: a new grant replaces the old. */
 	addOn?: ScopeAddOn
 }
