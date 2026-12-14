@@ -300,6 +300,20 @@
       "name": "@wispplace/safe-fetch",
       "version": "1.0.0",
     },
+    "packages/@wispplace/site-records": {
+      "name": "@wispplace/site-records",
+      "version": "1.0.0",
+      "dependencies": {
+        "@wispplace/atproto-utils": "workspace:*",
+        "@wispplace/constants": "workspace:*",
+        "@wispplace/fs-utils": "workspace:*",
+        "ignore": "7.0.6",
+      },
+      "devDependencies": {
+        "@atproto/api": "^0.20.28",
+        "@wispplace/lexicons": "workspace:*",
+      },
+    },
     "packages/@wispplace/tiered-storage": {
       "name": "@wispplace/tiered-storage",
       "version": "1.0.0",
@@ -979,6 +993,8 @@
     "@wispplace/private-sites": ["@wispplace/private-sites@workspace:packages/@wispplace/private-sites"],
 
     "@wispplace/safe-fetch": ["@wispplace/safe-fetch@workspace:packages/@wispplace/safe-fetch"],
+
+    "@wispplace/site-records": ["@wispplace/site-records@workspace:packages/@wispplace/site-records"],
 
     "@wispplace/tiered-storage": ["@wispplace/tiered-storage@workspace:packages/@wispplace/tiered-storage"],
 
