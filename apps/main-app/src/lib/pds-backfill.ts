@@ -41,20 +41,34 @@ export const sitesToBackfill = (records: readonly SiteRecordRef[], cached: Reado
 		return !site || site.recordCid === DELETED_SITE_RECORD_CID || site.recordCid !== cid || !site.coldSynced
 	})
 
-async function listSiteRecords(did: string, session: OAuthSession): Promise<SiteRecordRef[]> {
-	const agent = new Agent((url, init) => session.fetchHandler(url, init))
+/** One page of `com.atproto.repo.listRecords` for place.wisp.fs, however it was fetched. */
+export interface SiteRecordPage {
+	records: ReadonlyArray<{ uri: string; cid: string }>
+	cursor?: string
+}
+
+/** Fetches the page after `cursor` (the first page without one). */
+export type SiteRecordPageFetcher = (did: string, cursor: string | undefined, limit: number) => Promise<SiteRecordPage>
+
+const RECORD_KEY = /^[A-Za-z0-9._:~-]{1,512}$/
+
+/** The rkey of `did`'s own place.wisp.fs record at `uri`; null for anything else a PDS might list. */
+const siteRecordKey = (did: string, uri: string): string | null => {
+	const prefix = `at://${did}/place.wisp.fs/`
+	if (!uri.startsWith(prefix)) return null
+	const rkey = uri.slice(prefix.length)
+	return RECORD_KEY.test(rkey) && rkey !== '.' && rkey !== '..' ? rkey : null
+}
+
+/** Every place.wisp.fs record of `did`, page by page, bounded by MAX_PAGES. */
+export const listSiteRecords = async (did: string, fetchPage: SiteRecordPageFetcher): Promise<SiteRecordRef[]> => {
 	const records: SiteRecordRef[] = []
 	let cursor: string | undefined
 	for (let page = 0; page < MAX_PAGES; page++) {
 		// Pages depend on the previous cursor, so they are fetched in order.
-		const { data } = await agent.com.atproto.repo.listRecords({
-			repo: did,
-			collection: 'place.wisp.fs',
-			limit: PAGE_SIZE,
-			cursor,
-		})
+		const data = await fetchPage(did, cursor, PAGE_SIZE)
 		for (const record of data.records) {
-			const rkey = record.uri.split('/').pop()
+			const rkey = siteRecordKey(did, record.uri)
 			if (rkey) records.push({ rkey, cid: record.cid })
 		}
 		cursor = data.cursor
@@ -62,6 +76,15 @@ async function listSiteRecords(did: string, session: OAuthSession): Promise<Site
 	}
 	return records
 }
+
+/** Pages listed through the user's OAuth session, as the cookie dashboard does. */
+export const oauthSiteRecordPages =
+	(session: OAuthSession): SiteRecordPageFetcher =>
+	async (did, cursor, limit) => {
+		const agent = new Agent((url, init) => session.fetchHandler(url, init))
+		const { data } = await agent.com.atproto.repo.listRecords({ repo: did, collection: 'place.wisp.fs', limit, cursor })
+		return data
+	}
 
 export interface BackfillResult {
 	/** place.wisp.fs records found on the PDS. */
@@ -103,8 +126,8 @@ export const createPdsBackfill = ({ db, connectRedis }: PdsBackfillDeps) => {
 	 * firehose service's revalidation worker then downloads the files and fills in
 	 * the row, as it does for every other site.
 	 */
-	const backfillSitesFromPds = async (did: string, session: OAuthSession): Promise<BackfillResult> => {
-		const [records, cached] = await Promise.all([listSiteRecords(did, session), cachedSites(did)])
+	const backfillSites = async (did: string, fetchPage: SiteRecordPageFetcher): Promise<BackfillResult> => {
+		const [records, cached] = await Promise.all([listSiteRecords(did, fetchPage), cachedSites(did)])
 		const pending = sitesToBackfill(records, cached)
 		if (pending.length === 0) return { found: records.length, queued: 0 }
 		await seedSiteCache(
@@ -138,7 +161,16 @@ export const createPdsBackfill = ({ db, connectRedis }: PdsBackfillDeps) => {
 		return { found: records.length, queued }
 	}
 
-	return backfillSitesFromPds
+	return backfillSites
 }
 
-export type BackfillSitesFromPds = ReturnType<typeof createPdsBackfill>
+/** The backfill over any record lister: the user's OAuth session, or their public repo. */
+export type BackfillSites = ReturnType<typeof createPdsBackfill>
+
+/** The cookie dashboard's backfill, listing through the user's OAuth session. */
+export type BackfillSitesFromPds = (did: string, session: OAuthSession) => Promise<BackfillResult>
+
+export const backfillThroughSession =
+	(backfill: BackfillSites): BackfillSitesFromPds =>
+	(did, session) =>
+		backfill(did, oauthSiteRecordPages(session))

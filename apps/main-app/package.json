@@ -12,11 +12,10 @@
     "screenshot": "bun run scripts/screenshot-sites.ts"
   },
   "dependencies": {
-    "@atcute/crypto": "^2.4.2",
-    "@atcute/identity": "^1.1.5",
-    "@atcute/identity-resolver": "^1.2.3",
-    "@atcute/oauth-crypto": "^0.1.0",
-    "@atcute/xrpc-server": "^0.1.12",
+    "@atcute/crypto": "^2.4.4",
+    "@atcute/identity": "^2.0.2",
+    "@atcute/identity-resolver": "^2.0.3",
+    "@atcute/xrpc-server": "^2.1.0",
     "@atproto-labs/did-resolver": "^0.2.6",
     "@atproto/api": "^0.20.28",
     "@atproto/common-web": "^0.4.21",

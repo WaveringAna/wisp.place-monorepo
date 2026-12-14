@@ -232,6 +232,14 @@ const requireLiveOwnedSite = async (siteId: string, ownerDid: string): Promise<P
 
 export const listOwnedPrivateSites = (ownerDid: string) => listPrivateSitesByOwner(ownerDid)
 
+/** A short-lived, single-use link that signs the owner in to an owned, live private site. */
+export const openOwnedPrivateSite = async (siteId: string, ownerDid: string): Promise<string> => {
+	const site = await requireLiveOwnedSite(siteId, ownerDid)
+	const handoff = await createOwnerHandoff(site.siteId, ownerDid)
+	if (!handoff) throw new PrivateSiteError('private site not found', 'notFound')
+	return privateGrantUrlFor(privateSiteUrl(site.siteId), handoff)
+}
+
 export const deleteOwnedPrivateSite = async (siteId: string, ownerDid: string): Promise<void> => {
 	if (!isValidSiteId(siteId)) {
 		throw new PrivateSiteError('private site not found', 'notFound')

@@ -390,10 +390,18 @@ export const createPrivateSitesRepository = (db: PrivateSitesSql) => {
 		return deleting[0] ? { site: mapSite(deleting[0]), claimed: false } : null
 	}
 
-	/** Final deletion is intentionally impossible until a row is hidden first. */
+	/**
+	 * Final deletion is intentionally impossible until a row is hidden first. Any
+	 * offer to transfer the site goes with it (a hidden site can no longer be accepted).
+	 */
 	const finalizePrivateSiteDeletion = async (siteId: string): Promise<boolean> => {
 		const rows = await db`
-			DELETE FROM private_sites WHERE site_id = ${siteId} AND state = 'deleting' RETURNING site_id
+			WITH deleted AS (
+				DELETE FROM private_sites WHERE site_id = ${siteId} AND state = 'deleting' RETURNING site_id
+			), dropped AS (
+				DELETE FROM transfers WHERE kind = 'privateSite' AND subject IN (SELECT site_id FROM deleted)
+			)
+			SELECT site_id FROM deleted
 		`
 		return rows.length > 0
 	}

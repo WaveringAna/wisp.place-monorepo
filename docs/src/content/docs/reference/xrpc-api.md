@@ -3,9 +3,40 @@ title: XRPC API
 description: AT Protocol XRPC endpoints served by the main app
 ---
 
-The main app serves AT Protocol XRPC endpoints at `/xrpc/{nsid}`. All authenticated endpoints require a service JWT in the `Authorization: Bearer <token>` header, scoped to the called NSID (`lxm` claim).
+The main app serves AT Protocol XRPC endpoints at `/xrpc/{nsid}`. These methods are the API
+for everything wisp.place holds itself rather than in your repo: domains, site addresses,
+private sites, signing secrets, webhook delivery history and transfers. The browser dashboard
+and `wispctl` both use them; neither uses the cookie-authenticated `/api/*` routes.
 
-Each endpoint also accepts kebab-case and lowercase NSID aliases (e.g. `place.wisp.v2.domain.add-site`, `place.wisp.v2.domain.addsite`).
+## Calling the API
+
+Methods marked 🔒 need a service JWT for the caller's account in `Authorization: Bearer <token>`.
+The caller is the account that signed it (`iss`), and every 🔒 method acts only on that
+account's own domains, sites and secrets. There are two ways to get one:
+
+- Send the call to your PDS with the header `atproto-proxy: did:web:wisp.place#wisp_xrpc`. The
+  PDS mints the token and forwards the call. This is what the dashboard and `wispctl` do.
+- Mint a token with `com.atproto.server.getServiceAuth` and call `https://wisp.place/xrpc/{nsid}`
+  directly.
+
+The token must name the called method in `lxm`. Its `aud` must be the service DID
+(`did:web:wisp.place`) or the DID with a service id the DID document publishes
+(`did:web:wisp.place#wisp_xrpc`). It may live for at most 300 seconds. A self-hosted
+instance uses its own `SERVICE_DID` and `SERVICE_IDS`.
+
+Every method answers errors as `{ "error": "<Name>", "message": "<text>" }`. Besides the errors
+listed for each method:
+
+- A missing, expired, malformed or wrongly addressed token is `401 AuthenticationRequired`, with
+  a `WWW-Authenticate: Bearer` header.
+- Params or input that do not match the method's lexicon are `400 InvalidRequest`.
+- The wrong HTTP method is `405 InvalidRequest`, with an `Allow` header. Queries take `GET` or
+  `HEAD`; procedures take `POST`.
+- A method the server does not serve is `404`, and its credentials are not checked.
+
+A few older methods also answer at legacy spellings, such as `place.wisp.v2.domain.add-site` and
+`place.wisp.v2.domain.addsite` for `place.wisp.v2.domain.addSite`. New clients should use the
+canonical NSIDs; methods added since have no aliases.
 
 ---
 
@@ -13,7 +44,8 @@ Each endpoint also accepts kebab-case and lowercase NSID aliases (e.g. `place.wi
 
 ### `place.wisp.v2.domain.getStatus` — query
 
-Returns the registration status of any domain. Auth is optional — if authenticated, also returns ownership info for domains you own.
+Returns the registration status of any domain. Anyone may call it. A token is optional; with
+one, a domain another account holds is reported as `alreadyClaimed`.
 
 **Params:**
 
@@ -23,21 +55,28 @@ Returns the registration status of any domain. Auth is optional — if authentic
 
 **Response:**
 
-| Field | Type |
-|---|---|
-| `domain` | `string` |
-| `status` | `"unclaimed" \| "pendingVerification" \| "verified" \| "alreadyClaimed"` |
-| `kind` | `"wisp" \| "custom"` |
-| `verified` | `boolean` |
-| `siteRkey` | `string` |
-| `lastCheckedAt` | `string` (datetime) |
-| `lastError` | `string` |
+| Field | Type | Notes |
+|---|---|---|
+| `domain` | `string` | |
+| `status` | `"unclaimed" \| "pendingVerification" \| "verified" \| "alreadyClaimed"` | `alreadyClaimed` only for a caller with a token, for a wisp subdomain or verified custom domain held by another account |
+| `kind` | `"wisp" \| "custom"` | Absent when `unclaimed` |
+| `verified` | `boolean` | Absent when `unclaimed` |
+| `siteRkey` | `string` | The site the domain is mapped to, if any |
+| `lastCheckedAt` | `string` (datetime) | Custom domains: when DNS was last checked |
+
+**Errors:** `InvalidDomain`
 
 ---
 
 ### `place.wisp.v2.domain.getList` — query 🔒
 
 Returns all domains (wisp subdomains and custom domains) owned by the authenticated DID.
+
+**Params:**
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `fresh` | `boolean` | | Read the primary database instead of a replica, to see a change you just made |
 
 **Response:**
 
@@ -58,7 +97,12 @@ Returns all domains (wisp subdomains and custom domains) owned by the authentica
       "kind": "custom",
       "status": "pendingVerification",
       "verified": false,
-      "lastCheckedAt": "2024-01-15T10:30:00.000Z"
+      "lastCheckedAt": "2024-01-15T10:30:00.000Z",
+      "createdAt": "2024-01-14T08:00:00.000Z",
+      "challengeId": "3f2a9c1e7b6d4a05",
+      "txtName": "_wisp.example.com",
+      "txtValue": "did:plc:...",
+      "cnameTarget": "3f2a9c1e7b6d4a05.dns.wisp.place"
     }
   ]
 }
@@ -67,6 +111,9 @@ Returns all domains (wisp subdomains and custom domains) owned by the authentica
 Wisp subdomains also carry `sitesHost`, the host their site addresses are under (a site answers at
 `<siteRkey>--<label>.<sitesHost>`), and `sitesDefault`, true for the one claim the caller's sites live
 under unless they chose another (see `setDefault`).
+Custom domains carry the same DNS instructions `domain.claim` returned (`challengeId`, `txtName`,
+`txtValue`, `cnameTarget`), when they were claimed (`createdAt`), and `warning`, the warning the
+last DNS check stored, such as extra TXT records.
 
 **Errors:** `AuthenticationRequired`
 
@@ -96,14 +143,16 @@ Without an explicit default, the oldest claim is the default.
 
 ### `place.wisp.v2.domain.claimSubdomain` — procedure 🔒
 
-Claims a `*.wisp.place` subdomain for the authenticated DID. Max 3 wisp subdomains per DID.
+Claims a `*.wisp.place` subdomain for the authenticated DID. An account holds at most 3 unless
+it is a supporter; `account.getStatus` reports the limit. Claiming a subdomain you already hold
+succeeds again and, with `siteRkey`, maps it.
 
 **Input:**
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `handle` | `string` | ✅ | Subdomain label only, e.g. `alice` (3–63 chars, `a-z0-9-`) |
-| `siteRkey` | `string` | | Map a site immediately after claim |
+| `siteRkey` | `string` | | Map a site immediately after claim. The host waits briefly for a site deployed moments ago |
 
 **Response:**
 
@@ -111,16 +160,20 @@ Claims a `*.wisp.place` subdomain for the authenticated DID. Max 3 wisp subdomai
 |---|---|
 | `domain` | `string` |
 | `kind` | `"wisp"` |
-| `status` | `"verified" \| "alreadyClaimed"` |
+| `status` | `"verified"` |
 | `siteRkey` | `string` |
 
-**Errors:** `AuthenticationRequired`, `InvalidDomain`, `AlreadyClaimed`, `DomainLimitReached`, `RateLimitExceeded`
+**Errors:** `AuthenticationRequired`, `InvalidDomain`, `AlreadyClaimed`, `DomainLimitReached`,
+`SiteNotReady` (503: the host has not seen the site named by `siteRkey` yet; retry)
 
 ---
 
 ### `place.wisp.v2.domain.claim` — procedure 🔒
 
-Claims a custom domain for the authenticated DID. Returns DNS challenge details for ownership verification.
+Claims a custom domain for the authenticated DID and returns the DNS records that prove
+ownership. The domain serves nothing until `domain.verify` finds the TXT record. A domain another
+account has verified cannot be claimed; another account's unverified claim is replaced. Claiming a domain you already hold returns its
+instructions again and, with `siteRkey`, maps it.
 
 **Input:**
 
@@ -142,7 +195,39 @@ Claims a custom domain for the authenticated DID. Returns DNS challenge details 
 | `cnameTarget` | `string` | Advisory CNAME target |
 | `siteRkey` | `string` | |
 
-**Errors:** `AuthenticationRequired`, `InvalidDomain`, `AlreadyClaimed`, `DomainLimitReached`, `RateLimitExceeded`
+**Errors:** `AuthenticationRequired`, `InvalidDomain` (also for a wisp subdomain, which
+`claimSubdomain` claims), `AlreadyClaimed`
+
+---
+
+### `place.wisp.v2.domain.verify` — procedure 🔒
+
+Checks DNS for one of the caller's custom domains now and records the result. The TXT record at
+`_wisp.<domain>` must hold the caller's DID; the CNAME is advisory and is only reported, since
+some DNS providers flatten it. The host also rechecks pending domains on its own.
+
+**Input:**
+
+| Field | Type | Required |
+|---|---|---|
+| `domain` | `string` | ✅ |
+
+**Response:**
+
+| Field | Type | Notes |
+|---|---|---|
+| `domain` | `string` | |
+| `kind` | `"custom"` | |
+| `status` | `"pendingVerification" \| "verified"` | |
+| `verified` | `boolean` | |
+| `error` | `string` | Why the check failed, when it did |
+| `warning` | `string` | Set when verified but other TXT records are present at `_wisp.<domain>` |
+| `txtFound` | `string` | The TXT values found, comma-separated |
+| `cnameFound` | `string` | The CNAME found, when the TXT record matched |
+
+A failed check is an ordinary `200` answer with `verified: false`.
+
+**Errors:** `AuthenticationRequired`, `InvalidDomain`, `NotFound` (not a custom domain the caller holds)
 
 ---
 
@@ -171,11 +256,34 @@ Maps a site to a domain you own.
 
 ---
 
+### `place.wisp.v2.domain.removeSite` — procedure 🔒
+
+Unmaps a domain you own from its site. The domain stays claimed and serves nothing until it is
+mapped again.
+
+**Input:**
+
+| Field | Type | Required |
+|---|---|---|
+| `domain` | `string` | ✅ |
+
+**Response:**
+
+```json
+{ "domain": "alice.wisp.place", "kind": "wisp", "status": "verified", "mapped": false }
+```
+
+**Errors:** `AuthenticationRequired`, `InvalidDomain`, `NotFound`
+
+---
+
 ### `place.wisp.v2.domain.delete` — procedure 🔒
 
-Deletes a domain (wisp subdomain or custom domain) owned by the authenticated DID.
+Releases a domain (wisp subdomain or custom domain) owned by the authenticated DID. Any open
+transfer offer for it is dropped. Sites that answered at a released wisp subdomain fall back to
+the account's default subdomain.
 
-**Params:**
+**Input:**
 
 | Field | Type | Required |
 |---|---|---|
@@ -199,6 +307,12 @@ Returns all sites owned by the authenticated DID, with their mapped domains and,
 wisp subdomain, the `address` each site answers at. Without one, sites are served at
 `sites.wisp.place/<did>/<siteRkey>/` only and `address` is absent.
 
+**Params:**
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `fresh` | `boolean` | | Read the primary database instead of a replica, to see a deploy or delete you just made |
+
 **Response:**
 
 ```json
@@ -217,15 +331,38 @@ wisp subdomain, the `address` each site answers at. Without one, sites are serve
         "domain": "alice.wisp.place",
         "url": "https://my-site--alice.sites.wisp.place/",
         "pinned": false
-      }
+      },
+      "recordCid": "bafyrei..."
     }
   ]
 }
 ```
 
-`pinned` is false while the site follows the account's default subdomain.
+`pinned` is false while the site follows the account's default subdomain. `recordCid` is the CID of
+the `place.wisp.fs` record the host built the site from; compare it with the record you just wrote
+to tell when a deploy has landed. `needsAttention` is `true` when the host gave up fetching some of
+the site's files; it answers 503 for them until the site is deployed again.
 
 **Errors:** `AuthenticationRequired`
+
+---
+
+### `place.wisp.v2.site.sync` — procedure 🔒
+
+Asks the host to fetch every `place.wisp.fs` record in your repo that it is missing or holds at an
+older CID. The host lists the records through your PDS's public `com.atproto.repo.listRecords`, so
+it needs no session for you. No input. One call per account every 30 seconds.
+
+**Response:**
+
+```json
+{ "found": 3, "queued": 1 }
+```
+
+`found` counts the records on your PDS, `queued` the sites handed to the host to fetch.
+
+**Errors:** `AuthenticationRequired`, `RateLimitExceeded`, `UpstreamFailure` (your PDS could not be
+resolved or did not answer)
 
 ---
 
@@ -263,7 +400,7 @@ cached yet, so this can follow a deploy straight away.
 
 ### `place.wisp.v2.site.getDomains` — query
 
-Returns all domains mapped to a specific site. Public — no auth required.
+Returns all domains mapped to a specific site. Anyone may call it; no token is needed.
 
 **Params:**
 
@@ -307,6 +444,36 @@ Deletes a site and detaches all mapped domains.
 ```
 
 **Errors:** `AuthenticationRequired`, `InvalidRequest`, `NotFound`
+
+---
+
+## Account
+
+### `place.wisp.v2.account.getStatus` — query 🔒
+
+Returns whether the account is a supporter and the limits that apply to it, so a client does not
+have to hardcode them.
+
+**Response:**
+
+```json
+{
+  "did": "did:plc:...",
+  "supporter": false,
+  "limits": {
+    "siteBytes": 314572800,
+    "fileBytes": 209715200,
+    "fileCount": 1000,
+    "privateSiteBytes": 104857600,
+    "privateSiteFileCount": 500,
+    "wispSubdomains": 3
+  }
+}
+```
+
+`wispSubdomains` is absent when the account may hold any number of wisp subdomains.
+
+**Errors:** `AuthenticationRequired`
 
 ---
 
@@ -363,16 +530,39 @@ Lists private sites owned by the authenticated DID.
       "expiresAt": "2026-08-22T12:00:00.000Z",
       "createdAt": "2026-08-15T12:00:00.000Z",
       "shareCount": 1,
-      "expired": false
+      "expired": false,
+      "url": "https://3mabc....priv.wisp.place/"
     }
   ]
 }
 ```
 
 `expiresAt` is omitted when the site does not expire. `shareCount` includes only active
-shares.
+shares. Opening `url` needs an owner session; `privateSite.open` returns a link that starts one.
 
 **Errors:** `AuthenticationRequired`
+
+---
+
+### `place.wisp.v2.privateSite.open` — procedure 🔒
+
+Returns a short-lived, single-use link that signs the owner in to an owned private site.
+
+**Input:**
+
+| Field | Type | Required |
+|---|---|---|
+| `siteId` | `string` (record-key) | ✅ |
+
+**Response:**
+
+```json
+{ "url": "https://3mabc....priv.wisp.place/..." }
+```
+
+Open it promptly: it expires within minutes and works once.
+
+**Errors:** `AuthenticationRequired`, `NotFound`
 
 ---
 
@@ -458,7 +648,7 @@ Lists share links for an owned private site. Share credentials are never returne
 ```
 
 `status` is `active`, `expired`, or `revoked`. `tokenPrefix` is for identification only
-and does not grant access.
+and does not grant access. `audienceDid` is present for account-restricted links.
 
 **Errors:** `AuthenticationRequired`, `NotFound`
 
@@ -574,3 +764,158 @@ Deletes a signing secret. Any webhooks referencing this `secretId` will stop bei
 **Response:** `{}`
 
 **Errors:** `AuthenticationRequired`, `InvalidRequest`, `NotFound`
+
+---
+
+## Webhook Deliveries
+
+### `place.wisp.v2.webhook.listDeliveries` — query 🔒
+
+Lists the most recent deliveries your `place.wisp.v2.wh` webhooks made, newest first.
+
+**Params:**
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `limit` | `integer` | | 1–100, default 100 |
+
+**Response:**
+
+```json
+{
+  "deliveries": [
+    {
+      "rkey": "3mwh...",
+      "url": "https://hooks.example/wisp",
+      "eventKind": "create",
+      "eventDid": "did:plc:...",
+      "eventCollection": "place.wisp.fs",
+      "eventRkey": "my-site",
+      "cid": "bafyrei...",
+      "status": "delivered",
+      "deliveredAt": "2026-08-15T12:00:00.000Z"
+    }
+  ]
+}
+```
+
+`rkey` names the webhook record that made the delivery. `cid` is absent for deletes.
+
+**Errors:** `AuthenticationRequired`
+
+---
+
+## Transfers
+
+Hands a domain (wisp subdomain or custom domain) or a private site to another account. These are
+the things wisp.place holds itself rather than in your repo. The sender offers, the recipient
+accepts, and the subject changes owner at once. One offer per subject: a new offer replaces the
+old one. Offers expire after seven days, and releasing a domain or deleting a private site drops
+its offer.
+
+A subject is one of:
+
+| `$type` | Field |
+|---|---|
+| `place.wisp.v2.transfer.defs#domainSubject` | `domain` |
+| `place.wisp.v2.transfer.defs#privateSiteSubject` | `siteId` (record-key) |
+
+An offer is returned as:
+
+```json
+{
+  "subject": { "$type": "place.wisp.v2.transfer.defs#domainSubject", "domain": "alice.wisp.place" },
+  "sender": "did:plc:alice...",
+  "recipient": "did:plc:bob...",
+  "createdAt": "2026-08-15T12:00:00.000Z",
+  "expiresAt": "2026-08-22T12:00:00.000Z"
+}
+```
+
+What moves with each subject:
+
+- **Wisp subdomain.** It counts against the recipient's subdomain limit. It arrives unmapped (or
+  mapped to `siteRkey`) and not as the recipient's default, so none of the recipient's sites move.
+  The sender's sites that answered at it fall back to the sender's default subdomain.
+- **Custom domain.** It moves only when its `_wisp.<domain>` TXT record already names the
+  recipient's DID. The record may name both accounts while the move happens; remove the sender's
+  value afterwards. The domain keeps its CNAME target.
+- **Private site.** Share links keep working. Links and sessions the sender opened as owner stop
+  working.
+
+### `place.wisp.v2.transfer.offer` — procedure 🔒
+
+**Input:**
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `subject` | subject | ✅ | Something you hold |
+| `recipient` | `string` (DID) | ✅ | Not yourself |
+
+**Response:** the offer.
+
+**Errors:** `AuthenticationRequired`, `InvalidRequest`, `NotFound`
+
+---
+
+### `place.wisp.v2.transfer.accept` — procedure 🔒
+
+Accepts a live offer made to you.
+
+**Input:**
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `subject` | subject | ✅ | |
+| `siteRkey` | `string` (record-key) | | Domains only: map the domain to this site of yours on arrival |
+
+**Response:**
+
+```json
+{
+  "subject": { "$type": "place.wisp.v2.transfer.defs#domainSubject", "domain": "alice.wisp.place" },
+  "sender": "did:plc:alice...",
+  "siteRkey": "my-site"
+}
+```
+
+**Errors:** `AuthenticationRequired`, `InvalidRequest`, `NotFound` (no live offer, or the sender no
+longer holds the subject), `DomainLimitReached`, `SiteNotReady`, `OwnershipNotProven` (the message
+names the TXT record to add)
+
+---
+
+### `place.wisp.v2.transfer.cancel` — procedure 🔒
+
+Withdraws an offer you made, or declines one made to you.
+
+**Input:**
+
+| Field | Type | Required |
+|---|---|---|
+| `subject` | subject | ✅ |
+
+**Response:**
+
+```json
+{ "subject": { "$type": "place.wisp.v2.transfer.defs#privateSiteSubject", "siteId": "3mabc..." }, "cancelled": true }
+```
+
+**Errors:** `AuthenticationRequired`, `NotFound`
+
+---
+
+### `place.wisp.v2.transfer.list` — query 🔒
+
+Lists live offers made to you (`incoming`) and by you (`outgoing`). Offers whose sender no longer
+holds the subject are left out.
+
+**Response:**
+
+```json
+{ "incoming": [], "outgoing": [] }
+```
+
+Both are lists of offers.
+
+**Errors:** `AuthenticationRequired`

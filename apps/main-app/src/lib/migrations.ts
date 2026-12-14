@@ -770,6 +770,27 @@ export const runDatabaseMigrations = async (primaryDb: SQL): Promise<void> => {
 			await db`CREATE INDEX IF NOT EXISTS idx_site_addresses_domain ON site_addresses(domain)`
 		})
 
+		// Offers to hand a domain or private site to another account. One live offer
+		// per subject; expired rows are ignored by every read and removed lazily, and
+		// releasing a domain or deleting a private site drops its offer. The subject is
+		// a domain name (wisp or custom) or a private site id.
+		await runMigration('create transfers', async () => {
+			await db`
+				CREATE TABLE IF NOT EXISTS transfers (
+					kind TEXT NOT NULL CONSTRAINT transfers_kind_check CHECK (kind IN ('domain', 'privateSite')),
+					subject TEXT NOT NULL,
+					sender_did TEXT NOT NULL,
+					recipient_did TEXT NOT NULL,
+					created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+					expires_at TIMESTAMPTZ NOT NULL,
+					PRIMARY KEY (kind, subject),
+					CONSTRAINT transfers_distinct_parties_check CHECK (sender_did <> recipient_did)
+				)
+			`
+			await db`CREATE INDEX IF NOT EXISTS idx_transfers_sender ON transfers(sender_did)`
+			await db`CREATE INDEX IF NOT EXISTS idx_transfers_recipient ON transfers(recipient_did)`
+		})
+
 		// Seed initial supporter DID
 		await runMigration('seed initial supporter', async () => {
 			await db`

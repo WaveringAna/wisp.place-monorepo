@@ -7,12 +7,14 @@ import {
 } from '@wispplace/atproto-utils'
 import { BASE_HOST } from '@wispplace/constants'
 import {
+	PlaceWispV2AccountGetStatus,
 	PlaceWispV2DomainAddSite,
 	PlaceWispV2DomainClaim,
 	PlaceWispV2DomainClaimSubdomain,
 	PlaceWispV2DomainDelete,
 	PlaceWispV2DomainGetList,
 	PlaceWispV2DomainGetStatus,
+	PlaceWispV2DomainRemoveSite,
 	PlaceWispV2DomainSetDefault,
 	PlaceWispV2DomainVerify,
 	PlaceWispV2SecretCreate,
@@ -23,47 +25,32 @@ import {
 	PlaceWispV2SiteGetDomains,
 	PlaceWispV2SiteGetList,
 	PlaceWispV2SiteSetAddress,
+	PlaceWispV2SiteSync,
+	PlaceWispV2WebhookListDeliveries,
 } from '@wispplace/lexicons/atcute'
 import { createLogger } from '@wispplace/observability'
 import { Elysia } from 'elysia'
-import { publishAddressesCacheInvalidation, publishDomainCacheInvalidation } from '../lib/cache-invalidation'
-import {
-	claimCustomDomain,
-	claimDomain,
-	createWebhookSecret,
-	deleteCustomDomain,
-	deleteWebhookSecret,
-	deleteWispDomain,
-	eventualRead,
-	getCustomDomainInfo,
-	getDomainsBySite,
-	getSitesByDid,
-	isDomainRegistered,
-	listWebhookSecrets,
-	rotateWebhookSecret,
-	updateCustomDomainRkey,
-	updateCustomDomainVerification,
-	updateWispDomainSite,
-	waitForSiteCache,
-} from '../lib/db'
+import { accountLimits } from '../lib/account-limits'
+import { publishDomainCacheInvalidation } from '../lib/cache-invalidation'
+import type * as database from '../lib/db'
 import { verifyCustomDomain } from '../lib/dns-verify'
 import { extractWispHandle, isValidHandle, normalizeDomain, toDomain, validateCustomDomain } from '../lib/domain-utils'
-import { type SiteAddress, SiteAddressError } from '../lib/site-addresses'
-import { siteAddresses } from './live'
-import { createXrpcServiceJwtVerifier } from './xrpc-auth'
-import { registerPrivateSiteMethods } from './xrpc-private-site'
+import type { BackfillResult } from '../lib/pds-backfill'
+import { PublicRepoUnavailableError } from '../lib/public-site-records'
+import { type SiteAddress, SiteAddressError, type SiteAddresses } from '../lib/site-addresses'
+import { flagSitesNeedingAttention, type SiteFenceReader } from '../lib/site-attention'
+import type { AcceptedTransfer, Transfers } from '../lib/transfers'
+import { createTtlMemoryStore } from '../lib/ttl-memory-store'
+import { type Lxm, resolveXrpcCaller, type XrpcCaller, type XrpcServiceJwtVerifier } from './xrpc-auth'
+import { lexiconDid, lexiconNsid, lexiconUri } from './xrpc-formats'
+import { type PrivateSiteMethodDeps, registerPrivateSiteMethods } from './xrpc-private-site'
+import { registerTransferMethods } from './xrpc-transfers'
 
 const logger = createLogger('main-app')
 const isLocalDev = Bun.env.LOCAL_DEV === 'true'
 
-interface XrpcAuthContext {
-	did: string
-}
-
-const DEFAULT_SERVICE_DID = isLocalDev ? 'did:web:localhost' : 'did:web:wisp.place'
-const SERVICE_DID = Bun.env.SERVICE_DID ?? DEFAULT_SERVICE_DID
-const serviceJwtVerifier = createXrpcServiceJwtVerifier(SERVICE_DID as any)
-
+// Legacy spellings, rewritten to the canonical NSID before the router sees the
+// request; the router itself only knows canonical NSIDs.
 const NSID_ALIASES: Record<string, string> = {
 	'place.wisp.v2.domain.add-site': 'place.wisp.v2.domain.addSite',
 	'place.wisp.v2.domain.addsite': 'place.wisp.v2.domain.addSite',
@@ -85,31 +72,6 @@ const NSID_ALIASES: Record<string, string> = {
 	'place.wisp.v2.domain.set-default': 'place.wisp.v2.domain.setDefault',
 	'place.wisp.v2.domain.setdefault': 'place.wisp.v2.domain.setDefault',
 }
-
-const XRPC_NSIDS = {
-	addSite: 'place.wisp.v2.domain.addSite',
-	getStatus: 'place.wisp.v2.domain.getStatus',
-	getList: 'place.wisp.v2.domain.getList',
-	siteGetDomains: 'place.wisp.v2.site.getDomains',
-	siteGetList: 'place.wisp.v2.site.getList',
-	siteSetAddress: 'place.wisp.v2.site.setAddress',
-	setDefault: 'place.wisp.v2.domain.setDefault',
-	claimSubdomain: 'place.wisp.v2.domain.claimSubdomain',
-	claim: 'place.wisp.v2.domain.claim',
-	delete: 'place.wisp.v2.domain.delete',
-	verify: 'place.wisp.v2.domain.verify',
-	deleteSite: 'place.wisp.v2.site.delete',
-	secretCreate: 'place.wisp.v2.secret.create',
-	secretList: 'place.wisp.v2.secret.list',
-	secretDelete: 'place.wisp.v2.secret.delete',
-	secretRotate: 'place.wisp.v2.secret.rotate',
-	privateSiteCreate: 'place.wisp.v2.privateSite.create',
-	privateSiteList: 'place.wisp.v2.privateSite.list',
-	privateSiteDelete: 'place.wisp.v2.privateSite.delete',
-	privateSiteCreateShare: 'place.wisp.v2.privateSite.createShare',
-	privateSiteListShares: 'place.wisp.v2.privateSite.listShares',
-	privateSiteRevokeShare: 'place.wisp.v2.privateSite.revokeShare',
-} as const
 
 const toIsoFromEpoch = (epoch: unknown): string | undefined => {
 	let numeric: number | undefined
@@ -140,7 +102,7 @@ const mapSiteDomains = (
 		domain: string
 		verified?: boolean
 	}>,
-): PlaceWispV2SiteGetDomains.SiteDomain[] => {
+): Omit<PlaceWispV2SiteGetDomains.SiteDomain, '$type'>[] => {
 	return mappedDomains
 		.map((entry) => {
 			const verified = entry.type === 'wisp' || Boolean(entry.verified)
@@ -154,10 +116,10 @@ const mapSiteDomains = (
 		.sort((a, b) => a.domain.localeCompare(b.domain))
 }
 
-type DidString = `did:${string}:${string}`
+type DidString = XrpcCaller['did']
 
 const siteAddressSummary = (siteRkey: string, address: SiteAddress | null) =>
-	address ? { siteRkey, domain: address.domain, url: address.url, pinned: address.pinned } : undefined
+	address ? { siteRkey, domain: address.domain, url: lexiconUri(address.url), pinned: address.pinned } : undefined
 
 /** A claim the caller cannot use, as the address methods report it. */
 const rethrowAddressError = (err: unknown): never => {
@@ -178,22 +140,22 @@ const buildCustomDnsInstructions = (domain: string, did: DidString, challengeId:
 }
 
 const authRequired = (): never => {
-	throw new XRPCError({ status: 401, error: 'AuthenticationRequired', description: 'authentication required' })
+	throw new XRPCError({ status: 401, error: 'AuthenticationRequired', message: 'authentication required' })
 }
 
-const invalidDomain = (description: string): never => {
+const invalidDomain = (message: string): never => {
 	throw new XRPCError({
 		status: 400,
 		error: 'InvalidDomain',
-		description,
+		message,
 	})
 }
 
-const alreadyClaimed = (description: string): never => {
+const alreadyClaimed = (message: string): never => {
 	throw new XRPCError({
 		status: 409,
 		error: 'AlreadyClaimed',
-		description,
+		message,
 	})
 }
 
@@ -201,7 +163,7 @@ const domainLimitReached = (): never => {
 	throw new XRPCError({
 		status: 400,
 		error: 'DomainLimitReached',
-		description: 'free tier users can claim up to 3 wisp subdomains',
+		message: 'free tier users can claim up to 3 wisp subdomains',
 	})
 }
 
@@ -209,31 +171,31 @@ const siteNotReady = (): never => {
 	throw new XRPCError({
 		status: 503,
 		error: 'SiteNotReady',
-		description: 'the site is still being processed; try again in a moment',
+		message: 'the site is still being processed; try again in a moment',
 	})
 }
 
-const notFound = (description = 'domain not found'): never => {
+const notFound = (message = 'domain not found'): never => {
 	throw new XRPCError({
 		status: 404,
 		error: 'NotFound',
-		description,
+		message,
 	})
 }
 
-const invalidRequest = (description: string): never => {
+const invalidRequest = (message: string): never => {
 	throw new XRPCError({
 		status: 400,
 		error: 'InvalidRequest',
-		description,
+		message,
 	})
 }
 
-const alreadyExists = (description: string): never => {
+const alreadyExists = (message: string): never => {
 	throw new XRPCError({
 		status: 409,
 		error: 'AlreadyExists',
-		description,
+		message,
 	})
 }
 
@@ -241,48 +203,12 @@ const webhookSecretEncryptionUnavailable = (): never => {
 	throw new XRPCError({
 		status: 503,
 		error: 'WebhookSecretEncryptionUnavailable',
-		description: WEBHOOK_SECRET_ENCRYPTION_ERROR,
+		message: WEBHOOK_SECRET_ENCRYPTION_ERROR,
 	})
 }
 
 const isWebhookSecretEncryptionUnavailable = (error: unknown): boolean =>
 	error instanceof Error && error.message === WEBHOOK_SECRET_ENCRYPTION_ERROR
-
-const requireAuthenticated = (auth: XrpcAuthContext | undefined): XrpcAuthContext => {
-	if (!auth) {
-		authRequired()
-	}
-
-	return auth!
-}
-
-const authRequiredWith = (description: string): never => {
-	throw new XRPCError({ status: 401, error: 'AuthenticationRequired', description })
-}
-
-const resolveServiceAuth = async (request: Request, nsid: string): Promise<XrpcAuthContext | undefined> => {
-	const authorization = request.headers.get('authorization')
-	if (!authorization) {
-		return undefined
-	}
-
-	if (!authorization.startsWith('Bearer ')) {
-		authRequiredWith('missing or invalid authorization header')
-	}
-
-	const jwt = authorization.slice('Bearer '.length).trim()
-	if (!jwt) {
-		authRequiredWith('missing service authorization token')
-	}
-
-	const result = await serviceJwtVerifier.verify(jwt, { lxm: nsid as any })
-	if (!result.ok) {
-		authRequiredWith(result.error.description)
-		throw new Error('unreachable')
-	}
-
-	return { did: result.value.issuer }
-}
 
 const serializeBodyForForwarding = (body: unknown): string | undefined => {
 	if (body === undefined || body === null) {
@@ -329,7 +255,8 @@ const prepareXrpcRequest = async (request: Request, parsedBody: unknown): Promis
 	return new Request(request.url, {
 		method: request.method,
 		headers,
-		body: bodyText,
+		// An empty body is no body: a procedure without input refuses any body at all.
+		body: bodyText === '' ? undefined : bodyText,
 	})
 }
 
@@ -352,519 +279,525 @@ const normalizeNsidPath = (request: Request): { request: Request; rawNsid: strin
 	}
 }
 
-const withNsid = <T extends { nsid: string }>(schema: T, nsid: string): T => {
-	if (schema.nsid === nsid) {
-		return schema
-	}
-
-	return { ...schema, nsid } as T
+/**
+ * The database, address service and service-JWT verifier the XRPC methods use.
+ * The production set is wired in ./live; tests pass their own.
+ */
+export type XrpcRouteDeps = Pick<
+	typeof database,
+	| 'claimCustomDomain'
+	| 'claimDomain'
+	| 'createWebhookSecret'
+	| 'deleteCustomDomain'
+	| 'deleteWebhookSecret'
+	| 'deleteWispDomain'
+	| 'getCustomDomainInfo'
+	| 'getDomainsBySite'
+	| 'getDomainsForDid'
+	| 'getSitesByDid'
+	| 'getSitesWithDomainsForDid'
+	| 'getWebhookEventHistory'
+	| 'isDomainRegistered'
+	| 'isSupporter'
+	| 'listWebhookSecrets'
+	| 'rotateWebhookSecret'
+	| 'updateCustomDomainRkey'
+	| 'updateCustomDomainVerification'
+	| 'updateWispDomainSite'
+	| 'waitForSiteCache'
+> & {
+	eventualRead: Pick<
+		typeof database.eventualRead,
+		'getDomainStatus' | 'getDomainsForDid' | 'getDomainsForSite' | 'getSitesWithDomainsForDid'
+	>
+	siteAddresses: Pick<
+		SiteAddresses,
+		'addressOf' | 'defaultClaim' | 'forgetSite' | 'read' | 'setDefaultClaim' | 'setSiteAddress' | 'sitesHost'
+	>
+	publishAddressesInvalidation: (did: string) => Promise<void>
+	verifier: XrpcServiceJwtVerifier
+	privateSites: PrivateSiteMethodDeps
+	transfers: Transfers
+	/** Queue the caller's sites from their public repo; see lib/public-site-records.ts. */
+	syncSitesFromPublicRepo: (did: string) => Promise<BackfillResult>
+	/** The Redis fences behind site.getList's needsAttention. */
+	connectSiteFenceReader: () => Promise<SiteFenceReader | null>
 }
 
-const addQueryWithAliases = (
-	router: XRPCRouter,
-	schema: { nsid: string },
-	aliases: readonly string[],
-	config: { handler: (ctx: any) => Promise<Response> | Response },
-) => {
-	const seen = new Set<string>()
-	for (const nsid of [schema.nsid, ...aliases]) {
-		if (seen.has(nsid)) {
-			continue
+/**
+ * How long a caller waits between site.sync calls. Each sync lists the caller's
+ * repo on their PDS through us, so a client loop must not turn us into its
+ * hammer; a dashboard syncing after sign-in or a deploy never notices. Per
+ * process, so a fleet of N instances admits at most N syncs per window.
+ */
+export const SITE_SYNC_COOLDOWN_MS = 30_000
+
+export const createXrpcRoutes = (deps: XrpcRouteDeps) => {
+	const {
+		claimCustomDomain,
+		claimDomain,
+		createWebhookSecret,
+		deleteCustomDomain,
+		deleteWebhookSecret,
+		deleteWispDomain,
+		connectSiteFenceReader,
+		eventualRead,
+		getCustomDomainInfo,
+		getDomainsBySite,
+		getDomainsForDid,
+		getSitesByDid,
+		getSitesWithDomainsForDid,
+		getWebhookEventHistory,
+		isDomainRegistered,
+		isSupporter,
+		listWebhookSecrets,
+		publishAddressesInvalidation,
+		rotateWebhookSecret,
+		siteAddresses,
+		syncSitesFromPublicRepo,
+		transfers,
+		updateCustomDomainRkey,
+		updateCustomDomainVerification,
+		updateWispDomainSite,
+		verifier,
+		waitForSiteCache,
+	} = deps
+
+	const claimWispSubdomain = async (did: DidString, input: { handle: string; siteRkey?: string }) => {
+		const handle = input.handle.trim().toLowerCase()
+		if (!isValidHandle(handle)) {
+			invalidDomain('invalid wisp subdomain handle')
 		}
-		seen.add(nsid)
-		router.addQuery(withNsid(schema as any, nsid), config as any)
-	}
-}
 
-const addProcedureWithAliases = (
-	router: XRPCRouter,
-	schema: { nsid: string },
-	aliases: readonly string[],
-	config: { handler: (ctx: any) => Promise<Response> | Response },
-) => {
-	const seen = new Set<string>()
-	for (const nsid of [schema.nsid, ...aliases]) {
-		if (seen.has(nsid)) {
-			continue
+		const domain = toDomain(handle)
+		const existing = await isDomainRegistered(domain)
+		if (existing.registered && existing.did !== did) {
+			alreadyClaimed('domain is already claimed')
 		}
-		seen.add(nsid)
-		router.addProcedure(withNsid(schema as any, nsid), config as any)
-	}
-}
 
-const claimWispSubdomain = async (did: DidString, input: { handle: string; siteRkey?: string }) => {
-	const handle = input.handle.trim().toLowerCase()
-	if (!isValidHandle(handle)) {
-		invalidDomain('invalid wisp subdomain handle')
-	}
-
-	const domain = toDomain(handle)
-	const existing = await isDomainRegistered(domain)
-	if (existing.registered && existing.did !== did) {
-		alreadyClaimed('domain is already claimed')
-	}
-
-	// A site deployed moments ago reaches the site cache through the firehose; the
-	// domain's site mapping references that cache, so wait for it before claiming.
-	if (input.siteRkey !== undefined && !(await waitForSiteCache(did, input.siteRkey))) {
-		siteNotReady()
-	}
-
-	if (existing.registered && existing.did === did) {
-		if (input.siteRkey !== undefined) {
-			await updateWispDomainSite(domain, input.siteRkey)
-			await publishDomainCacheInvalidation(domain, 'wisp')
+		// A site deployed moments ago reaches the site cache through the firehose; the
+		// domain's site mapping references that cache, so wait for it before claiming.
+		if (input.siteRkey !== undefined && !(await waitForSiteCache(did, input.siteRkey))) {
+			siteNotReady()
 		}
+
+		if (existing.registered && existing.did === did) {
+			if (input.siteRkey !== undefined) {
+				await updateWispDomainSite(domain, input.siteRkey, did)
+				await publishDomainCacheInvalidation(domain, 'wisp')
+			}
+
+			return json({
+				domain,
+				kind: 'wisp',
+				status: 'verified',
+				siteRkey: input.siteRkey ?? existing.rkey ?? undefined,
+			})
+		}
+
+		try {
+			await claimDomain(did, handle, input.siteRkey)
+		} catch (err) {
+			const message = err instanceof Error ? err.message : ''
+
+			if (message === 'domain_limit_reached') {
+				domainLimitReached()
+			}
+			if (message === 'invalid_handle') {
+				invalidDomain('invalid wisp subdomain handle')
+			}
+			if (message === 'site_not_ready') {
+				siteNotReady()
+			}
+
+			alreadyClaimed('domain is already claimed')
+		}
+
+		await publishDomainCacheInvalidation(domain, 'wisp')
+		await publishAddressesInvalidation(did)
 
 		return json({
 			domain,
 			kind: 'wisp',
 			status: 'verified',
-			siteRkey: input.siteRkey ?? existing.rkey ?? undefined,
+			siteRkey: input.siteRkey,
 		})
 	}
 
-	try {
-		await claimDomain(did, handle, input.siteRkey)
-	} catch (err) {
-		const message = err instanceof Error ? err.message : ''
-
-		if (message === 'domain_limit_reached') {
-			domainLimitReached()
-		}
-		if (message === 'invalid_handle') {
-			invalidDomain('invalid wisp subdomain handle')
-		}
-		if (message === 'site_not_ready') {
-			siteNotReady()
+	const claimCustomDomainForDid = async (did: DidString, input: { domain: string; siteRkey?: string }) => {
+		const domain = normalizeDomain(input.domain)
+		if (domain.length === 0) {
+			invalidDomain('domain is required')
 		}
 
-		alreadyClaimed('domain is already claimed')
-	}
-
-	await publishDomainCacheInvalidation(domain, 'wisp')
-	await publishAddressesCacheInvalidation(did)
-
-	return json({
-		domain,
-		kind: 'wisp',
-		status: 'verified',
-		siteRkey: input.siteRkey,
-	})
-}
-
-const claimCustomDomainForDid = async (did: DidString, input: { domain: string; siteRkey?: string }) => {
-	const domain = normalizeDomain(input.domain)
-	if (domain.length === 0) {
-		invalidDomain('domain is required')
-	}
-
-	if (extractWispHandle(domain) !== null) {
-		invalidDomain('wisp subdomains must be claimed via place.wisp.v2.domain.claimSubdomain')
-	}
-
-	const customError = validateCustomDomain(domain)
-	if (customError !== null) {
-		invalidDomain(customError)
-	}
-
-	const existing = await getCustomDomainInfo(domain)
-	if (existing?.verified && existing.did !== did) {
-		alreadyClaimed('domain is already claimed')
-	}
-
-	if (existing && existing.did === did) {
-		if (input.siteRkey !== undefined) {
-			await updateCustomDomainRkey(existing.id, input.siteRkey)
-			await publishDomainCacheInvalidation(domain, 'custom', existing.id)
+		if (extractWispHandle(domain) !== null) {
+			invalidDomain('wisp subdomains must be claimed via place.wisp.v2.domain.claimSubdomain')
 		}
 
-		const status = existing.verified ? 'verified' : 'pendingVerification'
+		const customError = validateCustomDomain(domain)
+		if (customError !== null) {
+			invalidDomain(customError)
+		}
+
+		const existing = await getCustomDomainInfo(domain)
+		if (existing?.verified && existing.did !== did) {
+			alreadyClaimed('domain is already claimed')
+		}
+
+		if (existing && existing.did === did) {
+			if (input.siteRkey !== undefined) {
+				await updateCustomDomainRkey(existing.id, input.siteRkey, did)
+				await publishDomainCacheInvalidation(domain, 'custom', existing.id)
+			}
+
+			const status = existing.verified ? 'verified' : 'pendingVerification'
+
+			return json({
+				domain,
+				kind: 'custom',
+				status,
+				siteRkey: input.siteRkey ?? existing.rkey ?? undefined,
+				...buildCustomDnsInstructions(domain, did, existing.id),
+			})
+		}
+
+		const challengeId = createHash('sha256').update(`${did}:${domain}`).digest('hex').substring(0, 16)
+
+		try {
+			await claimCustomDomain(did, domain, challengeId, input.siteRkey ?? null)
+		} catch {
+			alreadyClaimed('domain is already claimed')
+		}
+		await publishDomainCacheInvalidation(domain, 'custom', challengeId)
 
 		return json({
 			domain,
 			kind: 'custom',
-			status,
-			siteRkey: input.siteRkey ?? existing.rkey ?? undefined,
-			...buildCustomDnsInstructions(domain, did, existing.id),
+			status: 'pendingVerification',
+			siteRkey: input.siteRkey,
+			...buildCustomDnsInstructions(domain, did, challengeId),
 		})
 	}
 
-	const challengeId = createHash('sha256').update(`${did}:${domain}`).digest('hex').substring(0, 16)
+	const mapDomainToSiteForDid = async (did: DidString, input: { domain: string; siteRkey: string }) => {
+		const domain = normalizeDomain(input.domain)
+		if (domain.length === 0) {
+			invalidDomain('domain is required')
+		}
 
-	try {
-		await claimCustomDomain(did, domain, challengeId, input.siteRkey ?? null)
-	} catch {
-		alreadyClaimed('domain is already claimed')
-	}
-	await publishDomainCacheInvalidation(domain, 'custom', challengeId)
+		const siteRkey = input.siteRkey.trim()
+		if (siteRkey.length === 0) {
+			invalidRequest('siteRkey is required')
+		}
 
-	return json({
-		domain,
-		kind: 'custom',
-		status: 'pendingVerification',
-		siteRkey: input.siteRkey,
-		...buildCustomDnsInstructions(domain, did, challengeId),
-	})
-}
+		const sites = await getSitesByDid(did)
+		const ownsSite = sites.some((entry: { rkey: string }) => entry.rkey === siteRkey)
+		if (!ownsSite) {
+			notFound('site not found')
+		}
 
-const mapDomainToSiteForDid = async (did: DidString, input: { domain: string; siteRkey: string }) => {
-	const domain = normalizeDomain(input.domain)
-	if (domain.length === 0) {
-		invalidDomain('domain is required')
-	}
+		const existing = await isDomainRegistered(domain)
+		if (!existing.registered || existing.did !== did) {
+			notFound('domain not found')
+		}
 
-	const siteRkey = input.siteRkey.trim()
-	if (siteRkey.length === 0) {
-		invalidRequest('siteRkey is required')
-	}
+		if (existing.type === 'wisp') {
+			if (!(await updateWispDomainSite(domain, siteRkey, did))) notFound('domain not found')
+			await publishDomainCacheInvalidation(domain, 'wisp')
 
-	const sites = await getSitesByDid(did)
-	const ownsSite = sites.some((entry: { rkey: string }) => entry.rkey === siteRkey)
-	if (!ownsSite) {
-		notFound('site not found')
-	}
+			return json({
+				domain,
+				kind: 'wisp',
+				status: 'verified',
+				siteRkey,
+				mapped: true,
+			})
+		}
 
-	const existing = await isDomainRegistered(domain)
-	if (!existing.registered || existing.did !== did) {
-		notFound('domain not found')
-	}
+		const custom = await getCustomDomainInfo(domain)
+		if (!custom || custom.did !== did) {
+			notFound('domain not found')
+		}
 
-	if (existing.type === 'wisp') {
-		await updateWispDomainSite(domain, siteRkey)
-		await publishDomainCacheInvalidation(domain, 'wisp')
+		if (!(await updateCustomDomainRkey(custom.id, siteRkey, did))) notFound('domain not found')
+		await publishDomainCacheInvalidation(domain, 'custom', custom.id)
 
 		return json({
 			domain,
-			kind: 'wisp',
-			status: 'verified',
+			kind: 'custom',
+			status: custom.verified ? 'verified' : 'pendingVerification',
 			siteRkey,
 			mapped: true,
 		})
 	}
 
-	const custom = await getCustomDomainInfo(domain)
-	if (!custom || custom.did !== did) {
-		notFound('domain not found')
-	}
-
-	await updateCustomDomainRkey(custom.id as string, siteRkey)
-	await publishDomainCacheInvalidation(domain, 'custom', custom.id as string)
-
-	return json({
-		domain,
-		kind: 'custom',
-		status: custom.verified ? 'verified' : 'pendingVerification',
-		siteRkey,
-		mapped: true,
-	})
-}
-
-const deleteSiteForDid = async (did: DidString, input: { siteRkey: string }) => {
-	const siteRkey = input.siteRkey.trim()
-	if (siteRkey.length === 0) {
-		invalidRequest('siteRkey is required')
-	}
-
-	const sites = await getSitesByDid(did)
-	const ownsSite = sites.some((entry: { rkey: string }) => entry.rkey === siteRkey)
-	if (!ownsSite) {
-		notFound('site not found')
-	}
-
-	const mappedDomains = await getDomainsBySite(did, siteRkey)
-
-	const unmappedDomains: PlaceWispV2SiteDelete.UnmappedDomain[] = []
-
-	for (const mapped of mappedDomains as Array<{
-		type: 'wisp' | 'custom'
-		domain: string
-		id?: string
-		verified?: boolean
-	}>) {
-		if (mapped.type === 'wisp') {
-			await updateWispDomainSite(mapped.domain, null)
-			unmappedDomains.push({ domain: mapped.domain, kind: 'wisp', status: 'verified' })
-			continue
+	const deleteSiteForDid = async (did: DidString, input: { siteRkey: string }) => {
+		const siteRkey = input.siteRkey.trim()
+		if (siteRkey.length === 0) {
+			invalidRequest('siteRkey is required')
 		}
 
-		if (mapped.id) {
-			await updateCustomDomainRkey(mapped.id, null)
-			unmappedDomains.push({
-				domain: mapped.domain,
-				kind: 'custom',
-				status: mapped.verified ? 'verified' : 'pendingVerification',
-			})
+		// Before the lookup: a site deleted before it was ever listed still has its pin to lose.
+		await siteAddresses.forgetSite(did, siteRkey)
+
+		const sites = await getSitesByDid(did)
+		const ownsSite = sites.some((entry: { rkey: string }) => entry.rkey === siteRkey)
+		if (!ownsSite) {
+			notFound('site not found')
 		}
+
+		const mappedDomains = await getDomainsBySite(did, siteRkey)
+
+		const unmappedDomains: PlaceWispV2SiteDelete.UnmappedDomain[] = []
+
+		for (const mapped of mappedDomains as Array<{
+			type: 'wisp' | 'custom'
+			domain: string
+			id?: string
+			verified?: boolean
+		}>) {
+			if (mapped.type === 'wisp') {
+				await updateWispDomainSite(mapped.domain, null, did)
+				unmappedDomains.push({ domain: mapped.domain, kind: 'wisp', status: 'verified' })
+				continue
+			}
+
+			if (mapped.id) {
+				await updateCustomDomainRkey(mapped.id, null, did)
+				unmappedDomains.push({
+					domain: mapped.domain,
+					kind: 'custom',
+					status: mapped.verified ? 'verified' : 'pendingVerification',
+				})
+			}
+		}
+
+		return json({
+			siteRkey,
+			deleted: true,
+			unmappedDomains: unmappedDomains.sort((a, b) => a.domain.localeCompare(b.domain)),
+		})
 	}
 
-	await siteAddresses.forgetSite(did, siteRkey)
-
-	return json({
-		siteRkey,
-		deleted: true,
-		unmappedDomains: unmappedDomains.sort((a, b) => a.domain.localeCompare(b.domain)),
-	})
-}
-
-export const xrpcRoutes = () => {
-	const authByRequest = new WeakMap<Request, XrpcAuthContext>()
 	const router = new XRPCRouter()
-	// Every method actually registered, aliases included, so request logging can
-	// tell our own 404s from probes for methods we never serve.
-	const servedNsids = new Set<string>()
-	for (const method of ['addQuery', 'addProcedure'] as const) {
-		const register = router[method].bind(router) as (schema: { nsid: string }, config: unknown) => void
-		;(router as any)[method] = (schema: { nsid: string }, config: unknown) => {
-			servedNsids.add(schema.nsid)
-			register(schema, config)
+	// Every method registered, so request logging can tell our own 404s from
+	// probes for methods we never serve, and so only those verify credentials.
+	const served = new Map<string, Lxm>()
+	const methods: Pick<XRPCRouter, 'addQuery' | 'addProcedure'> = {
+		addQuery(query, config) {
+			const { nsid } = 'mainSchema' in query ? query.mainSchema : query
+			served.set(nsid, nsid)
+			router.addQuery(query, config)
+		},
+		addProcedure(procedure, config) {
+			const { nsid } = 'mainSchema' in procedure ? procedure.mainSchema : procedure
+			served.set(nsid, nsid)
+			router.addProcedure(procedure, config)
+		},
+	}
+
+	// The verified caller of each request in flight, set before the router dispatches it.
+	const callers = new WeakMap<Request, XrpcCaller>()
+	const callerOf = (request: Request): XrpcCaller => callers.get(request) ?? authRequired()
+
+	const publishAcceptedTransfer = async (accepted: AcceptedTransfer): Promise<void> => {
+		if (accepted.kind === 'wispDomain') {
+			await publishDomainCacheInvalidation(accepted.domain, 'wisp')
+			await publishAddressesInvalidation(accepted.sender)
+			await publishAddressesInvalidation(accepted.recipient)
+		} else if (accepted.kind === 'customDomain') {
+			await publishDomainCacheInvalidation(accepted.domain, 'custom', accepted.id)
 		}
 	}
-	const registeredNsids = [
-		XRPC_NSIDS.addSite,
-		XRPC_NSIDS.getStatus,
-		XRPC_NSIDS.getList,
-		XRPC_NSIDS.siteGetList,
-		XRPC_NSIDS.siteSetAddress,
-		XRPC_NSIDS.setDefault,
-		XRPC_NSIDS.claimSubdomain,
-		XRPC_NSIDS.claim,
-		XRPC_NSIDS.delete,
-		XRPC_NSIDS.deleteSite,
-		XRPC_NSIDS.secretCreate,
-		XRPC_NSIDS.secretList,
-		XRPC_NSIDS.secretDelete,
-		XRPC_NSIDS.secretRotate,
-		XRPC_NSIDS.privateSiteCreate,
-		XRPC_NSIDS.privateSiteList,
-		XRPC_NSIDS.privateSiteDelete,
-		XRPC_NSIDS.privateSiteCreateShare,
-		XRPC_NSIDS.privateSiteListShares,
-		XRPC_NSIDS.privateSiteRevokeShare,
-	]
 
 	registerPrivateSiteMethods({
-		router,
-		requireDid: (request) => requireAuthenticated(authByRequest.get(request)).did,
+		router: methods,
+		requireDid: (request) => callerOf(request).did,
+		deps: deps.privateSites,
 	})
 
-	addProcedureWithAliases(
-		router,
-		withNsid(PlaceWispV2DomainAddSite.mainSchema as any, XRPC_NSIDS.addSite),
-		['place.wisp.v2.domain.addsite', 'place.wisp.v2.domain.add-site'],
-		{
-			async handler({ input, request }) {
-				const auth = requireAuthenticated(authByRequest.get(request))
-				const did = auth.did as DidString
+	methods.addProcedure(PlaceWispV2DomainAddSite, {
+		async handler({ input, request }) {
+			const { did } = callerOf(request)
 
-				return mapDomainToSiteForDid(did, {
-					domain: input.domain,
-					siteRkey: input.siteRkey,
-				})
-			},
+			return mapDomainToSiteForDid(did, {
+				domain: input.domain,
+				siteRkey: input.siteRkey,
+			})
 		},
-	)
+	})
 
-	addQueryWithAliases(
-		router,
-		withNsid(PlaceWispV2DomainGetStatus.mainSchema as any, XRPC_NSIDS.getStatus),
-		['place.wisp.v2.domain.getstatus', 'place.wisp.v2.domain.get-status'],
-		{
-			async handler({ params, request }) {
-				const domain = normalizeDomain(params.domain)
-				const auth = authByRequest.get(request)
+	methods.addQuery(PlaceWispV2DomainGetStatus, {
+		async handler({ params, request }) {
+			const domain = normalizeDomain(params.domain)
+			const auth = callers.get(request)
 
-				if (domain.length === 0) {
-					invalidDomain('domain parameter is required')
-				}
+			if (domain.length === 0) {
+				invalidDomain('domain parameter is required')
+			}
 
-				// Query-only status may use the explicitly eventual presentation replica.
-				const { registration: info, customDomain } = await eventualRead.getDomainStatus(domain)
-				if (!info.registered) {
-					return json({
-						domain,
-						status: 'unclaimed',
-					})
-				}
+			// Query-only status may use the explicitly eventual presentation replica.
+			const { registration: info, customDomain } = await eventualRead.getDomainStatus(domain)
+			if (!info.registered) {
+				// A name nobody may claim is not free for the taking.
+				const handle = extractWispHandle(domain)
+				if (handle !== null && !isValidHandle(handle)) invalidDomain('invalid wisp subdomain handle')
+				return json({
+					domain,
+					status: 'unclaimed',
+				})
+			}
 
-				const kind = info.type
-				const ownedByCaller = auth ? auth.did === info.did : undefined
+			const kind = info.type
+			const ownedByCaller = auth ? auth.did === info.did : undefined
 
-				if (auth && ownedByCaller === false && (kind === 'wisp' || (kind === 'custom' && Boolean(info.verified)))) {
-					return json({
-						domain,
-						kind,
-						status: 'alreadyClaimed',
-						verified: kind === 'custom' ? Boolean(info.verified) : true,
-						siteRkey: info.rkey ?? undefined,
-					})
-				}
+			if (auth && ownedByCaller === false && (kind === 'wisp' || (kind === 'custom' && Boolean(info.verified)))) {
+				return json({
+					domain,
+					kind,
+					status: 'alreadyClaimed',
+					verified: kind === 'custom' ? Boolean(info.verified) : true,
+					siteRkey: info.rkey ?? undefined,
+				})
+			}
 
-				if (kind === 'custom') {
-					const verified = Boolean(customDomain?.verified)
-
-					return json({
-						domain,
-						kind,
-						status: verified ? 'verified' : 'pendingVerification',
-						verified,
-						siteRkey: info.rkey ?? undefined,
-						lastCheckedAt: toIsoFromEpoch(customDomain?.last_verified_at),
-					})
-				}
+			if (kind === 'custom') {
+				const verified = Boolean(customDomain?.verified)
 
 				return json({
 					domain,
 					kind,
-					status: 'verified',
-					verified: true,
+					status: verified ? 'verified' : 'pendingVerification',
+					verified,
 					siteRkey: info.rkey ?? undefined,
+					lastCheckedAt: toIsoFromEpoch(customDomain?.last_verified_at),
 				})
-			},
+			}
+
+			return json({
+				domain,
+				kind,
+				status: 'verified',
+				verified: true,
+				siteRkey: info.rkey ?? undefined,
+			})
 		},
-	)
+	})
 
-	addQueryWithAliases(
-		router,
-		withNsid(PlaceWispV2DomainGetList.mainSchema as any, XRPC_NSIDS.getList),
-		['place.wisp.v2.domain.getlist', 'place.wisp.v2.domain.get-list'],
-		{
-			async handler({ request }) {
-				const auth = requireAuthenticated(authByRequest.get(request))
-				const did = auth.did as DidString
+	methods.addQuery(PlaceWispV2DomainGetList, {
+		async handler({ params, request }) {
+			const { did } = callerOf(request)
 
-				// Query-only list may use the explicitly eventual presentation replica; addresses read the primary.
-				const [{ wispDomains, customDomains }, account] = await Promise.all([
-					eventualRead.getDomainsForDid(did),
-					siteAddresses.read(did),
-				])
-				const sitesDefault = siteAddresses.defaultClaim(account)
+			// Query-only list may use the explicitly eventual presentation replica, unless the
+			// caller is waiting to see its own change; addresses read the primary.
+			const read = params.fresh ? getDomainsForDid : eventualRead.getDomainsForDid
+			const [{ wispDomains, customDomains }, account] = await Promise.all([read(did), siteAddresses.read(did)])
+			const sitesDefault = siteAddresses.defaultClaim(account)
 
-				const domains: PlaceWispV2DomainGetList.DomainSummary[] = [
-					...wispDomains.map((entry: { domain: string; rkey: string | null }) => ({
-						domain: entry.domain,
-						kind: 'wisp' as const,
-						status: 'verified' as const,
-						verified: true,
-						siteRkey: entry.rkey ?? undefined,
-						sitesDefault: entry.domain === sitesDefault,
-						sitesHost: siteAddresses.sitesHost(entry.domain) ?? undefined,
-					})),
-					...customDomains.map(
-						(entry: {
-							domain: string
-							verified: boolean
-							rkey: string | null
-							last_verified_at?: number | string | null
-						}) => {
-							const verified = Boolean(entry.verified)
-							return {
-								domain: entry.domain,
-								kind: 'custom' as const,
-								status: verified ? ('verified' as const) : ('pendingVerification' as const),
-								verified,
-								siteRkey: entry.rkey ?? undefined,
-								lastCheckedAt: toIsoFromEpoch(entry.last_verified_at),
-							}
-						},
-					),
-				].sort((a, b) => a.domain.localeCompare(b.domain))
+			const domains: PlaceWispV2DomainGetList.DomainSummary[] = [
+				...wispDomains.map((entry: { domain: string; rkey: string | null }) => ({
+					domain: entry.domain,
+					kind: 'wisp' as const,
+					status: 'verified' as const,
+					verified: true,
+					siteRkey: entry.rkey ?? undefined,
+					sitesDefault: entry.domain === sitesDefault,
+					sitesHost: siteAddresses.sitesHost(entry.domain) ?? undefined,
+				})),
+				...customDomains.map(
+					(entry: {
+						id: string
+						domain: string
+						verified: boolean
+						rkey: string | null
+						created_at?: number | string | null
+						last_verified_at?: number | string | null
+						verify_warning?: string | null
+					}) => {
+						const verified = Boolean(entry.verified)
+						return {
+							domain: entry.domain,
+							kind: 'custom' as const,
+							status: verified ? ('verified' as const) : ('pendingVerification' as const),
+							verified,
+							siteRkey: entry.rkey ?? undefined,
+							lastCheckedAt: toIsoFromEpoch(entry.last_verified_at),
+							createdAt: toIsoFromEpoch(entry.created_at),
+							warning: entry.verify_warning ?? undefined,
+							...buildCustomDnsInstructions(entry.domain, did, entry.id),
+						}
+					},
+				),
+			].sort((a, b) => a.domain.localeCompare(b.domain))
 
-				return json({ domains })
-			},
+			return json({ domains })
 		},
-	)
+	})
 
-	addQueryWithAliases(
-		router,
-		withNsid(PlaceWispV2SiteGetDomains.mainSchema as any, XRPC_NSIDS.siteGetDomains),
-		['place.wisp.v2.site.getdomains', 'place.wisp.v2.site.get-domains'],
-		{
-			async handler({ params }) {
-				// This public query only renders mappings; it never authorizes a mutation.
-				const domains = mapSiteDomains(await eventualRead.getDomainsForSite(params.did, params.rkey))
-				return json({ domains })
-			},
+	methods.addQuery(PlaceWispV2SiteGetDomains, {
+		async handler({ params }) {
+			// This public query only renders mappings; it never authorizes a mutation.
+			const domains = mapSiteDomains(await eventualRead.getDomainsForSite(params.did, params.rkey))
+			return json({ domains })
 		},
-	)
+	})
 
-	addQueryWithAliases(
-		router,
-		withNsid(PlaceWispV2SiteGetList.mainSchema as any, XRPC_NSIDS.siteGetList),
-		['place.wisp.v2.site.getlist', 'place.wisp.v2.site.get-list'],
-		{
-			async handler({ request }) {
-				const auth = requireAuthenticated(authByRequest.get(request))
-				const did = auth.did as DidString
+	methods.addQuery(PlaceWispV2SiteGetList, {
+		async handler({ params, request }) {
+			const { did } = callerOf(request)
 
-				// Query-only site listing may use the explicitly eventual presentation replica.
-				// The repository batches site rows and domain badges into one read query.
-				const [sites, account] = await Promise.all([
-					eventualRead.getSitesWithDomainsForDid(did),
-					siteAddresses.read(did),
-				])
-				const siteSummaries = sites.map((site) => ({
-					siteRkey: site.rkey,
-					displayName: site.display_name ?? undefined,
-					createdAt: toIsoFromEpoch(site.created_at),
-					updatedAt: toIsoFromEpoch(site.updated_at),
-					domains: mapSiteDomains(site.domains),
-					address: siteAddressSummary(site.rkey, siteAddresses.addressOf(account, site.rkey)),
-				}))
+			// Query-only site listing may use the explicitly eventual presentation replica, unless
+			// the caller is waiting on a deploy or delete it just made. The repository batches
+			// site rows and domain badges into one read query.
+			const read = params.fresh ? getSitesWithDomainsForDid : eventualRead.getSitesWithDomainsForDid
+			const [listed, account] = await Promise.all([read(did), siteAddresses.read(did)])
+			const sites = await flagSitesNeedingAttention(listed, connectSiteFenceReader)
+			const siteSummaries = sites.map((site) => ({
+				siteRkey: site.rkey,
+				displayName: site.display_name ?? undefined,
+				createdAt: toIsoFromEpoch(site.created_at),
+				updatedAt: toIsoFromEpoch(site.updated_at),
+				domains: mapSiteDomains(site.domains),
+				address: siteAddressSummary(site.rkey, siteAddresses.addressOf(account, site.rkey)),
+				recordCid: site.record_cid,
+				needsAttention: site.needs_attention,
+			}))
 
-				return json({ sites: siteSummaries })
-			},
+			return json({ sites: siteSummaries })
 		},
-	)
+	})
 
-	addProcedureWithAliases(
-		router,
-		withNsid(PlaceWispV2DomainClaimSubdomain.mainSchema as any, XRPC_NSIDS.claimSubdomain),
-		['place.wisp.v2.domain.claimsubdomain', 'place.wisp.v2.domain.claim-subdomain'],
-		{
-			async handler({ input, request }) {
-				const auth = requireAuthenticated(authByRequest.get(request))
-				const did = auth.did as DidString
-
-				return claimWispSubdomain(did, {
-					handle: input.handle,
-					siteRkey: input.siteRkey,
-				})
-			},
-		},
-	)
-
-	addProcedureWithAliases(
-		router,
-		withNsid(PlaceWispV2SiteSetAddress.mainSchema as any, XRPC_NSIDS.siteSetAddress),
-		['place.wisp.v2.site.setaddress', 'place.wisp.v2.site.set-address'],
-		{
-			async handler({ input, request }) {
-				const auth = requireAuthenticated(authByRequest.get(request))
-				const address = await siteAddresses
-					.setSiteAddress(auth.did, input.siteRkey, input.domain ?? null)
-					.catch(rethrowAddressError)
-				return json({ siteRkey: input.siteRkey, address: siteAddressSummary(input.siteRkey, address) })
-			},
-		},
-	)
-
-	addProcedureWithAliases(
-		router,
-		withNsid(PlaceWispV2DomainSetDefault.mainSchema as any, XRPC_NSIDS.setDefault),
-		['place.wisp.v2.domain.setdefault', 'place.wisp.v2.domain.set-default'],
-		{
-			async handler({ input, request }) {
-				const auth = requireAuthenticated(authByRequest.get(request))
-				return json(await siteAddresses.setDefaultClaim(auth.did, input.domain).catch(rethrowAddressError))
-			},
-		},
-	)
-
-	addProcedureWithAliases(router, withNsid(PlaceWispV2DomainClaim.mainSchema as any, XRPC_NSIDS.claim), [], {
+	methods.addProcedure(PlaceWispV2DomainClaimSubdomain, {
 		async handler({ input, request }) {
-			const auth = requireAuthenticated(authByRequest.get(request))
-			const did = auth.did as DidString
+			const { did } = callerOf(request)
+
+			return claimWispSubdomain(did, {
+				handle: input.handle,
+				siteRkey: input.siteRkey,
+			})
+		},
+	})
+
+	methods.addProcedure(PlaceWispV2SiteSetAddress, {
+		async handler({ input, request }) {
+			const auth = callerOf(request)
+			const address = await siteAddresses
+				.setSiteAddress(auth.did, input.siteRkey, input.domain ?? null)
+				.catch(rethrowAddressError)
+			return json({ siteRkey: input.siteRkey, address: siteAddressSummary(input.siteRkey, address) })
+		},
+	})
+
+	methods.addProcedure(PlaceWispV2DomainSetDefault, {
+		async handler({ input, request }) {
+			const auth = callerOf(request)
+			return json(await siteAddresses.setDefaultClaim(auth.did, input.domain).catch(rethrowAddressError))
+		},
+	})
+
+	methods.addProcedure(PlaceWispV2DomainClaim, {
+		async handler({ input, request }) {
+			const { did } = callerOf(request)
 
 			return claimCustomDomainForDid(did, {
 				domain: input.domain,
@@ -873,10 +806,9 @@ export const xrpcRoutes = () => {
 		},
 	})
 
-	addProcedureWithAliases(router, withNsid(PlaceWispV2DomainDelete.mainSchema as any, XRPC_NSIDS.delete), [], {
+	methods.addProcedure(PlaceWispV2DomainDelete, {
 		async handler({ input, request }) {
-			const auth = requireAuthenticated(authByRequest.get(request))
-			const did = auth.did as DidString
+			const { did } = callerOf(request)
 
 			const domain = normalizeDomain(input.domain)
 			if (domain.length === 0) {
@@ -893,17 +825,17 @@ export const xrpcRoutes = () => {
 			}
 
 			if (existing.type === 'wisp') {
-				await deleteWispDomain(domain)
+				if (!(await deleteWispDomain(domain, did))) notFound()
 				await publishDomainCacheInvalidation(domain, 'wisp')
-				await publishAddressesCacheInvalidation(did)
+				await publishAddressesInvalidation(did)
 			} else {
 				const custom = await getCustomDomainInfo(domain)
 				if (!custom || custom.did !== did) {
 					notFound()
 				}
 
-				await deleteCustomDomain(custom.id as string)
-				await publishDomainCacheInvalidation(domain, 'custom', custom.id as string)
+				if (!(await deleteCustomDomain(custom.id, did))) notFound()
+				await publishDomainCacheInvalidation(domain, 'custom', custom.id)
 			}
 
 			return json({
@@ -913,10 +845,9 @@ export const xrpcRoutes = () => {
 		},
 	})
 
-	addProcedureWithAliases(router, withNsid(PlaceWispV2DomainVerify.mainSchema as any, XRPC_NSIDS.verify), [], {
+	methods.addProcedure(PlaceWispV2DomainVerify, {
 		async handler({ input, request }) {
-			const auth = requireAuthenticated(authByRequest.get(request))
-			const did = auth.did as DidString
+			const { did } = callerOf(request)
 
 			const domain = normalizeDomain(input.domain)
 			if (domain.length === 0) {
@@ -935,7 +866,7 @@ export const xrpcRoutes = () => {
 				notFound()
 			}
 
-			const id = custom.id as string
+			const id = custom.id
 			const result = await verifyCustomDomain(domain, did, id)
 
 			await updateCustomDomainVerification(id, result.verified)
@@ -954,25 +885,19 @@ export const xrpcRoutes = () => {
 		},
 	})
 
-	addProcedureWithAliases(
-		router,
-		withNsid(PlaceWispV2SiteDelete.mainSchema as any, XRPC_NSIDS.deleteSite),
-		['place.wisp.v2.site.deletesite', 'place.wisp.v2.site.delete-site'],
-		{
-			async handler({ input, request }) {
-				const auth = requireAuthenticated(authByRequest.get(request))
-				const did = auth.did as DidString
-
-				return deleteSiteForDid(did, {
-					siteRkey: input.siteRkey,
-				})
-			},
-		},
-	)
-
-	addProcedureWithAliases(router, withNsid(PlaceWispV2SecretCreate.mainSchema as any, XRPC_NSIDS.secretCreate), [], {
+	methods.addProcedure(PlaceWispV2SiteDelete, {
 		async handler({ input, request }) {
-			const auth = requireAuthenticated(authByRequest.get(request))
+			const { did } = callerOf(request)
+
+			return deleteSiteForDid(did, {
+				siteRkey: input.siteRkey,
+			})
+		},
+	})
+
+	methods.addProcedure(PlaceWispV2SecretCreate, {
+		async handler({ input, request }) {
+			const auth = callerOf(request)
 			const name = input.name
 			if (!isValidWebhookSecretId(name)) invalidRequest('invalid secret name')
 			if (input.token !== undefined && !isValidWebhookSecretToken(input.token)) invalidRequest('invalid secret token')
@@ -987,24 +912,24 @@ export const xrpcRoutes = () => {
 				throw new XRPCError({
 					status: 500,
 					error: 'InternalServerError',
-					description: 'webhook secret operation failed',
+					message: 'webhook secret operation failed',
 				})
 			}
 		},
 	})
 
-	addQueryWithAliases(router, withNsid(PlaceWispV2SecretList.mainSchema as any, XRPC_NSIDS.secretList), [], {
+	methods.addQuery(PlaceWispV2SecretList, {
 		async handler({ request }) {
-			const auth = requireAuthenticated(authByRequest.get(request))
+			const auth = callerOf(request)
 			// Secret metadata stays strongly consistent on the primary database.
 			const secrets = await listWebhookSecrets(auth.did)
 			return json({ secrets })
 		},
 	})
 
-	addProcedureWithAliases(router, withNsid(PlaceWispV2SecretDelete.mainSchema as any, XRPC_NSIDS.secretDelete), [], {
+	methods.addProcedure(PlaceWispV2SecretDelete, {
 		async handler({ input, request }) {
-			const auth = requireAuthenticated(authByRequest.get(request))
+			const auth = callerOf(request)
 			const name = input.name
 			if (!isValidWebhookSecretId(name)) invalidRequest('invalid secret name')
 			const deleted = await deleteWebhookSecret(auth.did, name)
@@ -1013,9 +938,9 @@ export const xrpcRoutes = () => {
 		},
 	})
 
-	addProcedureWithAliases(router, withNsid(PlaceWispV2SecretRotate.mainSchema as any, XRPC_NSIDS.secretRotate), [], {
+	methods.addProcedure(PlaceWispV2SecretRotate, {
 		async handler({ input, request }) {
-			const auth = requireAuthenticated(authByRequest.get(request))
+			const auth = callerOf(request)
 			const name = input.name
 			if (!isValidWebhookSecretId(name)) invalidRequest('invalid secret name')
 			if (input.token !== undefined && !isValidWebhookSecretToken(input.token)) invalidRequest('invalid secret token')
@@ -1027,7 +952,7 @@ export const xrpcRoutes = () => {
 				throw new XRPCError({
 					status: 500,
 					error: 'InternalServerError',
-					description: 'webhook secret operation failed',
+					message: 'webhook secret operation failed',
 				})
 			}
 			if (!result) return notFound('secret not found')
@@ -1035,29 +960,117 @@ export const xrpcRoutes = () => {
 		},
 	})
 
-	const schemaNsids = {
-		addSite: (PlaceWispV2DomainAddSite.mainSchema as any).nsid,
-		getStatus: (PlaceWispV2DomainGetStatus.mainSchema as any).nsid,
-		siteGetDomains: (PlaceWispV2SiteGetDomains.mainSchema as any).nsid,
-		getList: (PlaceWispV2DomainGetList.mainSchema as any).nsid,
-		siteGetList: (PlaceWispV2SiteGetList.mainSchema as any).nsid,
-		siteSetAddress: (PlaceWispV2SiteSetAddress.mainSchema as any).nsid,
-		setDefault: (PlaceWispV2DomainSetDefault.mainSchema as any).nsid,
-		claimSubdomain: (PlaceWispV2DomainClaimSubdomain.mainSchema as any).nsid,
-		claim: (PlaceWispV2DomainClaim.mainSchema as any).nsid,
-		delete: (PlaceWispV2DomainDelete.mainSchema as any).nsid,
-		verify: (PlaceWispV2DomainVerify.mainSchema as any).nsid,
-		deleteSite: (PlaceWispV2SiteDelete.mainSchema as any).nsid,
-	}
-	logger.info('[XRPC] Registered methods', {
-		expectedNsids: registeredNsids,
-		schemaNsids,
+	methods.addProcedure(PlaceWispV2DomainRemoveSite, {
+		async handler({ input, request }) {
+			const { did } = callerOf(request)
+			const domain = normalizeDomain(input.domain)
+			if (domain.length === 0) invalidDomain('domain is required')
+
+			const existing = await isDomainRegistered(domain)
+			if (!existing.registered || existing.did !== did) notFound()
+
+			if (existing.type === 'wisp') {
+				if (!(await updateWispDomainSite(domain, null, did))) notFound()
+				await publishDomainCacheInvalidation(domain, 'wisp')
+				return json({ domain, kind: 'wisp', status: 'verified', mapped: false })
+			}
+
+			const custom = await getCustomDomainInfo(domain)
+			if (!custom || custom.did !== did) notFound()
+			const unmapped = await updateCustomDomainRkey(custom.id, null, did)
+			if (!unmapped) notFound()
+			await publishDomainCacheInvalidation(domain, 'custom', custom.id)
+			return json({
+				domain,
+				kind: 'custom',
+				status: unmapped.verified ? 'verified' : 'pendingVerification',
+				mapped: false,
+			})
+		},
 	})
+
+	// One sync per caller per cooldown window, counted from when it started, so a
+	// burst of parallel calls runs once too.
+	const recentSyncs = createTtlMemoryStore<string, true>({ ttlMs: SITE_SYNC_COOLDOWN_MS, max: 10_000 })
+	methods.addProcedure(PlaceWispV2SiteSync, {
+		async handler({ request }) {
+			const { did } = callerOf(request)
+			if (recentSyncs.get(did)) {
+				throw new XRPCError({
+					status: 429,
+					error: 'RateLimitExceeded',
+					message: `sites were synced moments ago; try again in ${SITE_SYNC_COOLDOWN_MS / 1000} seconds`,
+				})
+			}
+			recentSyncs.set(did, true)
+			try {
+				return json(await syncSitesFromPublicRepo(did))
+			} catch (err) {
+				if (err instanceof PublicRepoUnavailableError) {
+					throw new XRPCError({ status: 502, error: 'UpstreamFailure', message: err.message })
+				}
+				throw err
+			}
+		},
+	})
+
+	methods.addQuery(PlaceWispV2AccountGetStatus, {
+		async handler({ request }) {
+			const { did } = callerOf(request)
+			// Limits decide what the client lets the user try, so read the primary.
+			const supporter = await isSupporter(did)
+			return json({ did, supporter, limits: accountLimits(supporter) })
+		},
+	})
+
+	methods.addQuery(PlaceWispV2WebhookListDeliveries, {
+		async handler({ params, request }) {
+			const { did } = callerOf(request)
+			// Delivery history can contain operator-controlled URLs; it stays on the primary.
+			const rows = await getWebhookEventHistory(did, params.limit)
+			return json({
+				deliveries: rows.map((row) => ({
+					rkey: row.rkey,
+					url: row.url,
+					eventKind: row.event_kind,
+					eventDid: lexiconDid(row.event_did),
+					eventCollection: lexiconNsid(row.event_collection),
+					eventRkey: row.event_rkey,
+					cid: row.cid ?? undefined,
+					status: row.status,
+					deliveredAt: new Date(row.delivered_at).toISOString(),
+				})),
+			})
+		},
+	})
+
+	registerTransferMethods({
+		router: methods,
+		requireDid: (request) => callerOf(request).did,
+		transfers,
+		waitForSiteCache,
+		publishAccepted: publishAcceptedTransfer,
+	})
+
+	const registeredNsids = [...served.keys()]
+	logger.info('[XRPC] Registered methods', { registeredNsids })
 	if (isLocalDev) {
-		console.log('[XRPC] Registered methods', {
-			expectedNsids: registeredNsids,
-			schemaNsids,
-		})
+		console.log('[XRPC] Registered methods', { registeredNsids })
+	}
+
+	// Credentials are checked only for methods we serve, and a request whose
+	// credentials fail verification is answered like any other refused call.
+	const dispatch = async (request: Request, lxm: Lxm | undefined): Promise<Response> => {
+		if (lxm !== undefined) {
+			try {
+				const caller = await resolveXrpcCaller(verifier, request, lxm)
+				if (caller) callers.set(request, caller)
+			} catch (err) {
+				if (err instanceof XRPCError) return err.toResponse()
+				throw err
+			}
+		}
+		return router.fetch(request)
 	}
 
 	const handleXrpcRequest = async (request: Request, body: unknown): Promise<Response> => {
@@ -1065,7 +1078,7 @@ export const xrpcRoutes = () => {
 		let xrpcRequest: Request | undefined
 		let nsid = ''
 		let rawNsid = ''
-		let auth: XrpcAuthContext | undefined
+		let auth: XrpcCaller | undefined
 
 		try {
 			const preparedRequest = await prepareXrpcRequest(request, body)
@@ -1077,7 +1090,8 @@ export const xrpcRoutes = () => {
 			const authorization = xrpcRequest.headers.get('authorization')
 			const origin = xrpcRequest.headers.get('origin') ?? '-'
 			const authScheme = authorization ? authorization.split(' ')[0] : '-'
-			if (servedNsids.has(nsid)) {
+			const lxm = served.get(nsid)
+			if (lxm !== undefined) {
 				logger.info('[XRPC] Incoming', {
 					method: xrpcRequest.method,
 					rawNsid,
@@ -1098,17 +1112,13 @@ export const xrpcRoutes = () => {
 				})
 			}
 
-			auth = await resolveServiceAuth(xrpcRequest, nsid)
-			if (auth) {
-				authByRequest.set(xrpcRequest, auth)
-			}
-
-			const response = await router.fetch(xrpcRequest)
+			const response = await dispatch(xrpcRequest, lxm)
+			auth = callers.get(xrpcRequest)
 
 			// Relays and crawlers probe wisp.place as if it were a PDS (for example
 			// com.atproto.sync.subscribeRepos). A 404 for a method we never serve is
 			// expected traffic, not a failure worth a warning.
-			const unservedMethod = response.status === 404 && !servedNsids.has(nsid)
+			const unservedMethod = response.status === 404 && lxm === undefined
 
 			if (unservedMethod) {
 				// Intentionally quiet; the metrics middleware still counts the 404.
@@ -1155,7 +1165,7 @@ export const xrpcRoutes = () => {
 			throw err
 		} finally {
 			if (xrpcRequest) {
-				authByRequest.delete(xrpcRequest)
+				callers.delete(xrpcRequest)
 			}
 		}
 	}

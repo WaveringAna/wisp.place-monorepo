@@ -8,6 +8,7 @@ import {
 } from '@wispplace/atproto-utils'
 import { DELETED_SITE_RECORD_CID } from '@wispplace/constants'
 import { SQL } from 'bun'
+import { FREE_WISP_SUBDOMAIN_LIMIT } from './account-limits'
 import { probeConnectionWithRetry, resolveConnectionWarmingIntervalMs } from './connection-warming'
 import { resolveDatabaseConfiguration } from './database-config'
 import { createDatabaseReadCircuit, type DatabaseReadProbeResult } from './database-read-circuit'
@@ -17,6 +18,7 @@ import { runDatabaseMigrations } from './migrations'
 import { withReservedOAuthLock } from './oauth-lock'
 import { createPresentationReadQueries } from './presentation-reads'
 import { waitForSiteCacheProjection } from './site-cache-wait'
+import { isForeignKeyViolation } from './sql-errors'
 import { migrateWebhookSecretEnvelopes } from './webhook-secret-encryption'
 
 export { isValidHandle, toDomain } from './domain-utils'
@@ -327,9 +329,6 @@ export const isDomainAvailable = async (handle: string): Promise<boolean> => {
 
 export const isDomainRegistered = primaryPresentationRead.isDomainRegistered
 
-/** SQLSTATE foreign_key_violation: the site cache has not seen the site the domain names yet. */
-const isForeignKeyViolation = (err: unknown) => (err as { errno?: unknown } | null)?.errno === '23503'
-
 /**
  * Claims a wisp subdomain, mapped to `siteRkey` in the same transaction. A site the
  * firehose has not cached yet throws `site_not_ready` and leaves nothing claimed.
@@ -346,7 +345,7 @@ export const claimDomain = async (did: string, handle: string, siteRkey?: string
 		const supporter = await tx`SELECT 1 FROM supporter WHERE did = ${did} LIMIT 1`
 		if (supporter.length === 0) {
 			const rows = await tx`SELECT COUNT(*) AS count FROM domains WHERE did = ${did}`
-			if (Number(rows[0]?.count ?? 0) >= 3) {
+			if (Number(rows[0]?.count ?? 0) >= FREE_WISP_SUBDOMAIN_LIMIT) {
 				throw new Error('domain_limit_reached')
 			}
 		}
@@ -380,16 +379,38 @@ export const updateDomain = async (did: string, handle: string): Promise<string>
 	}
 }
 
-export const updateWispDomainSite = async (domain: string, siteRkey: string | null): Promise<void> => {
-	await db`
+/**
+ * Map a wisp subdomain to a site, or unmap it with `null`. With `ownerDid` it
+ * changes only that account's claim: a caller that checked ownership first then
+ * cannot remap a domain that changed hands in between. False when nothing changed.
+ */
+export const updateWispDomainSite = async (
+	domain: string,
+	siteRkey: string | null,
+	ownerDid?: string,
+): Promise<boolean> => {
+	const rows = await db`
         UPDATE domains
         SET rkey = ${siteRkey}
-        WHERE domain = ${domain}
+        WHERE domain = ${domain} AND (${ownerDid ?? null}::text IS NULL OR did = ${ownerDid ?? null})
+        RETURNING domain
     `
+	return rows.length > 0
 }
 
-export const deleteWispDomain = async (domain: string): Promise<void> => {
-	await db`DELETE FROM domains WHERE domain = ${domain}`
+/** Release a wisp subdomain, and any offer to transfer it. `ownerDid` as for updateWispDomainSite. */
+export const deleteWispDomain = async (domain: string, ownerDid?: string): Promise<boolean> => {
+	const rows = await db`
+		WITH released AS (
+			DELETE FROM domains
+			WHERE domain = ${domain} AND (${ownerDid ?? null}::text IS NULL OR did = ${ownerDid ?? null})
+			RETURNING domain
+		), dropped AS (
+			DELETE FROM transfers WHERE kind = 'domain' AND subject IN (SELECT domain FROM released)
+		)
+		SELECT domain FROM released
+	`
+	return rows.length > 0
 }
 
 export const getCustomDomainsByDid = primaryPresentationRead.getCustomDomainsByDid
@@ -446,11 +467,12 @@ export const claimCustomDomain = async (did: string, domain: string, hash: strin
 	}
 }
 
-export const updateCustomDomainRkey = async (id: string, rkey: string | null) => {
+/** Map a custom domain to a site, or unmap it with `null`. `ownerDid` as for updateWispDomainSite. */
+export const updateCustomDomainRkey = async (id: string, rkey: string | null, ownerDid?: string) => {
 	const rows = await db`
         UPDATE custom_domains
         SET rkey = ${rkey}
-        WHERE id = ${id}
+        WHERE id = ${id} AND (${ownerDid ?? null}::text IS NULL OR did = ${ownerDid ?? null})
         RETURNING *
     `
 	return rows[0] ?? null
@@ -476,8 +498,19 @@ export const updateCustomDomainVerification = async (id: string, verified: boole
 	return rows[0] ?? null
 }
 
-export const deleteCustomDomain = async (id: string) => {
-	await db`DELETE FROM custom_domains WHERE id = ${id}`
+/** Release a custom domain, and any offer to transfer it. `ownerDid` as for updateWispDomainSite. */
+export const deleteCustomDomain = async (id: string, ownerDid?: string): Promise<boolean> => {
+	const rows = await db`
+		WITH released AS (
+			DELETE FROM custom_domains
+			WHERE id = ${id} AND (${ownerDid ?? null}::text IS NULL OR did = ${ownerDid ?? null})
+			RETURNING domain
+		), dropped AS (
+			DELETE FROM transfers WHERE kind = 'domain' AND subject IN (SELECT domain FROM released)
+		)
+		SELECT domain FROM released
+	`
+	return rows.length > 0
 }
 
 export const getSitesByDid = primaryPresentationRead.getSitesByDid

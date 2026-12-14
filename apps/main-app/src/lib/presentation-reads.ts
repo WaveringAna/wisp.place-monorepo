@@ -381,13 +381,15 @@ export const createPresentationReadQueries = (sql: SQL) => {
 		return { sites, customDomains }
 	}
 
-	const getWebhookEventHistory = async (ownerDid: string): Promise<WebhookEventLogRow[]> => {
+	/** The owner's most recent deliveries, newest first; at most 100. */
+	const getWebhookEventHistory = async (ownerDid: string, limit = 100): Promise<WebhookEventLogRow[]> => {
+		const bounded = Math.min(Math.max(Math.trunc(limit), 1), 100)
 		return await sql<WebhookEventLogRow[]>`
 			SELECT rkey, url, event_kind, event_did, event_collection, event_rkey, cid, status, delivered_at
 			FROM webhook_event_logs
 			WHERE owner_did = ${ownerDid}
 			ORDER BY delivered_at DESC
-			LIMIT 100
+			LIMIT ${bounded}
 		`
 	}
 

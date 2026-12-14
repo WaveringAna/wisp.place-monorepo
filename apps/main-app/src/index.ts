@@ -52,11 +52,12 @@ import {
 	siteRoutes,
 	userRoutes,
 	webhookRoutes,
+	xrpcRoutes,
+	xrpcService,
 } from './routes/live'
 import { privateRedeemRoutes } from './routes/private-redeem'
 import { privateSiteApiRoutes } from './routes/private-site-api'
 import { wispRoutes } from './routes/wisp'
-import { xrpcRoutes } from './routes/xrpc'
 
 // Initialize Grafana exporters if configured
 initializeGrafanaExporters({
@@ -66,16 +67,10 @@ initializeGrafanaExporters({
 
 const logger = createLogger('main-app')
 const isLocalDev = Bun.env.LOCAL_DEV === 'true'
-const defaultServiceDid = isLocalDev ? 'did:web:localhost' : 'did:web:wisp.place'
-const serviceDid = Bun.env.SERVICE_DID ?? defaultServiceDid
+const { did: serviceDid, serviceIds: didServiceIds } = xrpcService
 // The account the wisp.place handle belongs to, which /.well-known/atproto-did must name.
 // It is not the service DID: that one identifies the XRPC service, not a repo.
 const handleDid = Bun.env.HANDLE_DID ?? (isLocalDev ? serviceDid : 'did:plc:7puq73yz2hkvbcpdhnsze2qw')
-const parsedServiceIds = (Bun.env.SERVICE_IDS ?? '')
-	.split(',')
-	.map((id) => id.trim())
-	.filter((id) => id.length > 0 && id.startsWith('#'))
-const didServiceIds = parsedServiceIds.length > 0 ? Array.from(new Set(parsedServiceIds)) : ['#wisp_xrpc']
 const serverPort = Number(Bun.env.PORT ?? (isLocalDev ? '8000' : '80'))
 // New accounts are made here; the landing page's sign-up sends people to it with prompt=create.
 const signupPds = Bun.env.SIGNUP_PDS ?? 'pds.wisp.place'

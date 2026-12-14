@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { P256PrivateKeyExportable } from '@atcute/crypto'
+import { AuthRequiredError } from '@atcute/xrpc-server'
 import { createServiceJwt } from '@atcute/xrpc-server/auth'
 import type { IdentityDnsResolver, PinnedIdentityRequest } from '@wispplace/atproto-utils'
-import { createXrpcServiceJwtVerifier } from './xrpc-auth'
+import type { ServiceIdentity } from '../lib/service-did'
+import { createXrpcServiceJwtVerifier, type XrpcServiceJwtVerifier } from './xrpc-auth'
 
 const audience = 'did:web:wisp.place'
+const service: ServiceIdentity = { did: audience, serviceIds: ['#wisp_xrpc'] }
 const lxm = 'place.wisp.v2.site.getList'
 const publicAddress = { address: '93.184.216.34', family: 4 as const }
 const publicDns: IdentityDnsResolver = async () => [publicAddress]
@@ -15,8 +18,21 @@ const document = (did: string) => ({
 	id: did,
 	verificationMethod: [{ id: `${did}#atproto`, controller: did, type: 'Multikey', publicKeyMultibase }],
 })
-const token = (issuer: `did:${string}:${string}`, valid = true) =>
-	createServiceJwt({ keypair: valid ? key : wrongKey, issuer, audience, lxm })
+const token = (issuer: `did:${string}:${string}`, valid = true, aud: `did:${string}:${string}` = audience) =>
+	createServiceJwt({ keypair: valid ? key : wrongKey, issuer, audience: aud, lxm })
+/** Whether the verifier accepts the token; any failure other than a refusal fails the test. */
+const verifies = (verifier: XrpcServiceJwtVerifier, jwt: string) =>
+	verifier
+		.verifyRequest(new Request(`https://wisp.place/xrpc/${lxm}`, { headers: { authorization: `Bearer ${jwt}` } }), {
+			lxm,
+		})
+		.then(
+			() => true,
+			(err) => {
+				if (err instanceof AuthRequiredError) return false
+				throw err
+			},
+		)
 const response = (did: string) => Response.json(document(did))
 const originalEnv = {
 	NODE_ENV: process.env.NODE_ENV,
@@ -44,8 +60,8 @@ describe('XRPC service-JWT DID web resolution', () => {
 		})
 		try {
 			const issuer = `did:web:localhost%3A${server.port}` as const
-			const verifier = createXrpcServiceJwtVerifier(audience)
-			expect((await verifier.verify(await token(issuer, false), { lxm })).ok).toBe(false)
+			const verifier = createXrpcServiceJwtVerifier(service)
+			expect(await verifies(verifier, await token(issuer, false))).toBe(false)
 			expect(hits).toBe(0)
 		} finally {
 			await server.stop(true)
@@ -62,14 +78,14 @@ describe('XRPC service-JWT DID web resolution', () => {
 			process.env.NODE_ENV = 'production'
 			process.env.WISP_ALLOW_LOCALHOST_FETCH = '1'
 			let calls = 0
-			const verifier = createXrpcServiceJwtVerifier(audience, {
+			const verifier = createXrpcServiceJwtVerifier(service, {
 				resolver: publicDns,
 				transport: async () => {
 					calls++
 					return response(issuer)
 				},
 			})
-			expect((await verifier.verify(await token(issuer, false), { lxm })).ok).toBe(false)
+			expect(await verifies(verifier, await token(issuer, false))).toBe(false)
 			expect(calls).toBe(0)
 		})
 	}
@@ -80,14 +96,14 @@ describe('XRPC service-JWT DID web resolution', () => {
 			[publicAddress, { address: '127.0.0.1', family: 4 as const }],
 		]) {
 			let calls = 0
-			const verifier = createXrpcServiceJwtVerifier(audience, {
+			const verifier = createXrpcServiceJwtVerifier(service, {
 				resolver: async () => answers,
 				transport: async () => {
 					calls++
 					return response('did:web:attacker.example')
 				},
 			})
-			expect((await verifier.verify(await token('did:web:attacker.example', false), { lxm })).ok).toBe(false)
+			expect(await verifies(verifier, await token('did:web:attacker.example', false))).toBe(false)
 			expect(calls).toBe(0)
 		}
 	})
@@ -96,14 +112,14 @@ describe('XRPC service-JWT DID web resolution', () => {
 		let lookups = 0
 		const requests: PinnedIdentityRequest[] = []
 		const issuer = 'did:web:public.example%3A8443:users:alice'
-		const verifier = createXrpcServiceJwtVerifier(audience, {
+		const verifier = createXrpcServiceJwtVerifier(service, {
 			resolver: async () => (++lookups === 1 ? [publicAddress] : [{ address: '127.0.0.1', family: 4 }]),
 			transport: async (request) => {
 				requests.push(request)
 				return response(issuer)
 			},
 		})
-		expect((await verifier.verify(await token(issuer), { lxm })).ok).toBe(true)
+		expect(await verifies(verifier, await token(issuer))).toBe(true)
 		expect(lookups).toBe(1)
 		expect(requests[0]?.address).toEqual(publicAddress)
 		expect(requests[0]?.url.href).toBe('https://public.example:8443/users/alice/did.json')
@@ -114,34 +130,34 @@ describe('XRPC service-JWT DID web resolution', () => {
 		let lookups = 0
 		let calls = 0
 		const issuer = 'did:web:rebind.example'
-		const verifier = createXrpcServiceJwtVerifier(audience, {
+		const verifier = createXrpcServiceJwtVerifier(service, {
 			resolver: async () => (++lookups === 1 ? [publicAddress] : [{ address: '10.0.0.1', family: 4 }]),
 			transport: async () => {
 				calls++
 				return response(issuer)
 			},
 		})
-		expect((await verifier.verify(await token(issuer, false), { lxm })).ok).toBe(false)
+		expect(await verifies(verifier, await token(issuer, false))).toBe(false)
 		expect(lookups).toBe(2)
 		expect(calls).toBe(1)
 	})
 
 	test('does not follow redirects, even to a public address', async () => {
 		let calls = 0
-		const verifier = createXrpcServiceJwtVerifier(audience, {
+		const verifier = createXrpcServiceJwtVerifier(service, {
 			resolver: publicDns,
 			transport: async () => {
 				calls++
 				return Response.redirect('https://elsewhere.example/did.json')
 			},
 		})
-		expect((await verifier.verify(await token('did:web:public.example'), { lxm })).ok).toBe(false)
+		expect(await verifies(verifier, await token('did:web:public.example'))).toBe(false)
 		expect(calls).toBe(1)
 	})
 
 	test('caps streamed bodies without trusting content-length', async () => {
 		let cancelled = false
-		const verifier = createXrpcServiceJwtVerifier(audience, {
+		const verifier = createXrpcServiceJwtVerifier(service, {
 			resolver: publicDns,
 			transport: async () =>
 				new Response(
@@ -156,13 +172,13 @@ describe('XRPC service-JWT DID web resolution', () => {
 					{ headers: { 'content-type': 'application/json' } },
 				),
 		})
-		expect((await verifier.verify(await token('did:web:large.example'), { lxm })).ok).toBe(false)
+		expect(await verifies(verifier, await token('did:web:large.example'))).toBe(false)
 		expect(cancelled).toBe(true)
 	})
 
 	test('total deadline includes a stalled DNS resolver', async () => {
 		let calls = 0
-		const verifier = createXrpcServiceJwtVerifier(audience, {
+		const verifier = createXrpcServiceJwtVerifier(service, {
 			resolver: () => new Promise(() => {}),
 			transport: async () => {
 				calls++
@@ -170,7 +186,7 @@ describe('XRPC service-JWT DID web resolution', () => {
 			},
 		})
 		const start = Date.now()
-		expect((await verifier.verify(await token('did:web:slow.example'), { lxm })).ok).toBe(false)
+		expect(await verifies(verifier, await token('did:web:slow.example'))).toBe(false)
 		expect(Date.now() - start).toBeLessThan(6_000)
 		expect(calls).toBe(0)
 	}, 7_000)
@@ -178,7 +194,7 @@ describe('XRPC service-JWT DID web resolution', () => {
 	test('total deadline also cancels a stalled response body', async () => {
 		let cancelled = false
 		let signal: AbortSignal | undefined
-		const verifier = createXrpcServiceJwtVerifier(audience, {
+		const verifier = createXrpcServiceJwtVerifier(service, {
 			resolver: publicDns,
 			transport: async (request) => {
 				signal = request.signal
@@ -195,7 +211,7 @@ describe('XRPC service-JWT DID web resolution', () => {
 			},
 		})
 		const start = Date.now()
-		expect((await verifier.verify(await token('did:web:slow-body.example'), { lxm })).ok).toBe(false)
+		expect(await verifies(verifier, await token('did:web:slow-body.example'))).toBe(false)
 		expect(Date.now() - start).toBeLessThan(6_000)
 		expect(signal?.aborted).toBe(true)
 		expect(cancelled).toBe(true)
@@ -214,12 +230,12 @@ describe('XRPC service-JWT DID web resolution', () => {
 		})
 		try {
 			process.env.WISP_PLC_DIRECTORY_URL = `http://127.0.0.1:${server.port}`
-			const verifier = createXrpcServiceJwtVerifier(audience, {
+			const verifier = createXrpcServiceJwtVerifier(service, {
 				transport: async () => {
 					throw new Error('web transport must not handle PLC')
 				},
 			})
-			expect((await verifier.verify(await token(issuer), { lxm })).ok).toBe(true)
+			expect(await verifies(verifier, await token(issuer))).toBe(true)
 			expect(paths).toEqual([`/${encodeURIComponent(issuer)}`])
 		} finally {
 			await server.stop(true)
@@ -230,14 +246,14 @@ describe('XRPC service-JWT DID web resolution', () => {
 		process.env.NODE_ENV = 'development'
 		process.env.WISP_ALLOW_LOCALHOST_FETCH = '1'
 		let calls = 0
-		const verifier = createXrpcServiceJwtVerifier(audience, {
+		const verifier = createXrpcServiceJwtVerifier(service, {
 			resolver: async () => [{ address: '192.168.1.1', family: 4 }],
 			transport: async () => {
 				calls++
 				return response('did:web:lan.example')
 			},
 		})
-		expect((await verifier.verify(await token('did:web:lan.example', false), { lxm })).ok).toBe(false)
+		expect(await verifies(verifier, await token('did:web:lan.example', false))).toBe(false)
 		expect(calls).toBe(0)
 	})
 
@@ -252,7 +268,7 @@ describe('XRPC service-JWT DID web resolution', () => {
 			else process.env.WISP_ALLOW_LOCALHOST_FETCH = flag
 			let calls = 0
 			const issuer = 'did:web:localhost%3A3300'
-			const verifier = createXrpcServiceJwtVerifier(audience, {
+			const verifier = createXrpcServiceJwtVerifier(service, {
 				resolver: async () => [{ address: '127.0.0.1', family: 4 }],
 				transport: async ({ url }) => {
 					calls++
@@ -260,8 +276,42 @@ describe('XRPC service-JWT DID web resolution', () => {
 					return response(issuer)
 				},
 			})
-			expect((await verifier.verify(await token(issuer), { lxm })).ok).toBe(allowed)
+			expect(await verifies(verifier, await token(issuer))).toBe(allowed)
 			expect(calls).toBe(allowed ? 1 : 0)
 		})
 	}
+})
+
+describe('XRPC service-JWT audience', () => {
+	const issuer = 'did:web:caller.example'
+	for (const [aud, accepted] of [
+		[audience, true],
+		[`${audience}#wisp_xrpc`, true],
+		[`${audience}#something_else`, false],
+		['did:web:elsewhere.example', false],
+		['did:web:elsewhere.example#wisp_xrpc', false],
+	] as const) {
+		test(`${accepted ? 'accepts' : 'rejects'} aud ${aud}`, async () => {
+			let calls = 0
+			const verifier = createXrpcServiceJwtVerifier(service, {
+				resolver: publicDns,
+				transport: async () => {
+					calls++
+					return response(issuer)
+				},
+			})
+			expect(await verifies(verifier, await token(issuer, true, aud))).toBe(accepted)
+			// A token for another audience is refused before its issuer is resolved.
+			expect(calls).toBe(accepted ? 1 : 0)
+		})
+	}
+
+	test('accepts exactly the service ids the DID document publishes', async () => {
+		const verifier = createXrpcServiceJwtVerifier(
+			{ did: audience, serviceIds: ['#other_xrpc'] },
+			{ resolver: publicDns, transport: async () => response(issuer) },
+		)
+		expect(await verifies(verifier, await token(issuer, true, `${audience}#other_xrpc`))).toBe(true)
+		expect(await verifies(verifier, await token(issuer, true, `${audience}#wisp_xrpc`))).toBe(false)
+	})
 })
