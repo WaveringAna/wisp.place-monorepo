@@ -41,7 +41,7 @@ Or download a binary directly:
 
 <div class="downloads">
 
-<h2>Download v2.2.0</h2>
+<h2>Download v2.2.1</h2>
 
 <a href="https://sites.wisp.place/nekomimi.pet/wisp-cli-binaries/wisp-cli-aarch64-darwin" class="download-link" download="">
 
@@ -76,12 +76,12 @@ Or download a binary directly:
 <h3 style="margin-top: 1.5rem; margin-bottom: 0.5rem;">SHA-256 Checksums</h3>
 
 <pre style="font-size: 0.75rem; padding: 1rem;" class="language-bash" tabindex="0"><code class="language-bash">
-637be7109514acf08911b2b680932a778f744cfa9837e7250bcfa4c0844d2829  wisp-cli-aarch64-darwin
-65f485d085dab6422b29f8109bf7600fcf5c5131ea4a4fdd292e059434e52408  wisp-cli-aarch64-linux
-a4283e947021afd47344ac52fe2b40b48ccdd0b361c7e7235945f6127113c5a0  wisp-cli-darwin-universal
-b4fd7bde5af2673b5d3d88a1d3ca7e988209cf26aff65e0ba44126a162a222b0  wisp-cli-x86_64-darwin
-c829778cba4da1b5a70b424eca32dddbec1f09a9e9efb00db70d25db33ca9c5a  wisp-cli-x86_64-linux
-2af60ed9cc2cfcc1e39a8378aa4a3151ac2975aa2e189a4339968f214dff502f  wisp-cli-x86_64-windows.exe
+afcd2434aa785a755850c91160fd6a198ae793903ccf8cea90aaa80200ca3222  wisp-cli-aarch64-darwin
+84743b688123d111593f80a87ce37ad1223fdace2721b1f0d89906823d97dd23  wisp-cli-aarch64-linux
+b3c02dfee64d3c8c860ae2a282ac8c14496b4b071e9dffab518aa2977a6eb310  wisp-cli-darwin-universal
+bbda83c70e3560b07a3919cbcad745365d7132171f2ba4a5956fb1d42fe32a9c  wisp-cli-x86_64-darwin
+df336962365008746223ac4e3d9648fc4d4ef5fcc542b856a3c13d05926cd42d  wisp-cli-x86_64-linux
+f694acae90276a8df83b4c2b0b3fe2c958b8edaeab72e7b96e1362442bff2b74  wisp-cli-x86_64-windows.exe
 </code></pre>
 
 </div>
@@ -109,6 +109,9 @@ Version 2.1.2 updates the bundled Linux fallback roots to remove the emSign ECC 
 root following the eMudhra incident. Upgrade CI pins older than 2.1.2. This fallback is used
 only when Linux has no system roots and neither `SSL_CERT_FILE` nor `SSL_CERT_DIR` is set;
 keep system and custom CA stores updated separately.
+
+Version 2.2.1 keeps everything it stores in one macOS keychain item, so the keychain asks once
+for a new version instead of once for every account.
 
 ## CI/CD Integration
 
@@ -139,7 +142,7 @@ steps:
 
   - name: deploy
     command: |
-      npx --yes wispctl@2.2.0 deploy "$WISP_HANDLE" --path "$SITE_PATH" --site "$SITE_NAME" --yes
+      npx --yes wispctl@2.2.1 deploy "$WISP_HANDLE" --path "$SITE_PATH" --site "$SITE_NAME" --yes
 ```
 
 Add an app password as the secret `WISPCTL_APP_PASSWORD` in the repository's spindle settings on Tangled.

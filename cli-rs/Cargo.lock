@@ -5209,7 +5209,7 @@ dependencies = [
 
 [[package]]
 name = "wispctl"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -5245,7 +5245,7 @@ dependencies = [
 
 [[package]]
 name = "wispplace-core"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "data-encoding",
  "ignore",
@@ -5263,7 +5263,7 @@ dependencies = [
 
 [[package]]
 name = "wispplace-gzip"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "flate2",
  "serde_json",
@@ -5272,14 +5272,14 @@ dependencies = [
 
 [[package]]
 name = "wispplace-gzip-wasm"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "wispplace-gzip",
 ]
 
 [[package]]
 name = "wispplace-lexicons"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "jacquard-common",
  "jacquard-derive",
@@ -5291,7 +5291,7 @@ dependencies = [
 
 [[package]]
 name = "wispplace-ui"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "crossterm",
  "ratatui",
