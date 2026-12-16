@@ -355,6 +355,8 @@ export function createModerationStore(sql: postgres.Sql, labelerDid: string) {
 			handle: string
 			files: number
 			paths: string[]
+			/** The owner's claims (`bunny.wisp.place`); the site may answer at an address under one of them. */
+			claims: string[]
 			attempts: number
 		} | null> {
 			const [row] = await sql<
@@ -365,6 +367,7 @@ export function createModerationStore(sql: postgres.Sql, labelerDid: string) {
 					handle: string
 					files: number
 					paths: string[] | null
+					claims: string[] | null
 					triage_attempts: number
 				}[]
 			>`
@@ -372,11 +375,12 @@ export function createModerationStore(sql: postgres.Sql, labelerDid: string) {
 					(SELECT array_agg(k ORDER BY k) FROM (
 						SELECT jsonb_object_keys(sc.file_cids) AS k FROM site_cache sc
 						WHERE sc.did = s.did AND sc.rkey = s.rkey LIMIT ${MAX_MANIFEST_PATHS}
-					) keys) AS paths
+					) keys) AS paths,
+					(SELECT array_agg(d.domain ORDER BY d.domain) FROM domains d WHERE d.did = s.did) AS claims
 				FROM moderation_sites s
 				WHERE s.state = 'pending' AND NOT s.deleted AND s.triage_after <= now()
 				ORDER BY s.updated DESC LIMIT 1`
-			return row ? { ...row, paths: row.paths ?? [], attempts: row.triage_attempts } : null
+			return row ? { ...row, paths: row.paths ?? [], claims: row.claims ?? [], attempts: row.triage_attempts } : null
 		},
 		async deferTriage(uri: string, attempts: number, delaySeconds: number) {
 			await sql`

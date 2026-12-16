@@ -1,3 +1,4 @@
+import { siteAddressHost } from '@wispplace/constants/site-address'
 import { createLogger } from '@wispplace/observability'
 import {
 	credentialExfil,
@@ -186,8 +187,9 @@ function pageFacts(facts: readonly FileFacts[]): PageFacts {
 /**
  * Works through pending site versions one at a time. Every path in the site's
  * manifest is a candidate; the files are read from the shared host
- * (sites.wisp.place/<did>/<rkey>/<path>), never from a custom domain, and
- * redirects are followed only within the site, so neither a domain nor a
+ * (sites.wisp.place/<did>/<rkey>/<path>), or from the site's own address under one
+ * of its owner's claims when the shared path redirects there, never from a custom
+ * domain. Redirects are followed only within the site, so neither a domain nor a
  * _redirects rule can make this service fetch another address.
  */
 export function createTriageWorker({
@@ -195,6 +197,7 @@ export function createTriageWorker({
 	classify,
 	model,
 	sharedHost = 'sites.wisp.place',
+	baseHost = 'wisp.place',
 	fetchImpl = fetch,
 	limits = SITE_LIMITS,
 }: {
@@ -202,6 +205,7 @@ export function createTriageWorker({
 	classify: Classifier
 	model: string
 	sharedHost?: string
+	baseHost?: string
 	fetchImpl?: typeof fetch
 	limits?: SiteLimits
 }) {
@@ -213,9 +217,15 @@ export function createTriageWorker({
 	async function step(): Promise<boolean> {
 		const next = await store.nextPending()
 		if (!next) return false
+		const hosts = { baseHost, sharedSitesHost: sharedHost }
+		const aliases = next.claims.flatMap((claim) => {
+			const host = siteAddressHost(claim, next.rkey, hosts)
+			return host === null ? [] : [`https://${host}/`]
+		})
 		const fetched = await fetchSite(`https://${sharedHost}/${next.did}/${next.rkey}/`, next.paths, {
 			fetchImpl,
 			limits,
+			aliases,
 		})
 		const answered = fetched.filter((f) => f.status === 200)
 		// Just-published sites can lag behind the cache; give them a few minutes.

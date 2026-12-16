@@ -112,6 +112,8 @@ export type FetchedFile = {
 	error?: FetchError
 	/** Where an off-site redirect pointed; it is not followed. */
 	redirect?: string
+	/** The site's own address the shared path redirected to; the rest of the site is read there. */
+	base?: string
 	contentType: string
 	body: string
 	bytes: number
@@ -139,8 +141,9 @@ async function readCapped(
 
 /**
  * GET one file under `base` (https://<shared host>/<did>/<rkey>/). Redirects are
- * followed only while they stay under `base`, so a site's _redirects cannot point
- * this service at another host.
+ * followed only while they stay under `base` or one of `aliases`, the same site's
+ * addresses under its owner's claims, so a site's _redirects cannot point this
+ * service at another host or at someone else's site.
  */
 export async function fetchSiteFile(
 	base: string,
@@ -150,9 +153,11 @@ export async function fetchSiteFile(
 		fetchImpl = fetch,
 		signal,
 		limits = SITE_LIMITS,
-	}: { fetchImpl?: typeof fetch; signal?: AbortSignal; limits?: SiteLimits } = {},
+		aliases = [],
+	}: { fetchImpl?: typeof fetch; signal?: AbortSignal; limits?: SiteLimits; aliases?: readonly string[] } = {},
 ): Promise<FetchedFile> {
-	const empty = { path, contentType: '', body: '', bytes: 0, truncated: false }
+	let moved: string | undefined
+	const empty = () => ({ path, contentType: '', body: '', bytes: 0, truncated: false, ...(moved && { base: moved }) })
 	const prefix = new URL(base)
 	let url = new URL(path === '/' ? '' : path.split('/').map(encodeURIComponent).join('/'), prefix)
 	const timeout = AbortSignal.timeout(limits.fileTimeoutMs)
@@ -168,34 +173,45 @@ export async function fetchSiteFile(
 			if (res.status >= 300 && res.status < 400 && location) {
 				await res.body?.cancel().catch(() => {})
 				const next = new URL(location, url)
-				const inside = next.origin === prefix.origin && next.pathname.startsWith(prefix.pathname)
+				const alias = aliases.find((a) => next.href.startsWith(a))
+				const inside =
+					alias !== undefined || (next.origin === prefix.origin && next.pathname.startsWith(prefix.pathname))
 				if (!inside || hop >= limits.redirects)
-					return { ...empty, status: res.status, error: 'redirect', redirect: shortUrl(next.href) }
+					return { ...empty(), status: res.status, error: 'redirect', redirect: shortUrl(next.href) }
+				if (alias !== undefined) moved = alias
 				url = next
 				continue
 			}
 			const contentType = res.headers.get('content-type') ?? ''
 			if (res.status !== 200) {
 				await res.body?.cancel().catch(() => {})
-				return { ...empty, status: res.status, contentType }
+				return { ...empty(), status: res.status, contentType }
 			}
-			return { ...empty, status: 200, contentType, ...(await readCapped(res, maxBytes)) }
+			return { ...empty(), status: 200, contentType, ...(await readCapped(res, maxBytes)) }
 		}
 	} catch (error) {
 		const name = (error as Error).name
-		return { ...empty, status: 0, error: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'network' }
+		return { ...empty(), status: 0, error: name === 'TimeoutError' || name === 'AbortError' ? 'timeout' : 'network' }
 	}
 }
 
-/** `/` and then the planned files, one at a time, within the byte and time budget. */
+/**
+ * `/` and then the planned files, one at a time, within the byte and time budget. When `/` is
+ * redirected to one of `aliases`, the site's own address, the planned files are read there.
+ */
 export async function fetchSite(
 	base: string,
 	paths: readonly string[],
-	{ fetchImpl = fetch, limits = SITE_LIMITS }: { fetchImpl?: typeof fetch; limits?: SiteLimits } = {},
+	{
+		fetchImpl = fetch,
+		limits = SITE_LIMITS,
+		aliases = [],
+	}: { fetchImpl?: typeof fetch; limits?: SiteLimits; aliases?: readonly string[] } = {},
 ): Promise<FetchedFile[]> {
 	const deadline = AbortSignal.timeout(limits.deadlineMs)
-	const options = { fetchImpl, signal: deadline, limits }
+	const options = { fetchImpl, signal: deadline, limits, aliases }
 	const root = await fetchSiteFile(base, '/', limits.rootBytes, options)
+	const siteBase = root.base ?? base
 	// `/` already serves the top-level index page when it answers
 	const planned = planFiles(
 		paths.filter((p) => root.status !== 200 || !/^index\.html?$/i.test(p)),
@@ -208,7 +224,7 @@ export async function fetchSite(
 			out.push({ path, status: 0, error: 'budget', contentType: '', body: '', bytes: 0, truncated: false })
 			continue
 		}
-		const file = await fetchSiteFile(base, path, Math.min(limits.fileBytes, left), options)
+		const file = await fetchSiteFile(siteBase, path, Math.min(limits.fileBytes, left), options)
 		left -= file.bytes
 		out.push(file)
 	}
@@ -357,7 +373,9 @@ export function readFile(file: FetchedFile, sharedHost: string, textChars: numbe
 	const kind = (declared === 'text' || declared === 'other') && LOOKS_HTML.test(body.slice(0, 2048)) ? 'html' : declared
 	const html = kind === 'html'
 	const hrefs = [...body.matchAll(/https?:\/\/[^\s"'`<>()\\]+/gi)].map(([u]) => u)
-	const urls = [...new Set(hrefs.map(shortUrl).filter((u) => u && !u.startsWith(`${sharedHost}/`)))].slice(0, 20)
+	// site addresses (`<rkey>--<label>.sites.…`) are wisp-hosted like the shared path
+	const onSites = (host: string) => host === sharedHost || host.endsWith(`.${sharedHost}`)
+	const urls = [...new Set(hrefs.map(shortUrl).filter((u) => u && !onSites(u.split('/')[0] ?? '')))].slice(0, 20)
 	const hosts = [...new Set(urls.map((u) => u.split('/')[0] ?? ''))].filter(Boolean).sort()
 	const forms = html ? blocks(body, lower, 'form', 5).map(formFacts) : []
 	const scripts = html ? blocks(body, lower, 'script', 50) : []
@@ -370,7 +388,7 @@ export function readFile(file: FetchedFile, sharedHost: string, textChars: numbe
 	const signals = SIGNAL_PATTERNS.filter(([, re]) => re.test(body)).map(([s]) => s)
 	const offSite = (action: string) => {
 		try {
-			return /^https?:/i.test(action) && new URL(action).host !== sharedHost
+			return /^https?:/i.test(action) && !onSites(new URL(action).host)
 		} catch {
 			return false
 		}

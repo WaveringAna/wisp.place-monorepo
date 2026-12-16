@@ -34,7 +34,7 @@ const BENIGN: Record<string, string> = {
 type Saved = { uri: string; triage: Triage; facts: unknown }
 
 /** One pending site at the store boundary; records what the worker saves or defers. */
-function fakeStore(paths: string[]) {
+function fakeStore(paths: string[], claims: string[] = []) {
 	const saved: Saved[] = []
 	const deferred: number[] = []
 	let attempts = 0
@@ -50,6 +50,7 @@ function fakeStore(paths: string[]) {
 						handle: '',
 						files: paths.length,
 						paths,
+						claims,
 						attempts,
 					},
 		deferTriage: async (_uri: string, next: number) => {
@@ -196,6 +197,39 @@ describe('site files', () => {
 		expect(readFile(files[1] as never, 'sites.wisp.place', 100).signals).toContain('redirects off-site')
 	})
 
+	test("a shared path that moved to the site's own address is read there, and only there", async () => {
+		const ADDRESS = 'https://site--robin.sites.wisp.place/'
+		const urls: string[] = []
+		const fetchImpl = (async (input: string | URL) => {
+			const url = String(input)
+			urls.push(url)
+			// the shared path answers every request with the site's address, as hosting does for owners with a claim
+			if (url.startsWith(BASE)) {
+				const rest = url.slice(BASE.length)
+				return new Response(null, { status: 308, headers: { location: `${ADDRESS}${rest}` } })
+			}
+			if (!url.startsWith(ADDRESS)) return new Response('wrong host', { status: 599 })
+			const path = url.slice(ADDRESS.length) || '/'
+			if (path === 'go.html')
+				return new Response(null, { status: 302, headers: { location: 'https://site--mallory.sites.wisp.place/' } })
+			const page = BENIGN[path]
+			return page === undefined
+				? new Response('not found', { status: 404 })
+				: new Response(page, { headers: { 'content-type': 'text/html' } })
+		}) as unknown as typeof fetch
+		const files = await fetchSite(BASE, ['about.html', 'go.html'], { fetchImpl, aliases: [ADDRESS] })
+		expect(files[0]).toMatchObject({ path: '/', status: 200, base: ADDRESS })
+		const byPath = (p: string) => files.find((f) => f.path === p)
+		expect(byPath('about.html')).toMatchObject({ status: 200, body: BENIGN['about.html'] })
+		expect(byPath('go.html')).toMatchObject({ status: 302, error: 'redirect' })
+		// after the first hop, files are asked of the address directly
+		expect(urls.filter((u) => u.startsWith(BASE))).toEqual([BASE])
+		expect(urls.some((u) => u.includes('mallory'))).toBe(false)
+
+		const elsewhere = await fetchSite(BASE, [], { fetchImpl, aliases: ['https://site--other.sites.wisp.place/'] })
+		expect(elsewhere[0]).toMatchObject({ path: '/', status: 308, error: 'redirect' })
+	})
+
 	test('bounds: file count, bytes per file and in total', async () => {
 		const big = `<p>${'spam '.repeat(40_000)}</p>`
 		const pages = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`p${String(i).padStart(2, '0')}.html`, big]))
@@ -237,6 +271,21 @@ describe('triage worker', () => {
 		expect(saved[0]?.triage).toMatchObject({ flag: true, category: 'phishing', files: ['mail/verify/login.html'] })
 		expect(saved[0]?.triage.reason).toStartWith('mail/verify/login.html: ')
 		expect(saved[0]?.facts).toMatchObject({ title: 'Acme Mail - Sign in' })
+	})
+
+	test("the owner's claim lets the worker follow the shared path to the site's address", async () => {
+		const { store, saved } = fakeStore(['mail/verify/login.html'], ['robin.wisp.place'])
+		const ADDRESS = 'https://site--robin.sites.wisp.place/'
+		const fetchImpl = (async (input: string | URL) => {
+			const url = String(input)
+			if (url.startsWith(BASE))
+				return new Response(null, { status: 308, headers: { location: `${ADDRESS}${url.slice(BASE.length)}` } })
+			if (url === `${ADDRESS}mail/verify/login.html`)
+				return new Response(PHISH, { headers: { 'content-type': 'text/html' } })
+			return new Response('not found', { status: 404 })
+		}) as unknown as typeof fetch
+		await createTriageWorker({ store, model: 'test-model', fetchImpl, classify: classifier(fine).classify }).drain()
+		expect(saved[0]?.triage).toMatchObject({ flag: true, category: 'phishing', files: ['mail/verify/login.html'] })
 	})
 
 	test('the credential-to-webhook shape flags the site even when the model lets it through', async () => {

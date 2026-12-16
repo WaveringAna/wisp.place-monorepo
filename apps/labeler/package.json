@@ -10,6 +10,7 @@
     "@atproto/crypto": "^0.4.5",
     "@atproto/lex-cbor": "^0.0.9",
     "@atproto/oauth-client-node": "^0.3.17",
+    "@wispplace/constants": "workspace:*",
     "@wispplace/database": "workspace:*",
     "@wispplace/observability": "workspace:*",
     "@wispplace/safe-fetch": "workspace:*",
