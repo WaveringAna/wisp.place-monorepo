@@ -4,6 +4,7 @@ import { signCookie } from 'elysia/utils'
 import { logsDuring } from '../lib/collected-logs'
 import { clearSessionCache } from '../lib/wisp-auth'
 import { createAuthRoutes } from './auth'
+import { fakeDashboardReads } from './dashboard-reads-test-kit'
 import { createDomainRoutes, type DomainRouteDeps } from './domain'
 import { createSecretRoutes } from './secret'
 import { createSiteRoutes } from './site'
@@ -82,7 +83,7 @@ const secretRoutes = createSecretRoutes({
 		secretDatabaseCalls++
 		return true
 	},
-	listWebhookSecrets: async () => [],
+	dashboardReads: fakeDashboardReads({ listWebhookSecrets: async () => [] }),
 	rotateWebhookSecret: async (_did: string, _name: string, token?: string) => {
 		secretDatabaseCalls++
 		suppliedSecretTokens.push(token)
@@ -92,7 +93,7 @@ const secretRoutes = createSecretRoutes({
 
 const webhookRoutes = createWebhookRoutes({
 	consumeWebhookMutationRateLimit: async () => true,
-	getWebhookEventHistory: fail,
+	dashboardReads: fakeDashboardReads({ getWebhookEventHistory: fail }),
 	withWebhookOwnerMutationLock: async <T>(_did: string, operation: () => Promise<T>): Promise<T> => await operation(),
 })
 

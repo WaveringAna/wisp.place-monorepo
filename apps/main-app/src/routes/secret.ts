@@ -7,7 +7,7 @@ import {
 import { createLogger } from '@wispplace/observability'
 import { Elysia, t } from 'elysia'
 import type * as database from '../lib/db'
-import { requireAuth, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
+import { deriveAccountReads, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
 
 const logger = createLogger('main-app')
 const isWebhookSecretEncryptionUnavailable = (error: unknown): boolean =>
@@ -16,30 +16,27 @@ const isWebhookSecretEncryptionUnavailable = (error: unknown): boolean =>
 const invalidSecretNameResponse = { success: false, error: 'Invalid secret name' }
 const invalidSecretTokenResponse = { success: false, error: 'Invalid secret token' }
 
-/** The webhook signing secrets table on the primary. */
+/** Writes to the webhook signing secrets table on the primary; the list reads through the request's reads. */
 export type SecretRouteDeps = Pick<
 	typeof database,
-	'createWebhookSecret' | 'deleteWebhookSecret' | 'listWebhookSecrets' | 'rotateWebhookSecret'
+	'createWebhookSecret' | 'dashboardReads' | 'deleteWebhookSecret' | 'rotateWebhookSecret'
 >
 
 export const createSecretRoutes =
-	({ createWebhookSecret, deleteWebhookSecret, listWebhookSecrets, rotateWebhookSecret }: SecretRouteDeps) =>
+	({ createWebhookSecret, dashboardReads, deleteWebhookSecret, rotateWebhookSecret }: SecretRouteDeps) =>
 	(client: NodeOAuthClient, cookieSecret: string) =>
 		new Elysia({
 			prefix: '/api/secret',
 			cookie: { secrets: cookieSecret, sign: [SESSION_COOKIE_NAME] },
 		})
-			.derive(async ({ cookie, request }) => {
-				const auth = await requireAuth(client, cookie, request.headers.get('cookie'))
-				return { auth }
-			})
+			.derive(deriveAccountReads(client, dashboardReads, cookieSecret))
 			/**
 			 * GET /api/secret
 			 * Lists signing secrets (names + metadata only, never tokens) for the authenticated user.
 			 */
-			.get('/', async ({ auth, set }) => {
+			.get('/', async ({ auth, reads, set }) => {
 				try {
-					const secrets = await listWebhookSecrets(auth.did)
+					const secrets = await reads.listWebhookSecrets(auth.did)
 					return { success: true, secrets }
 				} catch {
 					logger.error('[Secret] List failed')

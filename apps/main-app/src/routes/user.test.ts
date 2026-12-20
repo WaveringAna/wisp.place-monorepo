@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { type AccountAddresses, NO_ADDRESSES } from '@wispplace/constants'
 import { signCookie } from 'elysia/utils'
 import { logsDuring } from '../lib/collected-logs'
+import { dashboardReadYourWritesCookie } from '../lib/read-your-writes'
 import { createSiteAddresses } from '../lib/site-addresses'
 import { clearSessionCache, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
+import { fakeDashboardReads } from './dashboard-reads-test-kit'
 import { createUserRoutes } from './user'
 
 const DID = 'did:web:example.com'
@@ -31,7 +33,8 @@ let account: AccountAddresses = NO_ADDRESSES
 // The firehose has fenced `just-deployed`; nothing else.
 const mgets: string[][] = []
 const userRouteDeps: Parameters<typeof createUserRoutes>[0] = {
-	eventualRead: {
+	dashboardReads: fakeDashboardReads({
+		getAccountAddresses: async () => account,
 		getDomainsForDid: async () => ({ customDomains: [], wispDomains: [] }),
 		getDomainsForSite: async () => [],
 		getSitesWithDomainsForDid: async () => [
@@ -47,7 +50,7 @@ const userRouteDeps: Parameters<typeof createUserRoutes>[0] = {
 		],
 		getSupporterStatus: async () => true,
 		getUserStatus: async () => ({ domain: null, sites: [] }),
-	},
+	}),
 	getDomainsForDid: async () => ({
 		customDomains: [{ id: 'fresh', domain: 'just-added.example' }],
 		wispDomains: [],
@@ -219,5 +222,39 @@ describe('site addresses', () => {
 			{ domain: 'bunny.wisp.place', rkey: 'site-a', sitesDefault: false, sitesHost: 'sites.wisp.place' },
 			{ domain: 'zines.wisp.place', rkey: null, sitesDefault: true, sitesHost: 'sites.wisp.place' },
 		])
+	})
+})
+
+describe('read-your-writes', () => {
+	test("each request's reads are routed by the write position its browser carries", async () => {
+		const dashboardReads = fakeDashboardReads({
+			getSitesWithDomainsForDid: async () => [],
+			getAccountAddresses: async () => account,
+		})
+		const app = createUserRoutes({ ...userRouteDeps, dashboardReads })(
+			client as never,
+			COOKIE_SECRET,
+			async () => new Response('{}'),
+		)
+		const readYourWrites = dashboardReadYourWritesCookie(COOKIE_SECRET)
+		const wrote = `${cookie}; ${readYourWrites.name}=${readYourWrites.valueFor(0x2a00n)}`
+		const forged = `${cookie}; ${dashboardReadYourWritesCookie('another secret').name}=${dashboardReadYourWritesCookie('another secret').valueFor(0x2a00n)}`
+
+		for (const header of [cookie, wrote, forged]) {
+			const response = await app.handle(new Request('http://localhost/api/user/sites', { headers: { cookie: header } }))
+			expect(response.status).toBe(200)
+		}
+		expect(dashboardReads.minLsns).toEqual([null, 0x2a00n, null])
+	})
+
+	test('a signed-in account whose session row the reads confirm is never restored', async () => {
+		const restores: string[] = []
+		const app = createUserRoutes(userRouteDeps)(
+			{ restore: async (did: string) => restores.push(did) } as never,
+			COOKIE_SECRET,
+			async () => new Response('{}'),
+		)
+		expect((await app.handle(signedIn('/api/user/status'))).status).toBe(200)
+		expect(restores).toEqual([])
 	})
 })

@@ -13,7 +13,7 @@ import { createLogger } from '@wispplace/observability'
 import { Elysia, t } from 'elysia'
 import type * as database from '../lib/db'
 import { sqlStateFromError } from '../lib/migration-runner'
-import { requireAuth, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
+import { deriveAccountReads, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
 
 const logger = createLogger('main-app')
 const allowLoopbackWebhookDevelopment =
@@ -49,23 +49,20 @@ const describeUpstreamError = (error: unknown): Record<string, string | number> 
 	return details
 }
 
-/** The owner lock, mutation rate limit and delivery history, all on the primary. */
+/** The owner lock and mutation rate limit on the primary; delivery history through the request's reads. */
 export type WebhookRouteDeps = Pick<
 	typeof database,
-	'consumeWebhookMutationRateLimit' | 'getWebhookEventHistory' | 'withWebhookOwnerMutationLock'
+	'consumeWebhookMutationRateLimit' | 'dashboardReads' | 'withWebhookOwnerMutationLock'
 >
 
 export const createWebhookRoutes =
-	({ consumeWebhookMutationRateLimit, getWebhookEventHistory, withWebhookOwnerMutationLock }: WebhookRouteDeps) =>
+	({ consumeWebhookMutationRateLimit, dashboardReads, withWebhookOwnerMutationLock }: WebhookRouteDeps) =>
 	(client: NodeOAuthClient, cookieSecret: string) =>
 		new Elysia({
 			prefix: '/api/webhook',
 			cookie: { secrets: cookieSecret, sign: [SESSION_COOKIE_NAME] },
 		})
-			.derive(async ({ cookie, request }) => {
-				const auth = await requireAuth(client, cookie, request.headers.get('cookie'))
-				return { auth }
-			})
+			.derive(deriveAccountReads(client, dashboardReads, cookieSecret))
 			/**
 			 * POST /api/webhook
 			 * Creates a validated place.wisp.v2.wh record in the user's PDS.
@@ -207,10 +204,10 @@ export const createWebhookRoutes =
 					}),
 				},
 			)
-			/** GET /api/webhook/events: owner-visible delivery history stays on primary. */
-			.get('/events', async ({ auth, set }) => {
+			/** GET /api/webhook/events: the owner's delivery history, newest first. */
+			.get('/events', async ({ auth, reads, set }) => {
 				try {
-					const rows = await getWebhookEventHistory(auth.did)
+					const rows = await reads.getWebhookEventHistory(auth.did)
 					const events = rows.map((r) => ({
 						ownerDid: auth.did,
 						rkey: r.rkey,

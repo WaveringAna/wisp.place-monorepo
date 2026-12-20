@@ -11,7 +11,7 @@ import type * as database from '../lib/db'
 import type { BackfillSitesFromPds } from '../lib/pds-backfill'
 import type { SiteAddresses } from '../lib/site-addresses'
 import { flagSitesNeedingAttention, type SiteFenceReader } from '../lib/site-attention'
-import { requireAuth, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
+import { deriveAccountReads, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
 
 const logger = createLogger('main-app')
 // Identity documents are remote, user-controlled data. Keep the pinned transport
@@ -24,14 +24,13 @@ const presentationIdentityGet: IdentityGetFetcher = (url, options) =>
 	presentationIdentityCache.get(url, { staleIfError: true, signal: options?.signal })
 
 /**
- * The dashboard's reads, eventual and primary, the PDS backfill behind `/sync`,
- * and the Redis fences that flag sites needing attention.
+ * The dashboard's reads, per request and primary, the PDS backfill behind
+ * `/sync`, and the Redis fences that flag sites needing attention.
  */
-export type UserRouteDeps = Pick<typeof database, 'getDomainsForDid' | 'getSitesWithDomainsForDid'> & {
-	eventualRead: Pick<
-		typeof database.eventualRead,
-		'getDomainsForDid' | 'getDomainsForSite' | 'getSitesWithDomainsForDid' | 'getSupporterStatus' | 'getUserStatus'
-	>
+export type UserRouteDeps = Pick<
+	typeof database,
+	'dashboardReads' | 'getDomainsForDid' | 'getSitesWithDomainsForDid'
+> & {
 	backfillSitesFromPds: BackfillSitesFromPds
 	connectSiteFenceReader: () => Promise<SiteFenceReader | null>
 	siteAddresses: Pick<SiteAddresses, 'read' | 'addressOf' | 'defaultClaim' | 'sitesHost'>
@@ -39,7 +38,7 @@ export type UserRouteDeps = Pick<typeof database, 'getDomainsForDid' | 'getSites
 
 export const createUserRoutes =
 	({
-		eventualRead,
+		dashboardReads,
 		getDomainsForDid,
 		getSitesWithDomainsForDid,
 		backfillSitesFromPds,
@@ -54,18 +53,14 @@ export const createUserRoutes =
 				sign: [SESSION_COOKIE_NAME],
 			},
 		})
-			.derive(async ({ cookie, request }) => {
-				const auth = await requireAuth(client, cookie, request.headers.get('cookie'))
-				return { auth }
-			})
+			.derive(deriveAccountReads(client, dashboardReads, cookieSecret))
 			/**
 			 * GET /api/user/status
 			 * Success: { did, hasSites, hasDomain, domain, sitesCount }
 			 */
-			.get('/status', async ({ auth }) => {
+			.get('/status', async ({ auth, reads }) => {
 				try {
-					// Presentation-only status may be briefly stale when a replica is configured.
-					const { sites, domain } = await eventualRead.getUserStatus(auth.did)
+					const { sites, domain } = await reads.getUserStatus(auth.did)
 
 					return {
 						did: auth.did,
@@ -83,7 +78,7 @@ export const createUserRoutes =
 			 * GET /api/user/info
 			 * Success: { did, handle, isSupporter }
 			 */
-			.get('/info', async ({ auth }) => {
+			.get('/info', async ({ auth, reads }) => {
 				try {
 					const [resolvedHandle, supporter] = await Promise.all([
 						getHandleForDid(auth.did, identityGet).catch(() => {
@@ -91,7 +86,7 @@ export const createUserRoutes =
 							return null
 						}),
 						// This only controls the displayed badge. Domain-limit enforcement stays primary.
-						eventualRead.getSupporterStatus(auth.did),
+						reads.getSupporterStatus(auth.did),
 					])
 					const handle = resolvedHandle ?? 'unknown'
 
@@ -115,12 +110,16 @@ export const createUserRoutes =
 			 * list view needs one request rather than one per site, its `address`
 			 * ({ domain, url, pinned }, null without a wisp subdomain), and
 			 * `needs_attention: true` when its repairs were dead-lettered.
-			 * `?fresh=1` reads the primary, for a dashboard waiting on a deploy or delete it just made.
+			 * `?fresh=1` reads the primary, for a dashboard waiting on a deploy or delete it just made:
+			 * the firehose writes those, so this browser's read-your-writes cookie cannot cover them.
 			 */
-			.get('/sites', async ({ auth, query }) => {
+			.get('/sites', async ({ auth, query, reads }) => {
 				try {
-					const read = query.fresh === '1' ? getSitesWithDomainsForDid : eventualRead.getSitesWithDomainsForDid
-					const [listed, account] = await Promise.all([read(auth.did), siteAddresses.read(auth.did)])
+					const [listed, account] = await Promise.all(
+						query.fresh === '1'
+							? [getSitesWithDomainsForDid(auth.did), siteAddresses.read(auth.did)]
+							: [reads.getSitesWithDomainsForDid(auth.did), reads.getAccountAddresses(auth.did)],
+					)
 					const sites = await flagSitesNeedingAttention(listed, connectSiteFenceReader)
 					return { sites: sites.map((site) => ({ ...site, address: siteAddresses.addressOf(account, site.rkey) })) }
 				} catch {
@@ -132,15 +131,15 @@ export const createUserRoutes =
 			 * GET /api/user/domains
 			 * Success: { wispDomains: [{ domain, rkey, sitesDefault, sitesHost }], customDomains }
 			 * `sitesDefault` marks the claim the account's unpinned sites live under.
-			 * `?fresh=1` reads the primary: a replica can still lag a change the user just made.
+			 * `?fresh=1` reads the primary; without it the list waits for this browser's own last write.
 			 */
-			.get('/domains', async ({ auth, query }) => {
+			.get('/domains', async ({ auth, query, reads }) => {
 				try {
-					const read = query.fresh === '1' ? getDomainsForDid : eventualRead.getDomainsForDid
-					const [{ wispDomains, customDomains }, account] = await Promise.all([
-						read(auth.did),
-						siteAddresses.read(auth.did),
-					])
+					const [{ wispDomains, customDomains }, account] = await Promise.all(
+						query.fresh === '1'
+							? [getDomainsForDid(auth.did), siteAddresses.read(auth.did)]
+							: [reads.getDomainsForDid(auth.did), reads.getAccountAddresses(auth.did)],
+					)
 					const sitesDefault = siteAddresses.defaultClaim(account)
 
 					return {
@@ -176,10 +175,10 @@ export const createUserRoutes =
 			 * GET /api/user/site/:rkey/domains
 			 * Success: { rkey, domains }
 			 */
-			.get('/site/:rkey/domains', async ({ auth, params }) => {
+			.get('/site/:rkey/domains', async ({ auth, params, reads }) => {
 				try {
 					const { rkey } = params
-					const domains = await eventualRead.getDomainsForSite(auth.did, rkey)
+					const domains = await reads.getDomainsForSite(auth.did, rkey)
 
 					return {
 						rkey,

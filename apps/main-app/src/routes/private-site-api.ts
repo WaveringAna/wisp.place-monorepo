@@ -2,21 +2,21 @@ import type { NodeOAuthClient } from '@atproto/oauth-client-node'
 import { createLogger } from '@wispplace/observability'
 import { InvalidExpiryError, isExpired } from '@wispplace/private-sites'
 import { Elysia } from 'elysia'
+import { dashboardReads } from '../lib/db'
 import { privateOwnerUrl, privateShareUrl, privateSiteUrl, shortShareUrl } from '../lib/private-site-origin'
 import { PrivateSiteUploadError, readPrivateSiteUpload } from '../lib/private-site-upload'
-import { createOwnerHandoff, listShares } from '../lib/private-sites-db'
+import { createOwnerHandoff } from '../lib/private-sites-db'
 import {
 	createSiteShare,
 	deleteOwnedPrivateSite,
 	ingestPrivateSite,
-	listOwnedPrivateSites,
 	listSiteShares,
 	PrivateSiteError,
 	requireOwnedSite,
 	revokeSiteShare,
 } from '../lib/private-sites-service'
 import { SlingshotHandleResolver } from '../lib/slingshot-handle-resolver'
-import { requireAuth, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
+import { deriveAccountReads, SESSION_COOKIE_NAME } from '../lib/wisp-auth'
 
 const logger = createLogger('main-app')
 
@@ -50,33 +50,26 @@ export const privateSiteApiRoutes = (client: NodeOAuthClient, cookieSecret: stri
 		prefix: '/api/user/private-sites',
 		cookie: { secrets: cookieSecret, sign: [SESSION_COOKIE_NAME] },
 	})
-		.derive(async ({ cookie, request }) => {
-			const auth = await requireAuth(client, cookie, request.headers.get('cookie'))
-			return { auth }
-		})
-		.get('/', async ({ auth, set }) => {
+		.derive(deriveAccountReads(client, dashboardReads, cookieSecret))
+		.get('/', async ({ auth, reads, set }) => {
 			try {
 				const now = new Date()
-				const sites = await listOwnedPrivateSites(auth.did)
+				// One query with each site's active share count, rather than one more per site.
+				const sites = await reads.listPrivateSites(auth.did)
 
-				const withShares = await Promise.all(
-					sites.map(async (site) => {
-						const shares = await listShares(site.siteId)
-						return {
-							siteId: site.siteId,
-							name: site.name,
-							fileCount: site.fileCount,
-							totalBytes: site.totalBytes,
-							expiresAt: site.expiresAt ? site.expiresAt.toISOString() : null,
-							createdAt: site.createdAt.toISOString(),
-							expired: isExpired(site.expiresAt, now),
-							shareCount: shares.filter((s) => shareStatus(s, now) === 'active').length,
-							url: privateSiteUrl(site.siteId),
-						}
-					}),
-				)
-
-				return { sites: withShares }
+				return {
+					sites: sites.map((site) => ({
+						siteId: site.siteId,
+						name: site.name,
+						fileCount: site.fileCount,
+						totalBytes: site.totalBytes,
+						expiresAt: site.expiresAt ? site.expiresAt.toISOString() : null,
+						createdAt: site.createdAt.toISOString(),
+						expired: isExpired(site.expiresAt, now),
+						shareCount: site.activeShares,
+						url: privateSiteUrl(site.siteId),
+					})),
+				}
 			} catch (err) {
 				logger.error('[PrivateSite] List error', err)
 				return errorResponse(err, set)

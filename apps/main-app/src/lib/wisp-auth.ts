@@ -2,8 +2,9 @@ import type { Did } from '@atproto/api'
 import type { NodeOAuthClient, OAuthSession } from '@atproto/oauth-client-node'
 import { countCookieOccurrences } from '@wispplace/private-sites'
 import type { Cookie } from 'elysia'
-import type { DashboardReads, DashboardSessionStatus } from './dashboard-reads'
+import type { DashboardReadRouter, DashboardReads, DashboardSessionStatus } from './dashboard-reads'
 import { logger } from './logger'
+import { dashboardReadYourWritesCookie } from './read-your-writes'
 
 // __Host- prevents user-content subdomains from tossing a competing account cookie.
 export const SESSION_COOKIE_NAME = process.env.NODE_ENV === 'production' ? '__Host-did' : 'did'
@@ -227,4 +228,17 @@ export const requireAccount = async (
 		throw new Error('Authentication required')
 	}
 	return account
+}
+
+/**
+ * The derive for dashboard routes that mostly read: the request's reads, routed
+ * by its read-your-writes cookie, and the account they authenticated.
+ */
+export const deriveAccountReads = (client: NodeOAuthClient, router: DashboardReadRouter, cookieSecret: string) => {
+	const readYourWrites = dashboardReadYourWritesCookie(cookieSecret)
+	return async ({ cookie, request }: { cookie: Record<string, Cookie<unknown>>; request: Request }) => {
+		const cookieHeader = request.headers.get('cookie')
+		const reads = router.forRequest(readYourWrites.minLsn(cookieHeader))
+		return { auth: await requireAccount(client, reads, cookie, cookieHeader), reads }
+	}
 }

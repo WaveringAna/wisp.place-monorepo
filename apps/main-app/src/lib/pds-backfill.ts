@@ -79,7 +79,7 @@ export const listSiteRecords = async (did: string, fetchPage: SiteRecordPageFetc
 
 /** Pages listed through the user's OAuth session, as the cookie dashboard does. */
 export const oauthSiteRecordPages =
-	(session: OAuthSession): SiteRecordPageFetcher =>
+	(session: Pick<OAuthSession, 'fetchHandler'>): SiteRecordPageFetcher =>
 	async (did, cursor, limit) => {
 		const agent = new Agent((url, init) => session.fetchHandler(url, init))
 		const { data } = await agent.com.atproto.repo.listRecords({ repo: did, collection: 'place.wisp.fs', limit, cursor })
@@ -168,7 +168,7 @@ export const createPdsBackfill = ({ db, connectRedis }: PdsBackfillDeps) => {
 export type BackfillSites = ReturnType<typeof createPdsBackfill>
 
 /** The cookie dashboard's backfill, listing through the user's OAuth session. */
-export type BackfillSitesFromPds = (did: string, session: OAuthSession) => Promise<BackfillResult>
+export type BackfillSitesFromPds = (did: string, session: Pick<OAuthSession, 'fetchHandler'>) => Promise<BackfillResult>
 
 export const backfillThroughSession =
 	(backfill: BackfillSites): BackfillSitesFromPds =>
