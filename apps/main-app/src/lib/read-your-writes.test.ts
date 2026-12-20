@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
+import { Elysia } from 'elysia'
 import {
 	createReadYourWritesCookie,
 	createReplayWait,
+	createWritePositionCapture,
 	formatLsn,
 	type Lsn,
 	parseLsn,
@@ -172,5 +174,75 @@ describe('replay wait', () => {
 		expect(await wait.reached(1n)).toBe(false)
 		expect(performance.now() - started).toBeLessThan(200)
 		expect(calls).toBe(1)
+	})
+})
+
+describe('write position capture', () => {
+	const cookie = createReadYourWritesCookie({ secret: 'secret', secure: true })
+	const app = (position: () => Promise<bigint | null>) => {
+		let reads = 0
+		const capture = createWritePositionCapture({
+			cookie,
+			currentWritePosition: async () => {
+				reads++
+				return await position()
+			},
+		})
+		const instance = new Elysia()
+			.onAfterHandle(capture)
+			.post('/api/secret', () => ({ success: true }))
+			.delete('/api/secret/:name', ({ set }) => {
+				set.status = 404
+				return { success: false }
+			})
+			.put('/api/raw', () => new Response('{}', { status: 409 }))
+			.post('/api/broken', () => {
+				throw new Error('write failed')
+			})
+			.get('/api/secret', () => ({ secrets: [] }))
+			.post('/xrpc/place.wisp.v2.thing', () => ({}))
+		return { instance, reads: () => reads }
+	}
+	const setCookie = (response: Response) => response.headers.get('set-cookie')
+	const call = (instance: { handle(request: Request): Promise<Response> }, method: string, path: string) =>
+		instance.handle(new Request(`http://localhost${path}`, { method }))
+
+	test('a successful API write hands back the primary position as a signed, scoped cookie', async () => {
+		const { instance, reads } = app(async () => 0x16b374d848n)
+		const header = setCookie(await call(instance, 'POST', '/api/secret'))
+		expect(header).toContain(`${cookie.name}=1.16b374d848.`)
+		expect(header).toContain('Path=/api')
+		expect(header).toContain('HttpOnly')
+		expect(header).toContain('Secure')
+		expect(header).toContain('SameSite=Strict')
+		expect(header).toContain('Max-Age=30')
+		const value = header!.split(';')[0]!
+		expect(cookie.minLsn(value)).toBe(0x16b374d848n)
+		expect(reads()).toBe(1)
+	})
+
+	test('reads, failed writes and XRPC calls cost no extra primary round trip', async () => {
+		const { instance, reads } = app(async () => 1n)
+		expect(setCookie(await call(instance, 'GET', '/api/secret'))).toBeNull()
+		expect(setCookie(await call(instance, 'DELETE', '/api/secret/x'))).toBeNull()
+		expect(setCookie(await call(instance, 'PUT', '/api/raw'))).toBeNull()
+		expect((await call(instance, 'POST', '/api/broken')).status).toBe(500)
+		expect(setCookie(await call(instance, 'POST', '/xrpc/place.wisp.v2.thing'))).toBeNull()
+		expect(reads()).toBe(0)
+	})
+
+	test('without a replica, or when the position cannot be read, the write still answers', async () => {
+		const none = app(async () => null)
+		const response = await call(none.instance, 'POST', '/api/secret')
+		expect(response.status).toBe(200)
+		expect(setCookie(response)).toBeNull()
+
+		const failing = app(async () => {
+			throw new Error('primary unreachable')
+		})
+		const failed = await call(failing.instance, 'POST', '/api/secret')
+		expect(failed.status).toBe(200)
+		expect(await failed.json()).toEqual({ success: true })
+		expect(setCookie(failed)).toBeNull()
 	})
 })

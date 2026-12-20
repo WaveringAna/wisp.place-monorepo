@@ -14,6 +14,7 @@ import { dashboardClientMetadata, resolveDashboardConfig } from './lib/dashboard
 import {
 	closeDatabase,
 	connectionWarmingIntervalMs,
+	currentPrimaryWritePosition,
 	getCookieSecret,
 	getDatabaseReadHealth,
 	getWebhookSecretEncryptionHealth,
@@ -39,6 +40,7 @@ import { startPrivateSiteReaper } from './lib/private-site-reaper'
 import { pruneHandoffs, pruneSessions } from './lib/private-sites-db'
 import { getPublicUploadRequestGateStats } from './lib/public-upload-gate'
 import { getPublicUploadLifecycleStats, stopAndDrainPublicUploads } from './lib/public-upload-lifecycle'
+import { createWritePositionCapture, dashboardReadYourWritesCookie } from './lib/read-your-writes'
 import { closeRedisClient, getConnectedRedisClient } from './lib/redis'
 import { requestBodyAdmission } from './lib/request-body-admission'
 import { ensureServiceIdentityKeypair } from './lib/service-identity'
@@ -108,6 +110,14 @@ const serviceIdentity = await ensureServiceIdentityKeypair(
 const servicePublicKeyMultibase = serviceIdentity.publicKeyMultibase
 
 const client = await getOAuthClient(config)
+
+// After a dashboard write, the browser's next reads wait for the local replica
+// to replay it rather than reading the primary; see lib/read-your-writes.ts.
+const captureWritePosition = createWritePositionCapture({
+	cookie: dashboardReadYourWritesCookie(cookieSecret),
+	currentWritePosition: currentPrimaryWritePosition,
+	onError: () => logger.warn('[ReadYourWrites] Could not read the primary write position'),
+})
 
 // Periodic maintenance runs immediately, then hourly. Slow passes share one
 // single-flight task so they cannot overlap with later interval ticks.
@@ -242,6 +252,7 @@ export const app = new Elysia({
 		set.headers['X-XSS-Protection'] = '1; mode=block'
 		set.headers['Permissions-Policy'] = 'geolocation=(), microphone=(), camera=()'
 	})
+	.onAfterHandle(captureWritePosition)
 	.onError((context) => {
 		requestBodyAdmission.release(context.request)
 		// Call observability error handler first

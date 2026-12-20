@@ -115,6 +115,55 @@ export const createReadYourWritesCookie = ({
 	}
 }
 
+/** The cookie as main-app sets it: Secure, and `__Secure-`, exactly where the session cookie is. */
+export const dashboardReadYourWritesCookie = (secret: string): ReadYourWritesCookie =>
+	createReadYourWritesCookie({ secret, secure: process.env.NODE_ENV === 'production' })
+
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+/** The parts of Elysia's after-handle context the capture reads and writes. */
+export interface WriteCaptureContext {
+	request: Request
+	response?: unknown
+	set: { status?: number | string }
+	cookie: Record<string, { set(options: { value: string } & ReadYourWritesCookie['attributes']): unknown }>
+}
+
+export interface WritePositionCaptureOptions {
+	cookie: ReadYourWritesCookie
+	/** The primary's WAL position now; null when there is no replica to wait for. */
+	currentWritePosition: () => Promise<Lsn | null>
+	onError?: () => void
+}
+
+/**
+ * An after-handle hook giving the browser the primary's position after any
+ * successful API write, so its next reads see that write. It keys on the
+ * method rather than tracking each query: one more primary round trip on a
+ * write that touched nothing costs less than a missed write would. Reads that
+ * write as a side effect (a token refresh) are not covered; a stale replica
+ * answer for those falls back to the primary on its own.
+ */
+export const createWritePositionCapture =
+	({ cookie, currentWritePosition, onError }: WritePositionCaptureOptions) =>
+	async ({ request, response, set, cookie: jar }: WriteCaptureContext): Promise<void> => {
+		if (!WRITE_METHODS.has(request.method.toUpperCase())) return
+		if (!new URL(request.url).pathname.startsWith('/api/')) return
+		const status = response instanceof Response ? response.status : set.status
+		if (typeof status === 'number' && status >= 400) return
+
+		let lsn: Lsn | null
+		try {
+			lsn = await currentWritePosition()
+		} catch {
+			// The write stands; the browser's next reads may lag it by the replay delay.
+			onError?.()
+			return
+		}
+		if (lsn === null) return
+		jar[cookie.name]?.set({ value: cookie.valueFor(lsn), ...cookie.attributes })
+	}
+
 /**
  * Pauses between replay checks, in milliseconds; the first check is immediate.
  * They add up to 200 ms. From an edge 100 ms from the primary, one primary
