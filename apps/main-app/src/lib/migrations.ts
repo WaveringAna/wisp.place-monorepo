@@ -67,6 +67,103 @@ const createSchemaMigrationExecutor = async (primaryDb: SQL): Promise<SchemaMigr
 	}
 }
 
+/** The functions the replica role may execute for dashboard reads; db.ts probes for EXECUTE on each. */
+export const DASHBOARD_READ_FUNCTIONS = [
+	'public.wisp_dashboard_session(text)',
+	'public.wisp_dashboard_site_addresses(text)',
+	'public.wisp_dashboard_webhook_secrets(text)',
+	'public.wisp_dashboard_webhook_events(text, integer)',
+	'public.wisp_dashboard_private_sites(text)',
+] as const
+
+const createDashboardReadFunctions = async (db: SQL): Promise<void> => {
+	// Whether the account has a session row, and when its access token lapses, so a
+	// replica can answer "signed in" without exposing the token set itself.
+	await db`
+		CREATE OR REPLACE FUNCTION public.wisp_dashboard_session(p_sub TEXT)
+		RETURNS TABLE(expires_at BIGINT, token_expires_at TEXT)
+		LANGUAGE sql STABLE SECURITY DEFINER
+		SET search_path = pg_catalog
+		AS $function$
+			SELECT s.expires_at, s.data::jsonb #>> '{tokenSet,expires_at}'
+			FROM public.oauth_sessions s
+			WHERE s.sub = p_sub AND s.data::jsonb #>> '{tokenSet,sub}' = p_sub
+		$function$
+	`
+	await db`
+		CREATE OR REPLACE FUNCTION public.wisp_dashboard_site_addresses(p_did TEXT)
+		RETURNS TABLE(domain TEXT, sites_default BOOLEAN, created_at BIGINT, pinned_rkey TEXT)
+		LANGUAGE sql STABLE SECURITY DEFINER
+		SET search_path = pg_catalog
+		AS $function$
+			SELECT d.domain, d.sites_default, d.created_at, a.rkey
+			FROM public.domains d
+			LEFT JOIN public.site_addresses a ON a.domain = d.domain AND a.did = d.did
+			WHERE d.did = p_did
+		$function$
+	`
+	await db`
+		CREATE OR REPLACE FUNCTION public.wisp_dashboard_webhook_secrets(p_did TEXT)
+		RETURNS TABLE(name TEXT, created_at TIMESTAMPTZ, last_rotated_at TIMESTAMPTZ)
+		LANGUAGE sql STABLE SECURITY DEFINER
+		SET search_path = pg_catalog
+		AS $function$
+			SELECT w.name, w.created_at, w.last_rotated_at
+			FROM public.webhook_secrets w
+			WHERE w.did = p_did
+			ORDER BY w.created_at ASC
+		$function$
+	`
+	// PL/pgSQL because webhook-service, not this migration, creates the table: its
+	// body is resolved when called, so it can exist before the table does.
+	await db`
+		CREATE OR REPLACE FUNCTION public.wisp_dashboard_webhook_events(p_owner_did TEXT, p_limit INTEGER)
+		RETURNS TABLE(
+			rkey TEXT, url TEXT, event_kind TEXT, event_did TEXT, event_collection TEXT,
+			event_rkey TEXT, cid TEXT, status TEXT, delivered_at TIMESTAMPTZ
+		)
+		LANGUAGE plpgsql STABLE SECURITY DEFINER
+		SET search_path = pg_catalog
+		AS $function$
+		BEGIN
+			RETURN QUERY
+				SELECT e.rkey, e.url, e.event_kind, e.event_did, e.event_collection,
+					e.event_rkey, e.cid, e.status, e.delivered_at
+				FROM public.webhook_event_logs e
+				WHERE e.owner_did = p_owner_did
+				ORDER BY e.delivered_at DESC
+				LIMIT LEAST(GREATEST(p_limit, 1), 100);
+		END
+		$function$
+	`
+	// The share count the list shows, in the same query rather than one per site.
+	await db`
+		CREATE OR REPLACE FUNCTION public.wisp_dashboard_private_sites(p_owner_did TEXT)
+		RETURNS TABLE(
+			site_id TEXT, name TEXT, file_count INTEGER, total_bytes BIGINT,
+			expires_at TIMESTAMPTZ, created_at TIMESTAMPTZ, active_shares BIGINT
+		)
+		LANGUAGE sql STABLE SECURITY DEFINER
+		SET search_path = pg_catalog
+		AS $function$
+			SELECT s.site_id, s.name, s.file_count, s.total_bytes, s.expires_at, s.created_at,
+				(
+					SELECT count(*)
+					FROM public.private_site_shares sh
+					WHERE sh.site_id = s.site_id
+						AND sh.revoked_at IS NULL
+						AND (sh.expires_at IS NULL OR sh.expires_at > now())
+				)
+			FROM public.private_sites s
+			WHERE s.owner_did = p_owner_did AND s.state = 'ready'
+			ORDER BY s.created_at DESC
+		$function$
+	`
+	for (const signature of DASHBOARD_READ_FUNCTIONS) {
+		await db.unsafe(`REVOKE ALL ON FUNCTION ${signature} FROM PUBLIC`)
+	}
+}
+
 const bootstrapSchema = async (runMigration: LocalMigrationRun, getDb: () => SQL): Promise<void> => {
 	await runMigration('create oauth_states', async () => {
 		await getDb()`
@@ -951,6 +1048,12 @@ export const runDatabaseMigrations = async (primaryDb: SQL): Promise<void> => {
 					GROUP BY s.owner_did
 				`,
 			],
+			// Owner-scoped reads the dashboard API serves from a local replica. The
+			// replica role has no grant on these tables; each definer function returns
+			// only what its route shows (never a token, secret or share hash), and
+			// operations grant EXECUTE to that role as for the receiver probe. Until
+			// they do, the same functions answer on the primary.
+			['create dashboard read functions', async () => await createDashboardReadFunctions(db)],
 		]
 		for (const [name, run] of migrations) {
 			await runMigration(name, run)

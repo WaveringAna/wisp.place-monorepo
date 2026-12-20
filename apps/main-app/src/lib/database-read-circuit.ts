@@ -14,6 +14,8 @@ export interface DatabaseReadProbeResult {
 	inRecovery: boolean
 	replicationReceiverHealthy: boolean
 	replayLagMs: number | null
+	/** Whether the read role may execute every dashboard read function; without it those reads use the primary. */
+	dashboardReadsGranted?: boolean
 }
 
 export interface DatabaseReadEndpointHealth {
@@ -26,6 +28,7 @@ export interface DatabaseReadEndpointHealth {
 	inRecovery?: boolean
 	replicationReceiverHealthy?: boolean
 	replayLagMs?: number | null
+	dashboardReadsGranted?: boolean
 	lastCheckedAt?: string
 	nextProbeAt?: string
 	consecutiveFailures: number
@@ -62,6 +65,7 @@ export const createDatabaseReadCircuit = (options: DatabaseReadCircuitOptions): 
 	let inRecovery: boolean | undefined
 	let replicationReceiverHealthy: boolean | undefined
 	let replayLagMs: number | null | undefined
+	let dashboardReadsGranted: boolean | undefined
 	let lastCheckedAt: number | undefined
 	let nextProbeAt = 0
 	let consecutiveFailures = 0
@@ -77,6 +81,7 @@ export const createDatabaseReadCircuit = (options: DatabaseReadCircuitOptions): 
 		inRecovery,
 		replicationReceiverHealthy,
 		replayLagMs,
+		dashboardReadsGranted,
 		lastCheckedAt: lastCheckedAt === undefined ? undefined : new Date(lastCheckedAt).toISOString(),
 		nextProbeAt: nextProbeAt === 0 ? undefined : new Date(nextProbeAt).toISOString(),
 		consecutiveFailures,
@@ -96,6 +101,7 @@ export const createDatabaseReadCircuit = (options: DatabaseReadCircuitOptions): 
 		inRecovery = result.inRecovery
 		replicationReceiverHealthy = result.replicationReceiverHealthy
 		replayLagMs = result.replayLagMs
+		dashboardReadsGranted = result.dashboardReadsGranted
 		lastCheckedAt = now()
 
 		if (!result.transactionReadOnly) {

@@ -14,7 +14,7 @@ import { resolveDatabaseConfiguration } from './database-config'
 import { createDatabaseReadCircuit, type DatabaseReadProbeResult } from './database-read-circuit'
 import { assessDatabaseReadReplication } from './database-read-replication'
 import { isValidHandle, toDomain } from './domain-utils'
-import { runDatabaseMigrations } from './migrations'
+import { DASHBOARD_READ_FUNCTIONS, runDatabaseMigrations } from './migrations'
 import { withReservedOAuthLock } from './oauth-lock'
 import { createPresentationReadQueries } from './presentation-reads'
 import { waitForSiteCacheProjection } from './site-cache-wait'
@@ -101,6 +101,7 @@ type ReadEndpointProbeRow = {
 	receiver_streaming: boolean | string | null
 	receiver_last_message_receipt_at_ms: number | string | null
 	observed_at_ms: number | string
+	dashboard_reads_granted: boolean | string | null
 }
 
 const asBoolean = (value: boolean | string): boolean => value === true || value === 'true' || value === 't'
@@ -151,7 +152,11 @@ const probeReadEndpoint = async (): Promise<DatabaseReadProbeResult> => {
 			EXTRACT(EPOCH FROM pg_last_xact_replay_timestamp()) * 1000 AS last_replay_at_ms,
 			receiver.receiver_streaming AS receiver_streaming,
 			EXTRACT(EPOCH FROM receiver.last_message_receipt_at) * 1000 AS receiver_last_message_receipt_at_ms,
-			EXTRACT(EPOCH FROM clock_timestamp()) * 1000 AS observed_at_ms
+			EXTRACT(EPOCH FROM clock_timestamp()) * 1000 AS observed_at_ms,
+			(
+				SELECT bool_and(COALESCE(has_function_privilege(to_regprocedure(signature)::oid, 'EXECUTE'), false))
+				FROM unnest(string_to_array(${DASHBOARD_READ_FUNCTIONS.join(';')}, ';')) AS signature
+			) AS dashboard_reads_granted
 		FROM (SELECT 1) AS probe
 		LEFT JOIN LATERAL public.wisp_replica_receiver_status() AS receiver ON true
 	`
@@ -192,6 +197,7 @@ const probeReadEndpoint = async (): Promise<DatabaseReadProbeResult> => {
 			inRecovery,
 			replicationReceiverHealthy: replication.replicationReceiverHealthy,
 			replayLagMs: replication.replayLagMs,
+			dashboardReadsGranted: row.dashboard_reads_granted === null ? false : asBoolean(row.dashboard_reads_granted),
 		}
 	} finally {
 		if (timeout) clearTimeout(timeout)
