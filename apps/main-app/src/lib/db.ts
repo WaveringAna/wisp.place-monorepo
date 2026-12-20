@@ -33,7 +33,9 @@ export { isValidHandle, toDomain } from './domain-utils'
 /**
  * The primary database client. This remains the backward-compatible strong-
  * consistency client for every write and any read that affects security,
- * authorization, or a mutation decision.
+ * authorization, or a mutation decision. The one exception is the dashboard's
+ * signed-in check (see {@link dashboardReads}), which reads the session row
+ * through the request's read-your-writes routing.
  */
 export const databaseConfiguration = resolveDatabaseConfiguration(process.env)
 

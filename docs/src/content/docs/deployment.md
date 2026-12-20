@@ -37,7 +37,9 @@ The schema is created automatically on first run. Main-app schema bootstrap and 
 
 ### Optional regional presentation-read endpoint
 
-`DATABASE_READ_URL` is only for explicitly eventual presentation queries. Authentication, authorization, writes, ownership checks, private-site state, secrets, tokens, and cache-projection waits always use `DATABASE_URL`.
+`DATABASE_READ_URL` serves explicitly eventual presentation queries and the dashboard API's reads. Writes, ownership checks before a mutation, OAuth tokens and refresh, webhook signing secrets themselves, private-site access decisions, and cache-projection waits always use `DATABASE_URL`.
+
+Dashboard reads are read-your-writes: after a successful `POST`, `PUT`, `PATCH` or `DELETE` under `/api/`, main-app reads the primary's WAL insert position and sets a signed, HttpOnly, `SameSite=Strict` cookie scoped to `/api` (`__Secure-wisp-ryw` in production) that lives 30 seconds. A later request carrying it waits up to about 200 ms for the replica to replay that position before reading there, and otherwise reads the primary for that request. Requests without the cookie read a healthy replica directly. Signing in is checked against the session row there too, so a sign-out elsewhere reaches a node after its replay delay (bounded by `DATABASE_READ_MAX_REPLAY_LAG_MS`) on top of the existing 30-second per-node session cache; a row the replica does not have yet falls back to the primary.
 
 Create a separate login role for the read URL. Run this as the database/schema owner and choose a managed password outside this document. Grant only the presentation tables; never grant this role access to OAuth, identity, webhook, or private-site tables.
 
@@ -59,6 +61,20 @@ GRANT EXECUTE ON FUNCTION public.wisp_replica_receiver_status() TO wisp_read;
 ```
 
 The migration role must inherit that membership (the PostgreSQL default). Do not grant `pg_read_all_stats` to `wisp_read`; if receiver visibility is not configured yet, the app safely uses primary reads instead.
+
+The dashboard's owner-scoped reads of private tables (whether a session exists and when its access token lapses, site pins, webhook secret names, delivery history, private sites with their share counts) go through `SECURITY DEFINER` functions that return only those columns, never a token, secret or share hash. Grant them to the read role only where that role belongs to main-app, not to a role a hosting service also uses: holding it lets a caller read these columns for any DID it names.
+
+```sql
+GRANT EXECUTE ON FUNCTION
+    public.wisp_dashboard_session(text),
+    public.wisp_dashboard_site_addresses(text),
+    public.wisp_dashboard_webhook_secrets(text),
+    public.wisp_dashboard_webhook_events(text, integer),
+    public.wisp_dashboard_private_sites(text)
+TO wisp_read;
+```
+
+Until all five are granted, `/api/health` reports `readEndpoint.dashboardReadsGranted: false` and those reads use the primary; `REVOKE` the same list to send them back to the primary without a deploy.
 
 Do **not** use a blanket `ALTER DEFAULT PRIVILEGES ... GRANT SELECT ON TABLES` for this role: new tables can contain secrets or private state. When a new intentionally public presentation table is added, grant `SELECT` for that exact table in the same deployment review.
 
@@ -117,9 +133,10 @@ DOMAIN="https://wisp.place"
 CLIENT_NAME="Wisp.place"
 
 # Optional
-# Presentation-only reads use this local/replica endpoint when it differs from
-# DATABASE_URL. Authentication, writes, ownership checks, secrets, and cache
-# projection waits always stay on DATABASE_URL.
+# Presentation and dashboard reads use this local/replica endpoint when it
+# differs from DATABASE_URL, waiting for a browser's own recent writes. Writes,
+# ownership checks, OAuth tokens, secrets, and cache projection waits always
+# stay on DATABASE_URL.
 DATABASE_READ_URL="postgres://wisp_read:password@replica.example:5432/wisp?sslmode=verify-full"
 # Private sites use <site-id>.priv.wisp.place. Set a host[:port] for local development.
 PRIVATE_HOST="priv.wisp.place"
