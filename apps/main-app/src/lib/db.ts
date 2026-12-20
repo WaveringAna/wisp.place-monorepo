@@ -10,6 +10,12 @@ import { DELETED_SITE_RECORD_CID } from '@wispplace/constants'
 import { SQL } from 'bun'
 import { FREE_WISP_SUBDOMAIN_LIMIT } from './account-limits'
 import { probeConnectionWithRetry, resolveConnectionWarmingIntervalMs } from './connection-warming'
+import {
+	createDashboardPoolQueries,
+	createDashboardReadRouter,
+	readPrimaryWritePosition,
+	readReplayPosition,
+} from './dashboard-reads'
 import { resolveDatabaseConfiguration } from './database-config'
 import { createDatabaseReadCircuit, type DatabaseReadProbeResult } from './database-read-circuit'
 import { assessDatabaseReadReplication } from './database-read-replication'
@@ -17,6 +23,7 @@ import { isValidHandle, toDomain } from './domain-utils'
 import { DASHBOARD_READ_FUNCTIONS, runDatabaseMigrations } from './migrations'
 import { withReservedOAuthLock } from './oauth-lock'
 import { createPresentationReadQueries } from './presentation-reads'
+import { createReplayWait, type Lsn, parseLsn } from './read-your-writes'
 import { waitForSiteCacheProjection } from './site-cache-wait'
 import { isForeignKeyViolation } from './sql-errors'
 import { migrateWebhookSecretEnvelopes } from './webhook-secret-encryption'
@@ -190,6 +197,7 @@ const probeReadEndpoint = async (): Promise<DatabaseReadProbeResult> => {
 			asFiniteNumberOrNull(row.observed_at_ms) ?? Date.now(),
 			databaseConfiguration.readReceiverFreshnessMs,
 		)
+		replayWait.observe(parseLsn(row.replayed_lsn))
 		return {
 			transactionReadOnly: asBoolean(row.transaction_read_only),
 			sensitiveDataRestricted: asBoolean(row.sensitive_data_restricted),
@@ -203,6 +211,13 @@ const probeReadEndpoint = async (): Promise<DatabaseReadProbeResult> => {
 		if (timeout) clearTimeout(timeout)
 	}
 }
+
+// Waits for the replica to replay a browser's last write before reading there.
+// A failed check counts against the read circuit like a failed read.
+const replayWait = createReplayWait({
+	readReplayLsn: async () => (replicaReadDb ? await readReplayPosition(replicaReadDb) : null),
+	onError: () => databaseReadCircuit.recordReadFailure(),
+})
 
 const databaseReadCircuit = createDatabaseReadCircuit({
 	configured: hasSeparateDatabaseReadPool,
@@ -311,6 +326,26 @@ export const eventualRead = {
 		await withEventualPresentationRead((queries) => queries.getAdminSites(limit, offset)),
 	getAdminSupporters: async () => await withEventualPresentationRead((queries) => queries.getAllSupporters()),
 }
+
+/**
+ * The dashboard API's reads: the local replica when it is healthy and has
+ * replayed the request's last write (see read-your-writes.ts), the primary
+ * otherwise. Owner-scoped reads of private tables go through definer functions
+ * and need the read role's EXECUTE grant; without it they read the primary.
+ */
+export const dashboardReads = createDashboardReadRouter({
+	primary: createDashboardPoolQueries(db),
+	replica: replicaReadDb ? createDashboardPoolQueries(replicaReadDb) : undefined,
+	circuit: databaseReadCircuit,
+	replay: replayWait,
+})
+
+/**
+ * The primary's WAL position after a request's writes, for its read-your-writes
+ * cookie; null without a separate read endpoint, where every read is a primary read.
+ */
+export const currentPrimaryWritePosition = async (): Promise<Lsn | null> =>
+	replicaReadDb ? await readPrimaryWritePosition(db) : null
 
 /** Sanitized read-endpoint health; this never includes a connection URL. */
 export const getDatabaseReadHealth = async () => await databaseReadCircuit.health()
