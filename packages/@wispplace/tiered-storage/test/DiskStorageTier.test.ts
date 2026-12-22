@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { readdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { chmod, readdir, rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { DiskStorageTier } from '../src/tiers/DiskStorageTier.js'
 
 const testDir = './test-disk-cache'
@@ -340,6 +340,36 @@ describe('DiskStorageTier - Recursive Directory Support', () => {
 	})
 
 	describe('Deletion from Nested Directories', () => {
+		test('removes emptied parents without listing them', async () => {
+			// A flat directory such as cas/ can hold hundreds of thousands of files, and every
+			// delete runs in the one mutation queue. Without read permission a listing fails.
+			const tier = new DiskStorageTier({ directory: resolve(testDir) })
+			const data = new Uint8Array(4)
+			const put = (key: string) =>
+				tier.set(key, data, {
+					key,
+					size: data.byteLength,
+					createdAt: new Date(),
+					lastAccessed: new Date(),
+					accessCount: 0,
+					compressed: false,
+					checksum: 'abc',
+				})
+			await put('cas/one')
+			await put('cas/two')
+			await chmod(join(testDir, 'cas'), 0o300)
+			try {
+				await tier.delete('cas/one')
+				expect(existsSync(join(testDir, 'cas/two'))).toBe(true)
+
+				await tier.delete('cas/two')
+				expect(existsSync(join(testDir, 'cas'))).toBe(false)
+				expect(existsSync(testDir)).toBe(true)
+			} finally {
+				await chmod(join(testDir, 'cas'), 0o700).catch(() => {})
+			}
+		})
+
 		test('should detach a directory prefix without affecting sibling sites', async () => {
 			const tier = new DiskStorageTier({ directory: testDir, encodeColons: true })
 			const data = new TextEncoder().encode('test')

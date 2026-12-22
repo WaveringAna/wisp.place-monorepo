@@ -1,5 +1,5 @@
 import { createWriteStream, existsSync } from 'node:fs'
-import { mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type {
@@ -853,6 +853,10 @@ export class DiskStorageTier implements StorageTier {
 	 * @remarks
 	 * Recursively removes empty directories up to (but not including) the base directory.
 	 * This prevents directory bloat when files with nested paths are deleted.
+	 *
+	 * rmdir refuses a directory that still has entries, so this never lists one. Every
+	 * delete and eviction ends here inside the mutation queue, and a flat directory such
+	 * as `cas/` can hold hundreds of thousands of files.
 	 */
 	private async cleanupEmptyDirectories(dirPath: string): Promise<void> {
 		// Don't remove the base directory
@@ -861,16 +865,12 @@ export class DiskStorageTier implements StorageTier {
 		}
 
 		try {
-			const entries = await readdir(dirPath)
-			// If directory is empty, remove it and recurse to parent
-			if (entries.length === 0) {
-				await rm(dirPath, { recursive: false })
-				await this.cleanupEmptyDirectories(dirname(dirPath))
-			}
+			await rmdir(dirPath)
 		} catch {
-			// Directory doesn't exist or can't be read - that's fine
+			// Not empty, already gone, or not removable: leave it and its parents.
 			return
 		}
+		await this.cleanupEmptyDirectories(dirname(dirPath))
 	}
 
 	/**
