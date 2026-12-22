@@ -166,7 +166,7 @@ class OperationsTests(unittest.TestCase):
         with patch.object(probe, "request", return_value='{"status":"success","data":{"result":[]}}') as request:
             self.assertTrue(probe.scrape_ok("http://metrics"))
             # a target is down only when even its best scrape of the window failed
-            self.assertIn("max_over_time(up[5m]) == 0", urllib.parse.unquote_plus(request.call_args.args[0]))
+            self.assertIn('max_over_time(up{job!="strata"}[5m]) == 0', urllib.parse.unquote_plus(request.call_args.args[0]))
         down = '{"status":"success","data":{"result":[{"metric":{"job":"caddy-edges"},"value":[1,"0"]}]}}'
         with patch.object(probe, "request", return_value=down):
             self.assertFalse(probe.scrape_ok("http://metrics"))
