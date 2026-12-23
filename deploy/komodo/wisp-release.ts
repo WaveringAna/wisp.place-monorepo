@@ -169,7 +169,16 @@ for (const build of builds) {
 // drop these services from both the pull list and the verification loop.
 const repositories = new Set(images.values())
 const ours = (image: string) => repositories.has(imageRepo(image))
-const inventory = await komodo.read('ListStacks', {})
+// ListStacks reports what runs, and that stays the local image until the deploy
+// replaces it. Select by what the compose files name instead.
+const listed = await komodo.read('ListStacks', {})
+const inventory = await Promise.all(
+	listed.map(async (stack) => {
+		const { info } = await komodo.read('GetStack', { stack: stack.name })
+		const services = (info?.latest_services ?? []).map((svc) => ({ service: svc.service_name, image: svc.image }))
+		return { ...stack, info: { ...stack.info, services } }
+	}),
+)
 for (const name of targets.keys()) {
 	const image = required(images.get(name), `image for ${name}`)
 	const services = inventory.flatMap((stack) => stack.info?.services ?? []).filter((svc) => svc.service === name)
@@ -233,9 +242,9 @@ for (const build of builds) {
 // What each service was on before this deploy, so verification can tell
 // "already correct, nothing to do" apart from "never actually deployed".
 const before = new Map<string, string>()
-for (const stack of stacks) {
+for (const stack of listed) {
 	for (const svc of stack.info?.services ?? []) {
-		if (svc.image && ours(svc.image)) before.set(`${stack.name}/${svc.service}`, svc.image)
+		if (svc.image) before.set(`${stack.name}/${svc.service}`, svc.image)
 	}
 }
 

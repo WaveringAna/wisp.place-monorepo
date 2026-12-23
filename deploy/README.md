@@ -41,8 +41,9 @@ A main push does not update Komodo. Before the first tag:
    hosting. Compare the environment, volumes and commands against the local
    Rust override. Check the rendered service images with `config --images`.
 3. During the release window, remove `docker-compose.rust.yml` from the
-   stack file lists without deploying. Wait for `ListStacks` to show the
-   registry repositories on every intended service. The Action rejects a
+   stack file lists without deploying. Refresh each stack and wait for
+   `latest_services` in `GetStack` to show the registry repositories on every
+   intended service. `ListStacks` keeps showing the running local images. The Action rejects a
    local override or a missing build before it writes any version. Do not
    deploy the base stack against an old tag during this interval.
 4. Check both git heads and issue the release tag only when ready to deploy.
