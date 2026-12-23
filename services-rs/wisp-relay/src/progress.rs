@@ -69,9 +69,7 @@ impl Progress {
     /// event since the relay became active and it is older than readiness
     /// allows: numeric cursors say nothing about age before that.
     pub fn observe(&mut self, seq: u64, time: Option<&str>, now_ms: i64) -> Option<i64> {
-        let trusted = time
-            .and_then(parse_time)
-            .filter(|ms| *ms <= now_ms + CLOCK_SKEW_MS);
+        let trusted = time.and_then(|time| trusted_time(time, now_ms));
         self.sequence = Some(seq);
         self.last_was_invalid = trusted.is_none();
         match trusted {
@@ -111,6 +109,15 @@ impl Progress {
             ready,
         }
     }
+}
+
+/// Allow clock skew up to one minute. There is no lower bound: a real replay can be old.
+pub fn trusted_time(time: &str, now_ms: i64) -> Option<i64> {
+    parse_time(time).filter(|ms| *ms <= now_ms + CLOCK_SKEW_MS)
+}
+
+pub fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
 }
 
 /// Epoch milliseconds of an event's `time`. Accepts what `Date.parse` does for
@@ -200,6 +207,13 @@ mod tests {
     fn an_unobserved_relay_is_unknown() {
         let age = Progress::new(RelayLabel::Primary).age(NOW);
         assert_eq!((age.status, age.ready), (ReplayStatus::Unknown, false));
+    }
+
+    #[test]
+    fn trusts_any_age_but_no_future() {
+        assert_eq!(trusted_time("1970-01-01T00:00:00Z", NOW), Some(0));
+        assert!(trusted_time(&at(CLOCK_SKEW_MS), NOW).is_some());
+        assert_eq!(trusted_time(&at(CLOCK_SKEW_MS + 1), NOW), None);
     }
 
     #[test]

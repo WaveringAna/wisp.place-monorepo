@@ -4,6 +4,10 @@
 //! and a stored checkpoint is as old as that relay's last turn. A failover
 //! searches for the time instead. Landing early only replays events, which is
 //! harmless: site work re-reads the authoritative record.
+//!
+//! PDSes stamp their own events, so no single time is trusted. Both sides sample
+//! [`STAMPS`] events and take the second one from the end that lands early: a
+//! few wrong clocks cannot skip events, nor can a single one cause a long replay.
 
 use std::{future::Future, time::Duration};
 
@@ -13,10 +17,34 @@ use tokio::time::Instant;
 /// How far before the source relay's safe event time the target starts.
 pub const FAILOVER_REWIND_MS: i64 = 5 * 60_000;
 
-/// The first event a relay delivers after a cursor.
+/// Number of distinct event times sampled on each relay before a time-based seek.
+pub const STAMPS: usize = 8;
+
+/// The time to leave a relay at, from its last completed events: too late a
+/// time would skip events. `None` with too few to judge.
+pub fn departure_time(stamps: impl IntoIterator<Item = i64>) -> Option<i64> {
+    sorted(stamps).map(|stamps| stamps[1])
+}
+
+/// The time a relay's cursor stands for, from the events after it: too early a
+/// time would pass for the target and skip events. `None` with too few to judge.
+pub fn arrival_time(stamps: impl IntoIterator<Item = i64>) -> Option<i64> {
+    sorted(stamps).map(|stamps| stamps[STAMPS - 2])
+}
+
+fn sorted(stamps: impl IntoIterator<Item = i64>) -> Option<[i64; STAMPS]> {
+    let stamps: Vec<_> = stamps.into_iter().collect();
+    let mut stamps: [i64; STAMPS] = stamps.try_into().ok()?;
+    stamps.sort_unstable();
+    Some(stamps)
+}
+
+/// What a relay delivers after a cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Position {
+    /// The first event.
     pub seq: u64,
+    /// The [`arrival_time`] of the first events.
     pub time_ms: i64,
 }
 
@@ -48,7 +76,7 @@ impl Default for SeekLimits {
 pub struct Found {
     /// The relay delivers events after this sequence.
     pub cursor: u64,
-    /// Time of the first event after `cursor`.
+    /// The [`arrival_time`] at `cursor`.
     pub time_ms: i64,
     pub probes: u32,
     /// The target time is no longer retained; `cursor` precedes the oldest event.
@@ -147,6 +175,8 @@ mod tests {
         head: u64,
         rate: u64,
         jitter_ms: i64,
+        /// How wrong the clock behind an event is.
+        skew_ms: fn(u64) -> i64,
         latency: Duration,
         probes: RefCell<Vec<Option<u64>>>,
     }
@@ -159,14 +189,24 @@ mod tests {
                 head,
                 rate,
                 jitter_ms: 0,
+                skew_ms: |_| 0,
                 latency: Duration::ZERO,
                 probes: RefCell::default(),
             }
         }
 
-        fn time_of(&self, seq: u64) -> i64 {
+        fn true_time(&self, seq: u64) -> i64 {
+            T0 + ((seq - self.base) * 1_000 / self.rate) as i64
+        }
+
+        fn stamp(&self, seq: u64) -> i64 {
             let jitter = ((seq * 7919) % 3) as i64 - 1;
-            T0 + ((seq - self.base) * 1_000 / self.rate) as i64 + jitter * self.jitter_ms
+            self.true_time(seq) + jitter * self.jitter_ms + (self.skew_ms)(seq)
+        }
+
+        /// What a probe reports when `seq` is the first event.
+        fn time_from(&self, seq: u64) -> i64 {
+            arrival_time((seq..).take(STAMPS).map(|seq| self.stamp(seq))).unwrap()
         }
 
         async fn probe(&self, cursor: Option<u64>) -> Result<Position> {
@@ -175,7 +215,7 @@ mod tests {
             let seq = cursor.map_or(self.head, |c| (c + 1).clamp(self.oldest, self.head));
             Ok(Position {
                 seq,
-                time_ms: self.time_of(seq),
+                time_ms: self.time_from(seq),
             })
         }
 
@@ -192,14 +232,14 @@ mod tests {
         let found = relay.seek(target, SeekLimits::default()).await.unwrap();
         assert!(!found.beyond_retention);
         assert!((0..=60_000).contains(&(target - found.time_ms)));
-        assert_eq!(found.time_ms, relay.time_of(found.cursor + 1));
+        assert_eq!(found.time_ms, relay.time_from(found.cursor + 1));
         assert_eq!(found.probes as usize, relay.probes.borrow().len());
     }
 
     #[tokio::test]
     async fn starts_from_the_head_of_a_relay_behind_the_target() {
         let relay = Simulated::new(1_000, 1_000, 2_000, 1);
-        let head = relay.time_of(2_000);
+        let head = relay.time_from(2_000);
         assert_eq!(
             relay
                 .seek(head + 5_000, SeekLimits::default())
@@ -219,7 +259,44 @@ mod tests {
         let relay = Simulated::new(0, 5_000_000, 6_000_000, 100);
         let found = relay.seek(T0 + 1_000, SeekLimits::default()).await.unwrap();
         assert!(found.beyond_retention);
-        assert_eq!(found.time_ms, relay.time_of(5_000_000));
+        assert_eq!(found.time_ms, relay.time_from(5_000_000));
+    }
+
+    #[tokio::test]
+    async fn wrong_clocks_never_put_the_cursor_past_the_target() {
+        const DAY_MS: i64 = 86_400_000;
+        // Every probe, from the head to the last bisection, sees these.
+        let skews: [fn(u64) -> i64; 4] = [
+            |seq| if seq % 8 == 1 { -DAY_MS } else { 0 },
+            |seq| if seq % 8 > 1 { -DAY_MS } else { 0 },
+            |seq| if seq % 8 == 1 { DAY_MS } else { 0 },
+            |seq| match seq % 8 {
+                0 => DAY_MS,
+                1..6 => -DAY_MS,
+                _ => 0,
+            },
+        ];
+        for (case, skew_ms) in skews.into_iter().enumerate() {
+            let mut relay = Simulated::new(0, 0, 10_000_000, 400);
+            relay.skew_ms = skew_ms;
+            let target = T0 + 3 * 3_600_000;
+            let found = relay.seek(target, SeekLimits::default()).await.unwrap();
+            let resumed = relay.true_time(found.cursor + 1);
+            assert!(
+                (0..=61_000).contains(&(target - resumed)),
+                "case {case}: {}ms before the target",
+                target - resumed
+            );
+        }
+    }
+
+    #[test]
+    fn a_time_needs_every_stamp_and_errs_towards_replay() {
+        let stamps = [50, 10, 80, 30, 60, 20, 70, 40];
+        assert_eq!(departure_time(stamps), Some(20));
+        assert_eq!(arrival_time(stamps), Some(70));
+        assert_eq!(departure_time(stamps[1..].iter().copied()), None);
+        assert_eq!(arrival_time(stamps[1..].iter().copied()), None);
     }
 
     #[tokio::test]

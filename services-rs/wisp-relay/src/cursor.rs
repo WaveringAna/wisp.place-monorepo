@@ -5,6 +5,8 @@
 
 use std::collections::VecDeque;
 
+use crate::seek::{STAMPS, departure_time};
+
 /// The largest integer a JavaScript number, and so a stored cursor, can hold.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
@@ -47,7 +49,8 @@ pub struct CursorTracker {
     first_id: u64,
     open: bool,
     cursor: Option<u64>,
-    time_ms: Option<i64>,
+    /// Times of the last [`STAMPS`] completed sequences that had one.
+    stamps: VecDeque<i64>,
 }
 
 impl CursorTracker {
@@ -58,7 +61,7 @@ impl CursorTracker {
             first_id: 0,
             open: false,
             cursor: None,
-            time_ms: None,
+            stamps: VecDeque::with_capacity(STAMPS),
         }
     }
 
@@ -69,12 +72,10 @@ impl CursorTracker {
             .or_else(|| self.pending.front()?.seq.checked_sub(1))
     }
 
-    /// Relay time at [`Self::resumable_cursor`], in epoch milliseconds.
+    /// Relay time at [`Self::resumable_cursor`], in epoch milliseconds, once
+    /// enough sequences completed to tell it from a wrong clock.
     pub fn resumable_time_ms(&self) -> Option<i64> {
-        if self.cursor.is_some() {
-            return self.time_ms;
-        }
-        self.pending.front()?.time_ms
+        departure_time(self.stamps.iter().copied())
     }
 
     pub fn pending_count(&self) -> usize {
@@ -132,13 +133,23 @@ impl CursorTracker {
         self.advance();
     }
 
-    /// Forget pending work and continue from a known safe cursor.
-    pub fn reset(&mut self, cursor: Option<u64>, time_ms: Option<i64>) {
+    /// Forget everything and continue from a known safe cursor, possibly of
+    /// another relay.
+    pub fn reset(&mut self, cursor: Option<u64>) {
+        self.stamps.clear();
+        self.resume(cursor);
+    }
+
+    /// Forget pending work, for the same relay to replay it.
+    pub fn rewind(&mut self) {
+        self.resume(self.resumable_cursor());
+    }
+
+    fn resume(&mut self, cursor: Option<u64>) {
         self.first_id += self.pending.len() as u64;
         self.pending.clear();
         self.open = false;
         self.cursor = cursor.filter(|seq| is_valid_seq(*seq));
-        self.time_ms = self.cursor.and(time_ms);
     }
 
     fn is_stale(&self, seq: u64) -> bool {
@@ -168,7 +179,12 @@ impl CursorTracker {
                 break;
             }
             self.cursor = Some(first.seq);
-            self.time_ms = first.time_ms.or(self.time_ms);
+            if let Some(time_ms) = first.time_ms {
+                if self.stamps.len() == STAMPS {
+                    self.stamps.pop_front();
+                }
+                self.stamps.push_back(time_ms);
+            }
             self.pending.pop_front();
             self.first_id += 1;
         }
@@ -188,7 +204,7 @@ mod tests {
 
     fn from(cursor: u64, max: usize) -> CursorTracker {
         let mut tracker = CursorTracker::new(max);
-        tracker.reset(Some(cursor), None);
+        tracker.reset(Some(cursor));
         tracker
     }
 
@@ -219,7 +235,7 @@ mod tests {
         assert_eq!(tracker.resumable_cursor(), Some(501));
         assert_eq!(tracker.pending_count(), 1);
 
-        tracker.reset(tracker.resumable_cursor(), None);
+        tracker.rewind();
         let replayed = reserve(&mut tracker, 502, None);
         tracker.complete(failed);
         tracker.seal();
@@ -293,22 +309,52 @@ mod tests {
         assert_eq!(tracker.resumable_cursor(), None);
     }
 
-    #[test]
-    fn carries_the_relay_time_of_the_cursor() {
-        let mut tracker = CursorTracker::new(10);
-        let first = reserve(&mut tracker, 10, Some(1_000));
-        let second = reserve(&mut tracker, 11, None);
-        assert_eq!(tracker.resumable_time_ms(), Some(1_000));
-        tracker.complete(first);
-        tracker.complete(second);
-        reserve(&mut tracker, 12, Some(9_000));
-        assert_eq!(tracker.cursor, Some(11));
-        // 11 had no usable time, so the last known one stands.
-        assert_eq!(tracker.resumable_time_ms(), Some(1_000));
+    fn pass(tracker: &mut CursorTracker, seq: u64, time_ms: Option<i64>) {
+        let reservation = reserve(tracker, seq, time_ms);
+        tracker.complete(reservation);
+        tracker.seal();
+    }
 
-        tracker.reset(Some(50), Some(7));
-        assert_eq!(tracker.resumable_time_ms(), Some(7));
-        tracker.reset(None, Some(7));
-        assert_eq!(tracker.resumable_time_ms(), None);
+    #[test]
+    fn the_relay_time_comes_from_distinct_completed_sequences() {
+        let mut tracker = CursorTracker::new(10);
+        for seq in 1..=7 {
+            pass(&mut tracker, seq, Some(seq as i64 * 1_000));
+        }
+        pass(&mut tracker, 8, None);
+        reserve(&mut tracker, 9, Some(9_000));
+        assert_eq!(tracker.resumable_time_ms(), None, "9 is unfinished");
+
+        tracker.rewind();
+        for seq in 1..=8 {
+            assert_eq!(tracker.admit(seq, Some(0), 0), Admission::Ignored);
+        }
+        assert_eq!(tracker.resumable_time_ms(), None, "replays add nothing");
+        pass(&mut tracker, 9, Some(9_000));
+        assert_eq!(tracker.resumable_time_ms(), Some(2_000));
+        pass(&mut tracker, 10, Some(10_000));
+        assert_eq!(tracker.resumable_time_ms(), Some(3_000));
+        tracker.rewind();
+        assert_eq!(tracker.resumable_time_ms(), Some(3_000));
+
+        tracker.reset(Some(50));
+        assert_eq!(tracker.resumable_time_ms(), None, "another relay's time");
+    }
+
+    #[test]
+    fn wrong_clocks_do_not_move_the_relay_time_forward() {
+        let time_after = |times: [i64; STAMPS]| {
+            let mut tracker = CursorTracker::new(10);
+            for (seq, time_ms) in (1..).zip(times) {
+                pass(&mut tracker, seq, Some(time_ms));
+            }
+            tracker.resumable_time_ms()
+        };
+        const FAST: i64 = 7_200_000;
+        let six_fast = [1_000, 1_001, FAST, FAST, FAST, FAST, FAST, FAST];
+        assert_eq!(time_after(six_fast), Some(1_001));
+        // Nor does one old stamp cause a long replay.
+        let one_old = [FAST, FAST, FAST, 0, FAST, FAST, FAST, FAST];
+        assert_eq!(time_after(one_old), Some(FAST));
     }
 }

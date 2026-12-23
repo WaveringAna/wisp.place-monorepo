@@ -446,15 +446,24 @@ async fn a_full_queue_holds_intake_back() {
 
 #[tokio::test]
 async fn a_failing_relay_is_left_for_the_same_time_on_the_other() {
-    // The secondary numbers its events differently: one a minute, now at 5000.
+    // The secondary numbers its events differently, one a second for 30 minutes.
     let base = minutes_ago(30);
-    let log = (0..=30).map(|i| stamped(5_000 + i * 2_000, base + i as i64 * 60_000));
+    let seq_at = |second: u64| 5_000 + second * 40;
+    let log = (0..=1_800).map(|i| stamped(seq_at(i), base + i as i64 * 1_000));
     let secondary = TestRelay::new(log).await;
-    secondary.live_after(5_000 + 30 * 2_000 - 1);
-    let primary = TestRelay::new([stamped(70, minutes_ago(10)), stamped(71, minutes_ago(9))]).await;
+    // One wrong clock on each side: the primary's last completed event claims to
+    // be new, and the secondary's live head to be old.
+    secondary.live_after(seq_at(1_790));
+    let (seq, frame) = stamped(seq_at(1_791), minutes_ago(24 * 60));
+    secondary.push(seq, frame);
+    let primary = TestRelay::new((62..=71).map(|seq| {
+        let minutes = if seq == 70 { 0 } else { 10 };
+        stamped(seq, minutes_ago(minutes))
+    }))
+    .await;
     let world = World::new();
     let relay = relay_with(&world, options(&primary, Some(&secondary)), tuning());
-    start(&relay, &world, Some(69));
+    start(&relay, &world, Some(61));
     until("the primary's events", || relay.current_seq() == Some(70)).await;
 
     primary.behave(Manner::HangsUp);
@@ -467,12 +476,12 @@ async fn a_failing_relay_is_left_for_the_same_time_on_the_other() {
         serde_json::to_value(health.replay.relay).unwrap(),
         "secondary"
     );
-    // Resumed from the event at least five minutes before the primary's.
+    // Resumed at least five minutes before the primary's ten minutes ago.
     let resumed = secondary.cursors().last().unwrap().unwrap();
-    let first = (0..=30).find(|i| 5_000 + i * 2_000 > resumed).unwrap();
+    let first = (0..=1_800).find(|i| seq_at(*i) > resumed).unwrap();
     assert!(
-        (13..=15).contains(&first),
-        "resumed at minute {first} after {resumed}"
+        (13 * 60..=15 * 60).contains(&first),
+        "resumed at second {first} after {resumed}"
     );
     relay.stop_and_drain(None).await;
 }
@@ -514,7 +523,7 @@ async fn a_failover_without_a_target_position_never_skips_events() {
     assert_eq!(world.checkpoint(&primary), Some(100));
     assert_eq!(relay.stop_and_drain(None).await.cursor, Some(100));
 
-    // An accepted event has a time, but the target cannot be searched.
+    // One accepted event is too few to tell the time by.
     let (primary, world) = (stuck_after(10).await, World::new());
     secondary.behave(Manner::HangsUp);
     let relay = relay_with(&world, options(&primary, Some(&secondary)), tuning());
@@ -581,13 +590,13 @@ async fn gives_up_when_no_relay_works() {
 #[tokio::test]
 async fn a_stalled_relay_is_kept_only_while_it_has_new_events() {
     let recent = |seq| stamped(seq, minutes_ago(1));
-    let primary = TestRelay::new([recent(70), recent(71)]).await;
-    let secondary = TestRelay::new([stamped(500, minutes_ago(20))]).await;
+    let primary = TestRelay::new((62..=71).map(recent)).await;
+    let secondary = TestRelay::new((500..=508).map(|seq| stamped(seq, minutes_ago(20)))).await;
     let world = World::new();
     let mut tuning = tuning();
     tuning.stall = Duration::from_millis(200);
     let relay = relay_with(&world, options(&primary, Some(&secondary)), tuning);
-    start(&relay, &world, Some(69));
+    start(&relay, &world, Some(61));
     for (connections, seq) in [(2, 72), (3, 73), (4, 74)] {
         until("a reconnect", || primary.cursors().len() == connections).await;
         let (seq, frame) = recent(seq);
@@ -596,7 +605,7 @@ async fn a_stalled_relay_is_kept_only_while_it_has_new_events() {
 
     // From here every reconnect only replays 74.
     until("the failover", || relay.active_service() == secondary.url).await;
-    assert_eq!(primary.cursors()[..5], [69, 70, 71, 72, 73].map(Some));
+    assert_eq!(primary.cursors()[..5], [61, 70, 71, 72, 73].map(Some));
     assert_eq!(world.checkpoint(&primary), Some(73));
     assert_eq!(world.given_up(), 0);
     until("giving up", || world.given_up() > 0).await;
@@ -692,18 +701,29 @@ async fn a_local_pds_may_restart_without_new_events() {
 
 #[tokio::test]
 async fn the_standby_checkpoint_follows_the_active_relay() {
-    let primary = TestRelay::new([stamped(70, minutes_ago(1)), stamped(71, minutes_ago(1))]).await;
-    let secondary = TestRelay::new([stamped(500, minutes_ago(20))]).await;
+    // The primary is 30 minutes behind, but its last event claims to be new.
+    let primary = TestRelay::new((62..=71).map(|seq| {
+        let minutes = if seq == 70 { 0 } else { 30 };
+        stamped(seq, minutes_ago(minutes))
+    }))
+    .await;
+    let secondary = TestRelay::new((500..=515).map(|seq| {
+        let minutes = if seq <= 507 { 40 } else { 10 };
+        stamped(seq, minutes_ago(minutes))
+    }))
+    .await;
+    secondary.live_after(507);
     let world = World::new();
     let mut tuning = tuning();
     tuning.standby = Duration::from_millis(50);
     let relay = relay_with(&world, options(&primary, Some(&secondary)), tuning);
-    start(&relay, &world, Some(69));
+    start(&relay, &world, Some(61));
     until("the standby checkpoint", || {
         world.checkpoint(&secondary).is_some()
     })
     .await;
-    assert_eq!(world.checkpoint(&secondary), Some(499));
+    // The last position whose next events are all but one from 40 minutes ago.
+    assert_eq!(world.checkpoint(&secondary), Some(500));
     assert_eq!(relay.active_service(), primary.url);
     relay.stop_and_drain(None).await;
 }

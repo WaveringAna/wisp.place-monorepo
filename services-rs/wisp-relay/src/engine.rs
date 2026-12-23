@@ -27,7 +27,7 @@ use crate::{
     budget::{RelayBudget, ReplayBudget, ReplayRequest},
     cursor::{Admission, CursorTracker, Reservation},
     ingest::{self, Event, IngestLimits, KeyResolver, Sink},
-    progress::{Progress, RelayLabel, iso_time},
+    progress::{Progress, RelayLabel, iso_time, now_ms, trusted_time},
     relay_fingerprint,
     scheduler::SiteScheduler,
     seek::{FAILOVER_REWIND_MS, Found, SeekLimits, seek_by_time},
@@ -156,11 +156,7 @@ impl State {
     /// Replay from the last safe sequence, forgetting unfinished ones.
     fn rewind(&mut self) {
         self.detach();
-        let (cursor, time) = (
-            self.tracker.resumable_cursor(),
-            self.tracker.resumable_time_ms(),
-        );
-        self.tracker.reset(cursor, time);
+        self.tracker.rewind();
     }
 
     fn request_replay(&mut self) {
@@ -309,7 +305,7 @@ impl Engine {
         state.active = self.options.service.clone();
         state.held_back = false;
         state.switching = false;
-        state.tracker.reset(cursor, None);
+        state.tracker.reset(cursor);
         state.progress = Progress::new(RelayLabel::Primary);
         state.last_event_ms = now_ms();
         state.relays = RelayBudget::default();
@@ -575,8 +571,8 @@ impl Engine {
                 state.tracker.resumable_time_ms(),
             )
         };
-        let (cursor, time_ms) = if relay_fingerprint(source) == relay_fingerprint(target) {
-            (source_cursor, None)
+        let cursor = if relay_fingerprint(source) == relay_fingerprint(target) {
+            source_cursor
         } else {
             // A live relay has no completed prefix; saving a made-up one would
             // turn a missing checkpoint into a misleading replay position.
@@ -592,7 +588,7 @@ impl Engine {
         if state.running() {
             state.active = target.to_owned();
             state.progress = Progress::new(self.label(target));
-            state.tracker.reset(cursor, time_ms);
+            state.tracker.reset(cursor);
             state.last_event_ms = now_ms();
         }
         Ok(())
@@ -608,7 +604,7 @@ impl Engine {
         source_cursor: Option<u64>,
         source_time: Option<i64>,
         stop: &CancellationToken,
-    ) -> Result<(Option<u64>, Option<i64>)> {
+    ) -> Result<Option<u64>> {
         let relay = self.label(target).as_str();
         if let Some(source_time) = source_time {
             match self.seek(target, source_time, stop).await {
@@ -629,7 +625,7 @@ impl Engine {
                             "[Firehose] Target relay does not retain the failover time; resuming from its oldest event"
                         );
                     }
-                    return Ok((Some(found.cursor), Some(found.time_ms)));
+                    return Ok(Some(found.cursor));
                 }
                 Err(_) => tracing::warn!(
                     relay,
@@ -639,7 +635,7 @@ impl Engine {
             }
         }
         match self.cursors.read(target.to_owned()).await {
-            CursorRead::Found(cursor) => Ok((Some(cursor), None)),
+            CursorRead::Found(cursor) => Ok(Some(cursor)),
             CursorRead::Missing if source_cursor.is_some() => {
                 bail!("Target relay has no checkpoint to continue from")
             }
@@ -648,7 +644,7 @@ impl Engine {
                     relay,
                     "[Firehose] Target relay has no checkpoint; starting live without cross-relay replay"
                 );
-                Ok((None, None))
+                Ok(None)
             }
             CursorRead::Unavailable => bail!("Durable relay checkpoint is unavailable"),
         }
@@ -722,7 +718,7 @@ impl Engine {
                 rkey = commit.rkey,
                 event = commit.action.as_str(),
                 seq = commit.seq,
-                "[Firehose] Commit failed proof verification; revalidating from the PDS"
+                "[Firehose] Commit could not be verified; revalidating from the PDS"
             );
         }
         let site = format!("{}/{}", commit.did, commit.rkey);
@@ -893,7 +889,9 @@ impl Sink for Connection {
         let engine = &self.engine;
         async move {
             let Event { seq, time, commits } = event;
-            let time_ms = time.as_deref().and_then(crate::progress::parse_time);
+            let time_ms = time
+                .as_deref()
+                .and_then(|time| trusted_time(time, now_ms()));
             let (reservation, stop) = loop {
                 let room = engine.room.notified();
                 {
@@ -937,8 +935,4 @@ impl State {
             );
         }
     }
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
