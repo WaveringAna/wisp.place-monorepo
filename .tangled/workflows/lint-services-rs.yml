@@ -1,0 +1,47 @@
+when:
+  - event: ["push", "manual"]
+    branch: main
+  - event: ["pull_request"]
+    branch: main
+
+engine: microvm
+image: nixos
+
+dependencies:
+  - git
+  - gcc
+  - cargo
+  - rustc
+  - clippy
+  - rustfmt
+  - cacert
+
+environment:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: "never"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_HOME: "/workspace/.cache/cargo"
+  CARGO_TARGET_DIR: "/workspace/.cache/target"
+
+cache:
+  - key: services-lint
+    hash: [services-rs/Cargo.lock]
+    fallback: true
+    when: always
+    paths: [/workspace/.cache/cargo, /workspace/.cache/target]
+
+steps:
+  - name: check service formatting
+    command: |
+      export PATH="$HOME/.nix-profile/bin:$PATH"
+      echo "available CPUs: $(nproc)"
+      grep '^MemTotal:' /proc/meminfo
+      df -h .
+      cd services-rs
+      cargo fmt --check
+
+  - name: lint service targets
+    command: |
+      export PATH="$HOME/.nix-profile/bin:$PATH"
+      cd services-rs
+      cargo clippy --locked --workspace --all-targets -- -D warnings

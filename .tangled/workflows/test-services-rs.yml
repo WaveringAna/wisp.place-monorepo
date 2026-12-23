@@ -1,5 +1,4 @@
-# Production images are built by Komodo. Keep this job within the hosted
-# runner's time budget by building the test profile without debug symbols.
+# Keep lint in its own VM. A cold test build alone took 11m40s of the 15m limit.
 when:
   - event: ["push", "manual"]
     branch: main
@@ -14,8 +13,6 @@ dependencies:
   - gcc
   - cargo
   - rustc
-  - clippy
-  - rustfmt
   - cacert
   - postgresql
   - redis
@@ -24,26 +21,22 @@ environment:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: "never"
   CARGO_PROFILE_DEV_DEBUG: "0"
+  # Several process tests spend most of their time waiting for network deadlines.
+  RUST_TEST_THREADS: "6"
+  CARGO_HOME: "/workspace/.cache/cargo"
+  CARGO_TARGET_DIR: "/workspace/.cache/target"
+
+cache:
+  - key: services-test
+    hash: [services-rs/Cargo.lock]
+    fallback: true
+    when: always
+    paths: [/workspace/.cache/cargo, /workspace/.cache/target]
 
 steps:
-  - name: check service formatting
-    command: |
-      export PATH="$HOME/.nix-profile/bin:$PATH"
-      echo "available CPUs: $(nproc)"
-      grep '^MemTotal:' /proc/meminfo
-      df -h .
-      cd services-rs
-      cargo fmt --check
-
   - name: test services with postgres and redis
     command: |
       export PATH="$HOME/.nix-profile/bin:$PATH"
       export SSL_CERT_FILE="$HOME/.nix-profile/etc/ssl/certs/ca-bundle.crt"
       test -r "$SSL_CERT_FILE"
       bash services-rs/ci-test.sh
-
-  - name: lint service targets
-    command: |
-      export PATH="$HOME/.nix-profile/bin:$PATH"
-      cd services-rs
-      cargo clippy --locked --workspace --all-targets -- -D warnings
