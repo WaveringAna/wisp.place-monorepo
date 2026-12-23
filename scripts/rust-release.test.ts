@@ -12,13 +12,15 @@ const hosting = 'wisp-hosting-service'
 const firehose = 'wisp-firehose-service'
 const platform = '--platform linux/amd64,linux/arm64'
 
-function fleet(override = false, disappear = false) {
+// `files` is the image the second stack's compose files name, `running` the one its
+// container was started from.
+function fleet({ files = '', running = '', disappear = false } = {}) {
 	const names = [hosting, firehose, 'main']
 	const builds = new Map<string, object>()
 	const service = (name: string) => ({ service: name, image: `registry:5000/test/${name}:1.2.2` })
 	let deployed = false
 	const client = {
-		read(method: string, params: { build: string; service: string }) {
+		read(method: string, params: { build: string; service: string; stack: string }) {
 			switch (method) {
 				case 'ListBuilds':
 					return names.map((name) => ({ name, info: { repo: args.repo } }))
@@ -31,14 +33,21 @@ function fleet(override = false, disappear = false) {
 					}
 				case 'ListStacks': {
 					const edge = service(hosting)
-					if (override) edge.image = 'local:canary'
+					if (running) edge.image = running
 					return [
 						{ name: 'one', info: { server_name: 'a', services: names.map(service) } },
 						{ name: 'two', info: { server_name: 'b', services: deployed && disappear ? [] : [edge] } },
 					]
 				}
-				case 'GetStack':
-					return { config: {} }
+				case 'GetStack': {
+					const services = params.stack === 'one' ? names : [hosting]
+					const latest_services = services.map((name) => ({
+						service_name: name,
+						image: `registry:5000/test/${name}:\${WISP_TAG}`,
+					}))
+					if (params.stack === 'two' && files) latest_services[0]!.image = files
+					return { config: {}, info: { latest_services } }
+				}
 				case 'InspectStackContainer':
 					return {
 						Config: { Image: `registry:5000/test/${params.service}:${args.version}` },
@@ -83,11 +92,17 @@ test('pins distinct Rust stages once and preserves the other builds', async () =
 })
 
 test('one local override blocks the release before any build changes', async () => {
-	const { run, builds } = fleet(true)
+	const { run, builds } = fleet({ files: 'local:canary', running: 'local:canary' })
 	await expect(run()).rejects.toThrow('must use registry:5000/test/wisp-hosting-service')
 	expect(builds.size).toBe(0)
 })
 
+test('a local image that is only still running does not block the release', async () => {
+	const { run, builds } = fleet({ running: 'local:canary' })
+	await run()
+	expect(builds.size).toBe(3)
+})
+
 test('a service missing after deploy cannot escape verification', async () => {
-	await expect(fleet(false, true).run()).rejects.toThrow('two/wisp-hosting-service: missing after deploy')
+	await expect(fleet({ disappear: true }).run()).rejects.toThrow('two/wisp-hosting-service: missing after deploy')
 })
