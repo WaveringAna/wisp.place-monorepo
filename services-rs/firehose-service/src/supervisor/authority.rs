@@ -65,9 +65,10 @@ impl RedisLease for Lease {
     }
 
     async fn renew(&mut self) -> Result<bool> {
+        // Repeating a renewal is safe: the script extends the lease only while it holds this token.
         let reply = self
             .redis
-            .eval(
+            .eval_resending(
                 RENEW_LEASE_SCRIPT,
                 &[&self.lease_key],
                 &[&self.token, &self.ttl],
@@ -218,7 +219,52 @@ impl PrimarySession for AdvisorySession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::supervisor::advisory_lock_id;
+    use crate::{
+        bounded_redis::tests::{Answer, DROP, NIL, OK, ScriptedRedis},
+        supervisor::advisory_lock_id,
+    };
+
+    async fn scripted_lease(scripts: &[&[Answer]]) -> (ScriptedRedis, Lease) {
+        let server = ScriptedRedis::start(scripts).await;
+        let lease = Lease {
+            redis: BoundedRedis::new(&server.url, Duration::from_secs(5)).unwrap(),
+            lease_key: "lease".to_owned(),
+            epoch_key: "epoch".to_owned(),
+            token: "token".to_owned(),
+            ttl: "30000".to_owned(),
+        };
+        (server, lease)
+    }
+
+    #[tokio::test]
+    async fn a_renewal_survives_a_dropped_connection_with_the_same_token() {
+        let (mut server, mut lease) = scripted_lease(&[&[OK, DROP], &[OK]]).await;
+        assert!(lease.renew().await.unwrap());
+        assert!(lease.renew().await.unwrap());
+        let renewal = ["EVAL", RENEW_LEASE_SCRIPT, "1", "lease", "token", "30000"];
+        let received = server.received();
+        assert!(received.iter().all(|(_, command)| *command == renewal));
+        let connections: Vec<_> = received.iter().map(|(index, _)| *index).collect();
+        assert_eq!(connections, [0, 0, 1]);
+    }
+
+    #[tokio::test]
+    async fn a_lease_taken_over_during_the_drop_is_lost() {
+        let (mut server, mut lease) = scripted_lease(&[&[DROP], &[NIL], &[OK]]).await;
+        assert!(!lease.renew().await.unwrap());
+        assert_eq!(server.connections(), [0, 1]);
+    }
+
+    #[tokio::test]
+    async fn acquisition_and_release_are_sent_once() {
+        let (mut server, mut lease) = scripted_lease(&[&[DROP], &[OK]]).await;
+        assert!(lease.acquire().await.is_err());
+        assert_eq!(server.connections(), [0]);
+
+        let (mut server, mut lease) = scripted_lease(&[&[DROP], &[OK]]).await;
+        assert!(lease.release().await.is_err());
+        assert_eq!(server.connections(), [0]);
+    }
 
     #[tokio::test]
     async fn the_session_lock_is_exclusive_verified_and_dies_with_its_session() {
