@@ -112,7 +112,7 @@ impl FenceSnapshot {
     }
 }
 
-fn fence_keys(did: &str, rkey: &str) -> [String; 3] {
+pub(crate) fn fence_keys(did: &str, rkey: &str) -> [String; 3] {
     [
         quarantine_key(did, rkey),
         site_version_key(did, rkey),

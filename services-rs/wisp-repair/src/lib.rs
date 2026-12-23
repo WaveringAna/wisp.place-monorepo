@@ -12,6 +12,7 @@ mod protocol;
 mod quarantine;
 mod queue;
 mod repair;
+mod reread;
 mod sweeper;
 mod work;
 mod worker;

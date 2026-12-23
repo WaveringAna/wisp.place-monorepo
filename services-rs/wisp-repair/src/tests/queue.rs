@@ -39,6 +39,23 @@ async fn enqueues_once_per_site_and_kind_of_work() {
 }
 
 #[tokio::test]
+async fn a_new_revision_or_a_hint_during_a_read_needs_its_own_entry() {
+    let Some(h) = Harness::new().await else {
+        return;
+    };
+    let queue = queue(h.options.clone()).await;
+    let enqueue = |version| queue.enqueue_site_revalidation(DID, "site", FAILED, version);
+    assert_eq!(enqueue(OLD).await, EnqueueResult::Enqueued);
+    assert_eq!(enqueue(NEW).await, EnqueueResult::Enqueued);
+    assert_eq!(enqueue("").await, EnqueueResult::Enqueued);
+    assert_eq!(enqueue("").await, EnqueueResult::Deduplicated);
+    h.read().await;
+    assert_eq!(h.pending_count().await, 3);
+    assert_eq!(enqueue("").await, EnqueueResult::Enqueued);
+    assert_eq!(h.stream_length().await, 4);
+}
+
+#[tokio::test]
 async fn capacity_is_backpressure_and_never_trims() {
     let Some(h) = Harness::new().await else {
         return;
@@ -56,7 +73,7 @@ async fn capacity_is_backpressure_and_never_trims() {
 }
 
 #[tokio::test]
-async fn only_a_newer_event_or_settings_pass_a_fence() {
+async fn only_a_newer_event_or_settings_enter_the_ordinary_stream_past_a_fence() {
     let Some(h) = Harness::new().await else {
         return;
     };
@@ -66,8 +83,9 @@ async fn only_a_newer_event_or_settings_pass_a_fence() {
         .await
         .unwrap();
     for (reason, version, expected) in [
-        (FAILED, "", EnqueueResult::Quarantined),
-        (FAILED, OLD, EnqueueResult::Quarantined),
+        ("storage-miss", "", EnqueueResult::Quarantined),
+        (FAILED, "", EnqueueResult::Enqueued),
+        (FAILED, OLD, EnqueueResult::Enqueued),
         (SETTINGS_UPDATE_FAILURE_REASON, "", EnqueueResult::Enqueued),
         (FAILED, NEW, EnqueueResult::Enqueued),
     ] {
@@ -76,6 +94,7 @@ async fn only_a_newer_event_or_settings_pass_a_fence() {
             .await;
         assert_eq!(result, expected, "{reason} {version}");
     }
+    assert_eq!(h.stream_length().await, 2);
 }
 
 #[tokio::test]

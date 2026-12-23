@@ -7,8 +7,8 @@ use wisp_cache::revalidate::{quarantine_key, site_version_key};
 use wisp_runtime::Runtime;
 
 use crate::conn::{Redis, eval};
-use crate::now_ms;
 use crate::policy::error_kind;
+use crate::{now_ms, reread};
 
 // Values of the stream's `reason` field. They must stay stable: messages stay pending in Redis
 // across deployments.
@@ -73,8 +73,17 @@ end
 local existing = redis.call('GET', KEYS[1])
 if existing then
   local found = redis.call('XRANGE', KEYS[2], existing, existing, 'COUNT', 1)
-  if #found == 1 and found[1][1] == existing then return {0, existing} end
-  redis.call('DEL', KEYS[1])
+  if #found == 1 and found[1][1] == existing then
+    -- A delivered entry may already have read the old record. Only a still-unread
+    -- request can cover a new hint. An unknown group is not evidence of coverage.
+    local pending = redis.pcall('XPENDING', KEYS[2], ARGV[9], existing, existing, 1)
+    if not pending.err and #pending == 0 then
+      local fields = found[1][2]
+      for i = 1, #fields, 2 do
+        if fields[i] == 'sourceVersion' and fields[i+1] == ARGV[8] then return {0, existing} end
+      end
+    end
+  end
 end
 if redis.call('XLEN', KEYS[2]) >= tonumber(ARGV[1]) then return {-1, ''} end
 local id = redis.call('XADD', KEYS[2], '*', 'did', ARGV[2], 'rkey', ARGV[3], 'reason', ARGV[4], 'ts', ARGV[5], 'sourceVersion', ARGV[8])
@@ -153,6 +162,25 @@ impl Queue {
                 EnqueueResult::Enqueued
             }
             0 => EnqueueResult::Deduplicated,
+            -2 if reread::site_event(reason) => {
+                // The fence can outlive its DLQ entry. Never advance on the fence alone.
+                match reread::schedule(redis, &self.options, did, rkey, reason).await {
+                    Ok(true) => {
+                        info!(did, rkey, reason, "[Revalidate] Scheduled fenced reread");
+                        EnqueueResult::Enqueued
+                    }
+                    Ok(false) => EnqueueResult::Capacity,
+                    Err(error) => {
+                        error!(
+                            did,
+                            rkey,
+                            errorKind = error_kind(&error),
+                            "[Revalidate] Fenced reread unavailable"
+                        );
+                        EnqueueResult::Unavailable
+                    }
+                }
+            }
             -2 => EnqueueResult::Quarantined,
             -1 => {
                 warn!("[Revalidate] Queue capacity reached for {did}/{rkey}");
@@ -188,6 +216,7 @@ impl Queue {
                 &self.options.dedupe_ttl_seconds.to_string(),
                 fenced,
                 source_version,
+                &self.options.group,
             ],
         );
         redis.run(&command).await

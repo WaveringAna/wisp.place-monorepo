@@ -10,6 +10,7 @@ mod process;
 mod quarantine;
 mod queue;
 mod repair;
+mod reread;
 mod worker;
 
 use std::collections::{HashMap, VecDeque};

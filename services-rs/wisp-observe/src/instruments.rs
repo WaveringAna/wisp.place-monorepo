@@ -85,6 +85,14 @@ static INSTRUMENTS: &[(&str, Instrument)] = &[
         response_time("S3 command time to response headers by operation and outcome"),
     ),
     (
+        "revalidate_fenced_rereads",
+        plain("Sites awaiting a fenced firehose reread"),
+    ),
+    (
+        "revalidate_fenced_reread_overdue_seconds",
+        with_unit("Time since the oldest fenced reread was due", "s"),
+    ),
+    (
         "revalidate_quarantined_sites",
         plain("Sites fenced by the revalidation dead-letter queue, by latest failure class"),
     ),

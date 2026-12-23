@@ -156,6 +156,11 @@ impl Worker {
                     state: next.stream.clone(),
                 };
                 next.tasks.spawn(stream.supervise());
+                next.tasks.spawn(crate::reread::run(
+                    client.clone(),
+                    context.clone(),
+                    next.stop.clone(),
+                ));
                 next.tasks
                     .spawn(quarantine::run(client, context.clone(), next.stop.clone()));
             }

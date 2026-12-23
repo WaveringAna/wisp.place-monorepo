@@ -162,10 +162,23 @@ impl Processor {
         if self.complete_receipted_repair(message, resources).await? {
             return Ok(());
         }
+        // A quarantine may have appeared after admission. A full reread lane or a lost
+        // reply must leave this entry pending, not spend its last PDS attempt.
+        let (did, rkey, reason) = (message.did(), message.rkey(), message.reason());
+        let firehose_site = crate::reread::site_event(reason);
+        let invalid = did.is_empty()
+            || rkey.is_empty()
+            || (firehose_site && !crate::repair::is_exact_site(did, rkey));
+        if firehose_site && !invalid && self.is_fenced(message).await? {
+            if crate::reread::schedule(&self.redis, &self.options, did, rkey, reason).await? {
+                return self.complete(&message.id, None).await;
+            }
+            return self.suppress_retry(&message.id, 1).await;
+        }
         let rejected = if attempt > self.config.max_attempts {
             Some("MAX_ATTEMPTS")
-        } else if message.did().is_empty() || message.rkey().is_empty() {
-            warn!(id = message.id, "[Revalidate] Missing did/rkey in message");
+        } else if invalid {
+            warn!(id = message.id, "[Revalidate] Invalid did/rkey in message");
             Some("MALFORMED_MESSAGE")
         } else {
             None
@@ -228,7 +241,7 @@ impl Processor {
     async fn repair(&self, message: &Message, resources: &Resources) -> Result<()> {
         let (did, rkey, reason) = (message.did(), message.rkey(), message.reason());
         let repair = parse_request(&message.fields)?;
-        if self.is_fenced(message).await? {
+        if !crate::reread::site_event(reason) && self.is_fenced(message).await? {
             if repair.is_some() {
                 return Err(ProcessingError::permanent("REPAIR_QUARANTINED").into());
             }
