@@ -426,8 +426,7 @@ fn latin1(bytes: &[u8]) -> String {
     bytes.iter().copied().map(char::from).collect()
 }
 
-/// Requests against made-up sites, answered as the TypeScript service answered them; see
-/// `tests/fixtures/generate.ts`.
+/// Requests and replies recorded from the TypeScript service at 59348eed.
 #[tokio::test]
 async fn answers_match_the_typescript_service() {
     let golden: Golden =

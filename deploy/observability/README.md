@@ -98,14 +98,18 @@ instances. a bounded SCAN refreshes them every ~5 minutes.
 alert rules for them yet. transient fences are retried automatically 15 min,
 1 h, 6 h and 24 h after failing (`WISP_QUARANTINE_RETRY=off` keeps the gauges
 and stops the retries); permanent and unknown ones still need the owner to
-redeploy or an operator's `apps/firehose-service/scripts/repair-site.ts`.
+redeploy or an operator to run `firehose repair-site --did <did> --rkey <rkey>`
+inside the firehose container. Set `REDIS_URL`, `WISP_REVALIDATE_STREAM` and
+`WISP_REVALIDATE_GROUP` explicitly. The command verifies the source without
+writing by default. Add `--apply --confirm-worker-rollout` only after checking
+that all workers, including standbys, support verified repairs.
 
 ## service memory
 
 hosting, main and firehose export their own memory through the same OTLP path,
 read only when the exporter collects (every 5 s; webhook-service never starts the
 exporter, so it reports nothing): `process_memory_bytes{kind}`
-(rss/heap_used/heap_total/external/array_buffers from `process.memoryUsage()`),
+(rss for Rust; Bun also reports heap_used/heap_total/external/array_buffers),
 `process_uptime_seconds`, and `cgroup_memory_bytes{kind}`
 (current/anon/file/shmem/swap/peak/limit from the container's cgroup v2 files;
 `limit` is absent without a memory limit, and the whole metric is absent outside

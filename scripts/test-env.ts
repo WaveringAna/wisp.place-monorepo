@@ -19,7 +19,7 @@
  */
 
 const LEAKED_VARS = [
-	// Host routing. Read at module scope in hosting-service/src/server.ts.
+	// Host routing.
 	'BASE_HOST',
 	'PRIVATE_HOST',
 	'PREVIEW_HOST',

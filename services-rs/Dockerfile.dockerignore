@@ -11,8 +11,6 @@
 !packages/**
 !apps/*/package.json
 !apps/main-app/src/lib/migration*.ts
-!apps/hosting-service/src/**
-!apps/firehose-service/src/**
 **/target
 **/node_modules
 **/.env*

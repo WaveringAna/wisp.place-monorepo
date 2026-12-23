@@ -7,10 +7,8 @@ import { buildPrivateStorageKey } from '../../packages/@wispplace/private-sites/
 import { generateShareToken } from '../../packages/@wispplace/private-sites/src/token.ts'
 import { config, did, fixture, fs, settings, site } from './relay.mjs'
 
-const worker = process.argv[2]
-const edge = process.argv[3] ?? worker
-assert([worker, edge].every((kind) => ['rust', 'bun'].includes(kind)))
-const mode = worker === edge ? worker : `${worker}-${edge}`
+const scenario = process.argv[2] ?? 'transcript'
+assert(['transcript', 'handover', 'recovery', 'fenced'].includes(scenario))
 const run = crypto.randomUUID().replaceAll('-', '')
 const tmp = mkdtempSync('/tmp/wisp-parity-')
 const admin = new Bun.SQL('postgres://postgres@pg/postgres')
@@ -18,21 +16,20 @@ const name = `parity_${run}`
 await admin.unsafe(`create database ${name}`)
 const database = `postgres://postgres@pg/${name}`
 const db = new Bun.SQL(database)
-const recovery = process.argv[4] === 'recovery'
-const fenced = process.argv[4] === 'fenced'
 let waiting = false
 let release
 const held = new Promise((resolve) => {
 	release = resolve
 })
 const relay = await fixture({
-	recovery,
-	holdSite: fenced
-		? () => {
-				waiting = true
-				return held
-			}
-		: undefined,
+	recovery: scenario === 'recovery',
+	holdSite:
+		scenario === 'fenced'
+			? () => {
+					waiting = true
+					return held
+				}
+			: undefined,
 })
 const local = 'http://127.0.0.1'
 const env = {
@@ -47,7 +44,7 @@ const env = {
 	REDIS_URL: 'redis://127.0.0.1:6379',
 	WISP_REVALIDATE_STREAM: `repair:${run}`,
 	WISP_CACHE_INVALIDATION_STREAM: `changes:${run}`,
-	S3_BUCKET: `parity-${worker}`,
+	S3_BUCKET: 'parity-rust',
 	S3_PREFIX: run + '/',
 	PRIVATE_S3_PREFIX: run + '-private/',
 	S3_ENDPOINT: local + ':9000',
@@ -65,12 +62,13 @@ const env = {
 	TOKIO_WORKER_THREADS: '4',
 }
 const children = []
-function start(service, binary = service === 'hosting' ? edge : worker, options = {}) {
-	const cmd =
-		binary === 'rust'
-			? [`./services-rs/target/release/${service}`]
-			: [process.execPath, '--no-env-file', `apps/${service}-service/src/index.ts`]
-	const child = Bun.spawn(cmd, { env: { ...env, ...options }, stdout: 'inherit', stderr: 'inherit' })
+const binaries = `${process.cwd()}/services-rs/target/release`
+function start(service, options = {}) {
+	const child = Bun.spawn([`${binaries}/${service}`], {
+		env: { ...env, ...options },
+		stdout: 'inherit',
+		stderr: 'inherit',
+	})
 	children.push(child)
 	return child
 }
@@ -173,26 +171,23 @@ async function privateSite() {
 	transcript.revoked = revoked.status
 }
 async function handover() {
-	const launch = (binary, port) => {
-		const prefix = binary === 'rust' ? 'services-rs/target/release/firehose' : 'bun'
-		return start('firehose', binary, {
+	const launch = (port) =>
+		start('firehose', {
 			HEALTH_PORT: String(port),
 			LEADER_ELECTION: 'true',
 			LEADER_POLL_INTERVAL_MS: '200',
 			SUPERVISOR_REDIS_LEASE_KEY: `lease:${run}`,
 			SUPERVISOR_REDIS_EPOCH_KEY: `epoch:${run}`,
 			SUPERVISOR_ADVISORY_LOCK_KEY: run,
-			FIREHOSE_SUPERVISOR_PATH: `${process.cwd()}/${prefix}-supervisor`,
-			FIREHOSE_WATCHDOG_PATH: `${process.cwd()}/${prefix}-watchdog`,
+			FIREHOSE_SUPERVISOR_PATH: `${binaries}/firehose-supervisor`,
+			FIREHOSE_WATCHDOG_PATH: `${binaries}/firehose-watchdog`,
 		})
-	}
-	const leader = launch(worker, 3124)
+	const leader = launch(3124)
 	await until('leader', relay.connected)
 	const [cid] = await relay.deploy()
 	await projected(cid)
 	await until('ready', async () => (await status(3124))?.ready)
-	const successor = worker === 'rust' ? 'bun' : 'rust'
-	launch(successor, 3125)
+	launch(3125)
 	await until('standby', async () => (await status(3125))?.readiness === 'standby')
 	assert.deepEqual(relay.cursors, [0])
 	await stop(leader)
@@ -202,9 +197,9 @@ async function handover() {
 	const [next] = await relay.update()
 	await projected(next)
 	await until('successor ready', async () => (await status(3125))?.ready)
-	console.log('handover', worker, 'to', successor, 'resumed at', relay.cursors[1])
+	console.log('handover resumed at', relay.cursors[1])
 }
-// Unlike the compatibility run, this exercises behavior that deliberately differs from Bun.
+// Commits with no signing key become durable repairs. Then a cold range and whole 404 pages.
 async function recover() {
 	start('firehose')
 	await until('relay connection', relay.connected)
@@ -418,12 +413,12 @@ let results
 try {
 	await runDatabaseMigrations(db)
 	for (const statement of LABELER_SCHEMA_STATEMENTS) await db.unsafe(statement)
-	if (fenced) await recoverFenced()
-	else if (recovery) await recover()
-	else if (process.argv[4] === 'handover') await handover()
+	if (scenario === 'fenced') await recoverFenced()
+	else if (scenario === 'recovery') await recover()
+	else if (scenario === 'handover') await handover()
 	else {
 		await exercise()
-		await Bun.write(`parity-${mode}.json`, JSON.stringify(transcript, null, 2))
+		await Bun.write('parity-rust.json', JSON.stringify(transcript, null, 2))
 		console.log('observations', Object.keys(transcript).length)
 	}
 } finally {

@@ -27,7 +27,7 @@ services:
     command:
       - |
         mc alias set fixtures http://objects:9000 wisp-test only-local-test
-        mc mb --ignore-existing fixtures/parity-bun fixtures/parity-rust
+        mc mb --ignore-existing fixtures/parity-rust
   redis:
     image: redis:7-alpine
     network_mode: service:objects

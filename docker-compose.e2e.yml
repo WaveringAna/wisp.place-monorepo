@@ -56,10 +56,13 @@ services:
         mc mb --ignore-existing "local/$${WISP_PRIVATE_BUCKET}"
 
   main-app:
+    network_mode: service:loopback
     build:
       context: .
       dockerfile: Dockerfile
     depends_on:
+      loopback:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
@@ -85,11 +88,10 @@ services:
       S3_FORCE_PATH_STYLE: "true"
       AWS_ACCESS_KEY_ID: minioadmin
       AWS_SECRET_ACCESS_KEY: minioadmin
-      OAUTH_HANDLE_RESOLVER_URL: http://pds:3300/xrpc/com.atproto.identity.resolveHandle
-      OAUTH_PLC_DIRECTORY_URL: http://plc:2582
+      WISP_ALLOW_LOCALHOST_FETCH: "1"
+      OAUTH_HANDLE_RESOLVER_URL: http://127.0.0.1:3300/xrpc/com.atproto.identity.resolveHandle
+      OAUTH_PLC_DIRECTORY_URL: http://127.0.0.1:2582
       OAUTH_ALLOW_HTTP: "true"
-      OAUTH_FETCH_REWRITE_FROM: http://localhost:3300
-      OAUTH_FETCH_REWRITE_TO: http://pds:3300
       WISP_CACHE_INVALIDATION_STREAM: wisp:e2e:cache-invalidate-stream
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8000/api/health >/dev/null"]
@@ -97,14 +99,69 @@ services:
       timeout: 5s
       retries: 30
 
+  labeler:
+    # Creates labeler_labels. Hosting answers public sites with 503 until it can read it.
+    build:
+      context: .
+      dockerfile: apps/labeler/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/wisp
+      LABELER_DID: did:web:labeler.test
+      LABELER_SIGNING_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      LABELER_ADMIN_TOKEN: wisp-e2e-labeler-admin-token-local-only
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3010/xrpc/_health >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # The identity clients accept plain HTTP for PLC and the PDS only on loopback, even in
+  # development. All three apps join this container's network namespace, where these ports lead to the
+  # real services. They share its ports too, so firehose health moves to 3002.
+  loopback:
+    image: alpine/socat:1.8.0.0
+    init: true
+    depends_on:
+      minio:
+        condition: service_healthy
+      plc:
+        condition: service_healthy
+      pds:
+        condition: service_healthy
+    networks:
+      default:
+        aliases:
+          - main-app
+          - firehose-service
+          - hosting-service
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        socat TCP4-LISTEN:9000,fork,reuseaddr,bind=127.0.0.1 TCP:minio:9000 &
+        socat TCP4-LISTEN:2582,fork,reuseaddr,bind=127.0.0.1 TCP:plc:2582 &
+        exec socat TCP4-LISTEN:3300,fork,reuseaddr,bind=127.0.0.1 TCP:pds:3300
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 9000 && nc -z 127.0.0.1 2582 && nc -z 127.0.0.1 3300"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   firehose-service:
+    stop_grace_period: 150s
     # The independent leadership supervisor/watchdog must be able to SIGKILL
     # the worker; namespace PID 1 intentionally cannot be killed from within.
     init: true
     build:
       context: .
-      dockerfile: apps/firehose-service/Dockerfile
+      dockerfile: services-rs/Dockerfile
+      target: firehose
+    network_mode: service:loopback
     depends_on:
+      loopback:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
@@ -113,21 +170,28 @@ services:
         condition: service_completed_successfully
       pds-init:
         condition: service_completed_successfully
+      # Runs the database migrations.
+      main-app:
+        condition: service_healthy
     environment:
-      NODE_ENV: production
+      # Production refuses ws:// and http:// endpoints. Leadership stays on, as in production.
+      NODE_ENV: development
       LOCAL_DEV: "true"
+      WISP_ALLOW_LOCALHOST_FETCH: "1"
+      LEADER_ELECTION: "true"
+      LEADERSHIP_SUPERVISOR_ENABLED: "true"
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/wisp
       REDIS_URL: redis://redis:6379
-      HEALTH_PORT: "3001"
+      HEALTH_PORT: "3002"
+      # For another relay, also set FIREHOSE_SOURCE_MODE=relay.
+      FIREHOSE_SOURCE_MODE: ${FIREHOSE_SOURCE_MODE:-dev-pds}
       FIREHOSE_SERVICE: ${FIREHOSE_SERVICE:-ws://pds:3300}
       FIREHOSE_SERVICE_SECONDARY: ${FIREHOSE_SERVICE_SECONDARY:-}
       FIREHOSE_MAX_CONCURRENCY: "5"
-      WISP_PLC_DIRECTORY_URL: http://plc:2582
-      PDS_FETCH_REWRITE_FROM: http://localhost:3300
-      PDS_FETCH_REWRITE_TO: http://pds:3300
+      WISP_PLC_DIRECTORY_URL: http://127.0.0.1:2582
       S3_BUCKET: wisp-e2e
       S3_REGION: us-east-1
-      S3_ENDPOINT: http://minio:9000
+      S3_ENDPOINT: http://127.0.0.1:9000
       S3_FORCE_PATH_STYLE: "true"
       S3_PREFIX: sites/
       AWS_ACCESS_KEY_ID: minioadmin
@@ -135,27 +199,41 @@ services:
       WISP_CACHE_INVALIDATION_STREAM: wisp:e2e:cache-invalidate-stream
       WISP_REVALIDATE_STREAM: wisp:e2e:revalidate
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3001/health >/dev/null"]
+      # Standby is healthy but cannot project uploads. A quiet dev PDS has no replay age yet.
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3002/health | grep -q '\"connected\":true'"]
       interval: 5s
       timeout: 5s
       retries: 30
 
   hosting-service:
+    stop_grace_period: 60s
     build:
       context: .
-      dockerfile: apps/hosting-service/Dockerfile
+      dockerfile: services-rs/Dockerfile
+      target: hosting
+    network_mode: service:loopback
     depends_on:
+      loopback:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
       minio-create-bucket:
         condition: service_completed_successfully
+      main-app:
+        condition: service_healthy
+      labeler:
+        condition: service_healthy
     environment:
-      NODE_ENV: production
+      NODE_ENV: development
+      WISP_ALLOW_LOCALHOST_FETCH: "1"
       PORT: "3001"
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/wisp
       REDIS_URL: redis://redis:6379
+      WISP_LABELER_DID: did:web:labeler.test
+      WISP_PLC_DIRECTORY_URL: http://127.0.0.1:2582
+      WISP_HANDLE_RESOLVER_URL: http://127.0.0.1:3300/xrpc/com.atproto.identity.resolveHandle
       BASE_HOST: wisp.place
       BASE_DOMAIN: wisp.place
       PRIVATE_HOST: priv.wisp.localhost
@@ -164,7 +242,7 @@ services:
       S3_BUCKET: wisp-e2e
       PRIVATE_S3_BUCKET: wisp-private-e2e
       S3_REGION: us-east-1
-      S3_ENDPOINT: http://minio:9000
+      S3_ENDPOINT: http://127.0.0.1:9000
       S3_FORCE_PATH_STYLE: "true"
       S3_PREFIX: sites/
       AWS_ACCESS_KEY_ID: minioadmin
@@ -202,7 +280,7 @@ services:
       E2E_HOSTING_BROWSER_URL: http://127.0.0.1:3001
       E2E_PDS_BROWSER_URL: http://127.0.0.1:3300
       E2E_PDS_UPSTREAM: http://pds:3300
-      E2E_FIREHOSE_URL: http://firehose-service:3001
+      E2E_FIREHOSE_URL: http://firehose-service:3002
       E2E_CLEANUP: ${E2E_CLEANUP:-true}
       E2E_HEADLESS: ${E2E_HEADLESS:-true}
       E2E_TIMEOUT_MS: ${E2E_TIMEOUT_MS:-180000}

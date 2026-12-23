@@ -24,7 +24,6 @@ Your site appears at `https://sites.wisp.place/{your-did}/{site-name}` or your c
 
 - **`/apps/main-app`** - Main backend (OAuth, site management, custom domains)
 - **[`/services-rs`](./services-rs/README.md)** - Rust hosting and firehose services. They share site logic and compression with `wispctl`.
-- **`/apps/hosting-service` and `/apps/firehose-service`** - Bun implementations for compatibility tests and rollback. The existing release configuration still builds these images.
 - **`/apps/webhook-service`** - Delivers outbound webhooks
 - **`/cli-rs`** - Rust CLI (`wispctl`) for direct PDS uploads
 - **`/apps/main-app/public`** - Static frontend plus a Bun-bundled React editor
@@ -95,9 +94,6 @@ Notes:
   If `SERVICE_PUBLIC_KEY_MULTIBASE` and `SERVICE_PRIVATE_KEY_MULTIBASE` are not set, a keypair is generated once and persisted.
 
 ```bash
-# Hosting service
-bun run hosting:dev
-
 # CLI
 npm install -g wispctl   # or: npm create wisp
 ```

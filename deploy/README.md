@@ -14,8 +14,8 @@ tag v1.2.3 pushed
        └─ POST /execute/RunAction  → Komodo
             └─ Action `wisp-release`           (deploy/komodo/wisp-release.ts)
                  ├─ find every build that clones this repo
-                 ├─ pin each to 1.2.3 @ <sha>, build them one at a time
-                 ├─ find every stack running one of those images
+                 ├─ find the stacks and check both Rust image references
+                 ├─ pin each build to 1.2.3 @ <sha>, build them one at a time
                  ├─ set WISP_TAG on each stack, deploy
                  └─ verify each service by tag, liveness and uptime
 ```
@@ -24,6 +24,31 @@ Spindle does not build. It gets a fresh overlay disk per run, so building
 there means a cold build of everything on every tag, plus emulation for any
 architecture the runner does not share. The build host already has the warm
 cache and the emulation set up; CI just drives it.
+
+## First release after the Rust cutover
+
+A main push does not update Komodo. Before the first tag:
+
+1. Install the current `komodo/wisp-release.ts` in the `wisp-release` Action.
+   Keep the two builds and their registry names. Both build from the repo
+   root with `services-rs/Dockerfile`. `wisp-hosting-service` takes
+   `--target hosting`, `wisp-firehose-service` takes `--target firehose`.
+   The Action sets these when it pins the commit. Use the same settings for
+   manual builds. Keep `--platform linux/amd64,linux/arm64` and the existing
+   provenance and SBOM flags. The Dockerfile defaults to two Cargo jobs.
+2. Check each base Compose configuration privately (rendering prints secrets).
+   Keep `init: true` on firehose. Allow 150 s to stop firehose and 60 s for
+   hosting. Compare the environment, volumes and commands against the local
+   Rust override. Check the rendered service images with `config --images`.
+3. During the release window, remove `docker-compose.rust.yml` from the
+   stack file lists without deploying. Wait for `ListStacks` to show the
+   registry repositories on every intended service. The Action rejects a
+   local override or a missing build before it writes any version. Do not
+   deploy the base stack against an old tag during this interval.
+4. Check both git heads and issue the release tag only when ready to deploy.
+   Watch the first multiarch build on the builder, then check actual container
+   tags, hosting health, firehose leadership and cursor progress. Remove the
+   unused host overrides only after verification.
 
 ## Observability configuration
 
@@ -34,8 +59,9 @@ through releases; `verify-logging.py` checks a private rendered config for drift
 
 ## No application topology in this repo, on purpose
 
-Neither Action names a host, a directory, an env file or a service. They
-ask Komodo:
+The release Action knows the two service names that select Rust build
+stages. Neither Action names a host, a Compose directory or an env file.
+They ask Komodo:
 
 - **builds** — every build whose configured source repo is `SOURCE_REPO`
 - **images** — each build's registry, organization and image name

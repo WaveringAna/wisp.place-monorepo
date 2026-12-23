@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn sorts_like_locale_compare() {
-        // The order Bun gives these names; see tests/fixtures/generate.ts.
+        // Match the order recorded in tests/fixtures/golden.json.
         let golden: Value =
             serde_json::from_str(include_str!("../tests/fixtures/golden.json")).unwrap();
         let expected: Vec<String> = serde_json::from_value(golden["localeOrder"].clone()).unwrap();

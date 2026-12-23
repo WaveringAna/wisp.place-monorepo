@@ -112,7 +112,6 @@
 		"docs",
 		"blog",
 		"node_modules",
-		"apps/hosting-service/cache",
 		"**/dist",
 		"apps/dashboard/src",
 		"**/node_modules",

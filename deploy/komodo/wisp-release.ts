@@ -6,11 +6,8 @@
 // Invoked by .tangled/workflows/release.yml on a v* tag with:
 //   ARGS = { version: "1.2.3", commit: "<40-char sha>", repo: "owner/name" }
 //
-// Nothing about the fleet is written down here. Which images exist, which
-// hosts run them, where their compose lives — all of it is read back from
-// Komodo at run time, keyed off the one thing this repo legitimately knows
-// about itself: the repo its builds are built from. Adding or removing a
-// node or a service needs no change to this file.
+// Hosts, registries and stack membership come from Komodo. The two services
+// built from one Dockerfile need distinct targets, selected by build name.
 //
 // Komodo wraps this in `async function main()` on Deno and provides `ARGS`,
 // `komodo`, `Types`, `YAML`, `TOML`. Anything thrown fails the Action, which
@@ -132,7 +129,12 @@ if (!builds.length) {
 
 // The fully-qualified image each build pushes, so stacks can be matched by
 // what they actually run rather than by name.
-const images: string[] = []
+const targets = new Map([
+	['wisp-hosting-service', 'hosting'],
+	['wisp-firehose-service', 'firehose'],
+])
+const images = new Map<string, string>()
+const rustBuilds = new Map<string, string[]>()
 
 for (const build of builds) {
 	const config = required(
@@ -143,12 +145,40 @@ for (const build of builds) {
 	if (!registry?.domain) {
 		throw new Error(`build ${build.name} has no image registry configured`)
 	}
-	images.push(
+	const target = targets.get(build.name)
+	if (target) {
+		if ((config.build_path || '.') !== '.' || config.files_on_host || config.dockerfile?.trim()) {
+			throw new Error(`build ${build.name} needs a repository-root context and a Dockerfile from git`)
+		}
+		const args = config.extra_args ?? []
+		const stage = `--target ${target}`
+		if (args.some((arg) => /(?:^|\s)--target(?:=|\s|$)/.test(arg) && arg !== stage)) {
+			throw new Error(`conflicting target on ${build.name}: expected ${stage}`)
+		}
+		rustBuilds.set(build.name, [...args.filter((arg) => arg !== stage), stage])
+	}
+	images.set(
+		build.name,
 		[registry.domain, registry.organization || registry.account, config.image_name || build.name]
 			.filter(Boolean)
 			.join('/'),
 	)
 }
+
+// Local image overrides used during the cutover would otherwise silently
+// drop these services from both the pull list and the verification loop.
+const repositories = new Set(images.values())
+const ours = (image: string) => repositories.has(imageRepo(image))
+const inventory = await komodo.read('ListStacks', {})
+for (const name of targets.keys()) {
+	const image = required(images.get(name), `image for ${name}`)
+	const services = inventory.flatMap((stack) => stack.info?.services ?? []).filter((svc) => svc.service === name)
+	if (!services.length) throw new Error(`no stack lists ${name}`)
+	if (services.some((svc) => !svc.image || imageRepo(svc.image) !== image)) {
+		throw new Error(`all ${name} services must use ${image} before release`)
+	}
+}
+const stacks = inventory.filter((s) => (s.info?.services ?? []).some((svc) => svc.image && ours(svc.image)))
 
 console.log(`releasing ${version} from ${commit.slice(0, 7)} — ${builds.length} images`)
 
@@ -157,9 +187,15 @@ console.log(`releasing ${version} from ${commit.slice(0, 7)} — ${builds.length
 // Without the commit pin a build clones whatever is on the tracked branch
 // right now, which is not necessarily what was tagged.
 for (const build of builds) {
+	const extra_args = rustBuilds.get(build.name)
 	await komodo.write('UpdateBuild', {
 		id: build.name,
-		config: { version: semver, auto_increment_version: false, commit },
+		config: {
+			version: semver,
+			auto_increment_version: false,
+			commit,
+			...(extra_args && { dockerfile_path: 'services-rs/Dockerfile', extra_args }),
+		},
 	})
 }
 
@@ -188,19 +224,7 @@ for (const build of builds) {
 	console.log(`built ${build.name}:${version}`)
 }
 
-// -------------------------------------- 4. find the stacks that run them
-
-const ours = (image: string) => images.includes(imageRepo(image))
-
-const stacks = (await komodo.read('ListStacks', {})).filter((s) =>
-	(s.info?.services ?? []).some((svc) => svc.image && ours(svc.image)),
-)
-
-if (!stacks.length) {
-	throw new Error(`built ${version} but no stack runs any of: ${images.join(', ')}`)
-}
-
-// ---------------------------------------------------------- 5. deploy
+// ---------------------------------------------------------- 4. deploy
 
 // The tag moves through the stack's own environment, which Komodo owns and
 // writes out at deploy time. Compose files are hand-maintained and carry
@@ -257,7 +281,7 @@ for (const stack of stacks) {
 	console.log(`deployed ${stack.name}`)
 }
 
-// ---------------------------------------------------------- 6. verify
+// ---------------------------------------------------------- 5. verify
 
 // A successful execute is not evidence that anything was pulled, so none of
 // the above is trusted — the containers are asked directly.
@@ -271,9 +295,16 @@ const deployed = await komodo.read('ListStacks', {})
 for (const stack of stacks) {
 	const services = deployed.find((s) => s.name === stack.name)?.info?.services ?? []
 
-	for (const svc of services.filter((s) => s.image && ours(s.image))) {
+	// Check every service selected before deploy, even if it vanished or
+	// switched repositories. Rediscovering the set here would miss both.
+	for (const svc of (stack.info?.services ?? []).filter((s) => s.image && ours(s.image))) {
 		const want = `${imageRepo(svc.image)}:${version}`
 		const where = `${stack.name}/${svc.service}`
+
+		if (!services.some((s) => s.service === svc.service)) {
+			problems.push(`${where}: missing after deploy`)
+			continue
+		}
 
 		// The image is read off the container, not off the stack listing.
 		// Komodo's listing reports a *rendered* image, and when it renders

@@ -1,4 +1,4 @@
-// Run in the same disposable network as parity.mjs. Uses the compiled binaries, not Bun's TS loader.
+// Run in the same disposable network as parity.mjs. Usage: bench.mjs [--rotate]
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { runDatabaseMigrations } from '../../apps/main-app/src/lib/migrations.ts'
@@ -7,9 +7,10 @@ import { LABELER_SCHEMA_STATEMENTS } from '../../packages/@wispplace/database/sr
 import { casKey } from '../../packages/@wispplace/fs-utils/src/cas-key.ts'
 import { DiskStorageTier, TieredStorage } from '../../packages/@wispplace/tiered-storage/src/index.ts'
 
-const mode = process.argv[2]
-assert(['bun', 'rust'].includes(mode))
-const bin = mode === 'rust' ? './services-rs/target/release/hosting' : './hosting'
+const [option] = process.argv.slice(2)
+assert(process.argv.length <= 3 && [undefined, '--rotate'].includes(option))
+const rotating = option === '--rotate'
+const bin = './services-rs/target/release/hosting'
 const name = 'bench_' + crypto.randomUUID().replaceAll('-', '')
 const tmp = mkdtempSync('/tmp/wisp-load-')
 const admin = new Bun.SQL('postgres://postgres@pg/postgres')
@@ -30,7 +31,6 @@ const env = {
 }
 const host = 'bench.wisp.test'
 const url = 'http://127.0.0.1:3456'
-const rotating = process.argv[3] === '--rotate'
 const rotation = rotating
 	? Array.from({ length: 256 }, (_, i) => [`assets/${i}.bin`, 'application/octet-stream', Buffer.alloc(65_536, i)])
 	: []
@@ -119,7 +119,6 @@ try {
 	}
 	console.log(
 		name,
-		mode,
 		await Bun.file(bin)
 			.bytes()
 			.then((b) => Bun.SHA256.hash(b, 'hex')),

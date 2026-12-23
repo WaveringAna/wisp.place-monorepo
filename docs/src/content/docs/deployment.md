@@ -25,7 +25,7 @@ Wisp.place consists of three services: the **main backend** handles OAuth, uploa
 └─────────────────────────────────────────┘
 ```
 
-**You'll need:** PostgreSQL 14+, Bun (main backend + firehose), Node.js 18+ (hosting service), and a domain. Production firehose deployments require shared S3-compatible storage (Cloudflare R2, MinIO, etc.) and Redis; local disk storage is only an explicit development/test mode.
+**You'll need:** PostgreSQL 14+, Bun (main backend), Docker with BuildKit (firehose and hosting images), and a domain. Production firehose deployments require shared S3-compatible storage (Cloudflare R2, MinIO, etc.) and Redis; local disk storage is only an explicit development/test mode.
 
 ## Database
 
@@ -253,7 +253,7 @@ bun run dev         # development builds, then main-app with hot reload
 
 ## Firehose Service
 
-The firehose service watches the AT Protocol Jetstream for site changes. When a record is created or updated, it downloads blobs from the PDS, processes them, writes to shared S3 storage, and publishes a cache invalidation event so the hosting service picks up the changes.
+The firehose service is a Rust worker that watches an AT Protocol relay for site changes. When a record is created or updated, it downloads blobs from the PDS, processes them, writes to shared S3 storage, and publishes a cache invalidation event so the hosting service picks up the changes.
 
 ```bash
 # Required
@@ -277,7 +277,7 @@ FIREHOSE_MAX_CONCURRENCY=5
 # Defaults to true in production; every replica must use leader election.
 LEADER_ELECTION=true
 # Keep the authority supervisor enabled in every production replica. The
-# firehose image contains this compiled child executable.
+# firehose image contains both executables at these paths.
 LEADERSHIP_SUPERVISOR_ENABLED=true
 FIREHOSE_SUPERVISOR_PATH="/usr/local/bin/firehose-supervisor"
 FIREHOSE_WATCHDOG_PATH="/usr/local/bin/firehose-watchdog"
@@ -291,21 +291,37 @@ HEALTH_PORT=3002
 # CACHE_DIR="./cache/sites"
 ```
 
+Build the image from the repository root:
+
+```bash
+docker build -f services-rs/Dockerfile --target firehose -t wisp-firehose .
+```
+
 When Docker launches the firehose service, enable its built-in init process with
 `docker run --init` or Compose `init: true`. The leadership watchdog must be able
 to terminate the worker, and Linux does not allow an in-container process to
 `SIGKILL` namespace PID 1. Production startup refuses that unsafe layout.
 
 ```bash
-cd firehose-service
-bun install
-bun run start
-bun run start -- --backfill   # one-time bulk sync of all existing sites
+docker run -d --name wisp-firehose --init --network host --stop-timeout 150 \
+  --env-file firehose.env wisp-firehose
+```
+
+`docker run --env-file` takes values literally, so leave out the quotes and trailing
+comments shown above. The image sets `NODE_ENV=production`.
+
+To bulk sync all existing sites, start the worker with `--backfill`. It keeps consuming
+the firehose afterwards. A standby replica does not backfill until it becomes the leader,
+so stop the running worker first:
+
+```bash
+docker run -d --name wisp-firehose-backfill --init --network host --stop-timeout 150 \
+  --env-file firehose.env wisp-firehose firehose --backfill
 ```
 
 ## Hosting Service
 
-The hosting service is a read-only CDN built with Hono. It resolves sites from the request hostname and serves files from tiered storage. A missing manifest or file returns a bounded 503 while durable firehose revalidation repairs storage; the request path never fetches from the user's PDS.
+The hosting service is a read-only CDN written in Rust. It resolves sites from the request hostname and serves files from tiered storage. A missing manifest or file returns a bounded 503 while durable firehose revalidation repairs storage; the request path never fetches from the user's PDS.
 
 ```bash
 # Required
@@ -370,15 +386,23 @@ REDIS_URL="rediss://redis.example:6379"
 # Per-site traffic is exported as the site_requests_total metric (set GRAFANA_PROMETHEUS_URL).
 # Missing manifests/files enqueue firehose revalidation; they never trigger PDS reads here.
 TRACE_REQUESTS=false
+
+# Takedowns come from the labeler's labeler_labels table. Without that table, public
+# sites and /health answer 503. Set this only if you do not run apps/labeler.
+# WISP_LABELER_DID=off
 ```
 
-Keep `HOT_CACHE_SIZE` consistent across regions. It is the byte cap for resident file data; `WARM_CACHE_SIZE` only caps the disk tier. The `HOT_CACHE_SIZE` and `MANIFEST_CACHE_SIZE` defaults are sized for a 1 GiB edge. The process also needs memory for Bun/Node, metadata, request buffers, and shared caches, so the container RSS can exceed `HOT_CACHE_SIZE`. After measuring a fixed-image canary under representative traffic, configure a container memory limit above the observed peak plus operating headroom. Do not run production hosting containers without a memory limit indefinitely.
+Keep `HOT_CACHE_SIZE` consistent across regions. It is the byte cap for resident file data; `WARM_CACHE_SIZE` only caps the disk tier. The `HOT_CACHE_SIZE` and `MANIFEST_CACHE_SIZE` defaults are sized for a 1 GiB edge. The process also needs memory for metadata, request buffers, and shared caches, so the container RSS can exceed `HOT_CACHE_SIZE`. After measuring a fixed-image canary under representative traffic, configure a container memory limit above the observed peak plus operating headroom. Do not run production hosting containers without a memory limit indefinitely.
 
 ```bash
-cd hosting-service
-npm install
-npm run start
+docker build -f services-rs/Dockerfile --target hosting -t wisp-hosting .
+docker run -d --name wisp-hosting --network host --stop-timeout 60 \
+  -v wisp-hosting-cache:/cache --env-file hosting.env wisp-hosting
 ```
+
+The volume keeps the warm cache and the invalidation cursor across restarts. Set
+`CACHE_DIR=/cache/sites`, the image default, or leave it out. Each hosting process needs
+its own volume.
 
 ## Reverse Proxy
 

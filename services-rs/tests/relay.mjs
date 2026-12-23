@@ -1,4 +1,4 @@
-// Use the exact AT Protocol stack that verifies the reference service's frames.
+// Resolves the AT Protocol libraries through the shared firehose package.
 
 import { createRequire } from 'node:module'
 import { computeCID } from '../../packages/@wispplace/atproto-utils/src/blob.ts'
@@ -16,6 +16,8 @@ export const fs = 'place.wisp.fs'
 export const settings = 'place.wisp.settings'
 const subfs = 'place.wisp.subfs'
 const createdAt = '2026-01-01T00:00:00.000Z'
+// 'p { color: green; }' as Bun 1.4.4 gzips it on Linux. The header differs on other systems, and with it the CID.
+const stylesheet = Buffer.from('H4sIAAAAAAAAAytQqFZIzs/JL7JSSC9KTc2zVqgFAJIjr8UTAAAA', 'base64')
 export const config = {
 	$type: settings,
 	directoryListing: true,
@@ -100,7 +102,7 @@ export async function fixture({ recovery = false, holdSite } = {}) {
 			file('index.html', `<a href="/about">home ${version}</a>`, 'text/html'),
 			file('about.html', 'about', 'text/html'),
 			file('file.bin', Buffer.alloc(65536, 42), 'application/octet-stream'),
-			file('theme.css', Bun.gzipSync('p { color: green; }'), 'text/css', 'gzip'),
+			file('theme.css', stylesheet, 'text/css', 'gzip'),
 			file('café.txt', 'café', 'text/plain'),
 			file('_redirects', '/move /about 301\n/inside /about.html 200\n', 'text/plain'),
 			{ name: 'sub', node: { type: 'subfs', flat: false, subject: `at://${did}/${subfs}/child` } },

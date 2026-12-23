@@ -127,7 +127,7 @@ done
 
 The Rust tree was carried forward to `7a1bd7ff` before these checks. Before the change to retain replica lists, the amd64 hosting and firehose executable SHA-256s were `f9da907ec283386bcd82ee8ac4eb8de57ce40b1e005242ca2d692d4cac5e2f6b` and `0de85f4ab3a431f4ce9aeb6040b516cf2985aeb33357a89a4ed6be7410b446bb`. The test network on focalor used PostgreSQL 16, Redis and MinIO. No production requests or credentials were used.
 
-- Rollback: Rust read a 96 KiB object cold. Bun read the same bytes warm from the Rust directory. Rust then read them warm after Bun. Each restart loaded the previous stream ID, processed a new invalidation and persisted the next ID. All three distinct visits survived. The drill used the compiled Alpine binary from the production Dockerfile with its musl loader and libraries in the test image. The stock benchmark image runs this check with glibc Bun instead.
+- Rollback: Rust read a 96 KiB object cold. Bun read the same bytes warm from the Rust directory. Rust then read them warm after Bun. Each restart loaded the previous stream ID, processed a new invalidation and persisted the next ID. All three distinct visits survived. The drill used the compiled Alpine binary from the production Dockerfile with its musl loader and libraries in the test image. The current restart test checks the same state across three Rust starts.
 - Hosting shutdown: idle exit took less than 1 ms. Both 64 MiB transfers paused for 3 s completed in full, with exit 3.64 s after SIGTERM. Permanently stalled readers were cut off after 10.004 s cold and 10.003 s warm. The listener refused new connections during drain.
 - Firehose shutdown: the worker cancelled a pending blob request, settled handlers and checkpointed **before** the unfinished commit. The observed checkpoints before takeover were 0 and 1. In each case the next leader received one commit and applied it without queuing a repair. Idle exit saved 2. Exit took 3–4 ms and the reader observed lease handoff at its first 10 ms poll. These timings exclude exporter failures and remote service delays. The grace recommendations in the service guide allow for those timeouts.
 - Moderation: the initial build stopped serving 40 seconds after the last replayed commit. The revised build rejected a paused standby on startup (503), then accepted the first list after replay resumed. When replay paused again for 42 seconds, health stayed ready, the public site returned 200 and the taken-down site still returned 451. Replay applied the reversal and the primary took over after reconnect. A loopback OTLP receiver observed the list age rise to 59 seconds and fall below 9 seconds. The test used a disposable physical replica named `standby` on the Compose network. `standby.mjs` pauses WAL replay for that server, so never run it on a shared cluster.
@@ -147,7 +147,7 @@ The first cap was about 10 GiB, the second 781 MiB. Idle files were sparse, meta
 Run after building `wisp-bench` and starting the disposable services and buckets below, before `down -v`. Use a fresh project name if `wisp-check` is in use. The pressure drill needs space for 400,000 directory entries. It uses CPUs 0–1 for hosting and 2–3 for the driver.
 
 ```sh
-for test in rollback grace; do
+for test in restart grace; do
     docker run --rm --init --network container:wisp-check-objects-1 --entrypoint bun \
         wisp-bench --no-env-file services-rs/tests/"$test".mjs || exit 1
 done
@@ -164,19 +164,12 @@ From the repository root, on Linux with CPUs 0 through 3 available:
 ```sh
 docker compose -p wisp-check -f services-rs/tests/compose.yaml run --build --rm parity
 docker build -f services-rs/Dockerfile --target benchmark -t wisp-bench .
-for mode in bun rust rust bun bun rust; do
-    docker run --rm --init --memory=3g --cpus=4 --network container:wisp-check-objects-1 wisp-bench "$mode" || exit 1
-done
-for mode in bun rust rust bun bun rust; do
-    docker run --rm --init --memory=3g --cpus=4 --network container:wisp-check-objects-1 \
-        --entrypoint bun wisp-bench --no-env-file services-rs/tests/parity.mjs "$mode" || exit 1
-done
-docker run --rm --init --memory=3g --cpus=4 --network container:wisp-check-objects-1 \
-    wisp-bench rust --rotate
+docker run --rm --init --memory=3g --cpus=4 --network container:wisp-check-objects-1 wisp-bench
+docker run --rm --init --memory=3g --cpus=4 --network container:wisp-check-objects-1 wisp-bench --rotate
 docker compose -p wisp-check -f services-rs/tests/compose.yaml down -v
 ```
 
-The original Bun/Rust comparison used a single container per loop and a fresh child process per iteration. The benchmark image ID was `0929f340f028fbded9df4a247497196b17465bcf9b7e2811342b430dd305ec9b`.
+For the original Bun/Rust drivers and fixture generators, check out `59348eed`. The original comparison used a single container per loop and a fresh child process per iteration. The benchmark image ID was `0929f340f028fbded9df4a247497196b17465bcf9b7e2811342b430dd305ec9b`.
 
 | Run | Server | HTML req/s | Asset req/s | Peak MiB | Projection ms | Worker RSS MiB |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |

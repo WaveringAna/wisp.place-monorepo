@@ -5,6 +5,10 @@ node_modules
 *.md
 .env
 .env.local
+**/.env
+**/.env.*
+**/target
+.dev
 .DS_Store
 dist
 *.log
@@ -21,7 +25,6 @@ docs
 
 # Exclude cache directories
 **/cache
-apps/hosting-service/cache
 
 # Exclude local node_modules in subdirectories
 apps/*/node_modules

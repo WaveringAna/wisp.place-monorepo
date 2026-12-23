@@ -18,7 +18,7 @@ COPY cli-rs/crates/wispplace-gzip cli-rs/crates/wispplace-gzip
 COPY cli-rs/crates/wispplace-lexicons cli-rs/crates/wispplace-lexicons
 COPY services-rs services-rs
 WORKDIR /build/services-rs
-ARG CARGO_BUILD_JOBS=3
+ARG CARGO_BUILD_JOBS=2
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/build/services-rs/target \
@@ -42,11 +42,7 @@ COPY apps/dashboard/package.json apps/dashboard/package.json
 COPY apps/labeler/package.json apps/labeler/package.json
 COPY apps/preview-bot/package.json apps/preview-bot/package.json
 COPY apps/webhook-service/package.json apps/webhook-service/package.json
-COPY apps/hosting-service apps/hosting-service
-COPY apps/firehose-service apps/firehose-service
-RUN bun install --frozen-lockfile && \
-    bun build --compile --minify apps/firehose-service/src/supervisor.ts --outfile bun-supervisor && \
-    bun build --compile --minify apps/firehose-service/src/watchdog.ts --outfile bun-watchdog
+RUN bun install --frozen-lockfile
 COPY apps/main-app/src/lib/migrations.ts apps/main-app/src/lib/migration-runner.ts apps/main-app/src/lib/
 COPY services-rs/tests services-rs/tests
 COPY --from=build /out/ services-rs/target/release/
@@ -55,7 +51,6 @@ CMD ["bun", "--no-env-file", "services-rs/tests/compare.mjs"]
 FROM parity AS benchmark
 RUN apt-get update && apt-get install -y --no-install-recommends wrk util-linux \
     && rm -rf /var/lib/apt/lists/*
-RUN NODE_ENV=production bun build --compile --minify apps/hosting-service/src/index.ts --outfile hosting
 ENTRYPOINT ["bun", "--no-env-file", "services-rs/tests/bench.mjs"]
 
 FROM debian:bookworm-slim AS runtime-amd64

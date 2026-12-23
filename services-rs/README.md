@@ -1,6 +1,6 @@
 # Hosting and firehose services
 
-The two Linux services run without Bun. The main app still owns database migrations. No bucket conversion, migration, cache flush or cursor reset is required. The original Bun services and their operational scripts remain in `apps/` for comparison and rollback. The existing release jobs have not been switched.
+The two Linux services run without Bun. The main app still owns database migrations. No bucket conversion, migration, cache flush or cursor reset is required. See [release setup](../deploy/README.md) for the registry builds.
 
 ## Build
 
@@ -36,7 +36,7 @@ Overlapping public reads of hot-eligible HTML, CSS and JavaScript share a cold G
 
 See [measurements and reproduction steps](MEASUREMENTS.md) for hosting throughput, cache hits, time to first byte and signed publication.
 
-## Firehose recovery and rollback
+## Firehose recovery
 
 A dropped Redis connection during lease renewal permits one reconnect and resend of the same token within the original command deadline. A negative reply, timeout, server error or lost PostgreSQL lock still stops the worker. Acquisition and release are not retried.
 
@@ -76,10 +76,11 @@ The comparison below builds its own test image and uses disposable PostgreSQL, R
 
 ```sh
 docker compose -p wisp-check -f services-rs/tests/compose.yaml run --build --rm parity
+docker compose -p wisp-check -f services-rs/tests/compose.yaml run --rm parity bun --no-env-file services-rs/tests/restart.mjs
 docker compose -p wisp-check -f services-rs/tests/compose.yaml down -v
 ```
 
-The test uses the main app migrations, signed commits and a loopback PDS. It runs all four worker and host combinations, then hands leadership between Bun and Rust in both directions. It checks stored rows, CAS references, SubFS files, private access and revocation, HTTP bodies and headers, ranges, settings changes, removals, health and resume cursors. It excludes transport headers, timestamps, request IDs and random cookie values. The Rust suites also replay recorded Bun responses. The file-serving fixtures normalize implicit response headers and leading slashes in repair reasons. The socket tests check actual framing separately.
+The test uses the main app migrations, signed commits and a loopback PDS. It compares the Rust pair with 68 observations recorded from Bun at `59348eed` (`tests/parity.json`), then hands leadership to a second Rust worker. It checks stored rows, CAS references, SubFS files, private access and revocation, HTTP bodies and headers, ranges, settings changes, removals, health and resume cursors. It excludes transport headers, timestamps, request IDs and random cookie values. The Rust suites also replay recorded Bun responses. The file-serving fixtures normalize implicit response headers and leading slashes in repair reasons. The socket tests check actual framing separately.
 
 ## Intentional corrections
 

@@ -1,0 +1,1010 @@
+{
+	"site": {
+		"record_cid": "bafyreiaxr32sjlt3foyx5r5eoh6el6ngqni4rncsj2rhnwgiebznjygrfi",
+		"file_cids": {
+			"file.bin": "bafkreifbzpntaiz7rssxqyqcirvccfl6ehnaxj62ws6zq5aopbnwtr74p4",
+			"gone.txt": "bafkreibiho4553yc42cdvp5vhdx2d3fhbaa33ctqdq7zqgi6ci2jmm4si4",
+			"café.txt": "bafkreiefb564ioiq76eq7cdzydwsn7tjpsj2az5nsot5kd2gnjycrkn7jy",
+			"sub/a.txt": "bafkreibdgvrn4gqcrcyttrh2ic35dcpya3uqn3vqjbixv23h6nfmbyx26e",
+			"theme.css": "bafkreigo7mwyajesf4ifcue2cg5y4m24m7svcdbfmcjnuedzeqjq2sisr4",
+			"_redirects": "bafkreiazthhcqphnmaqllarlrxvqjlhxkuqtjaa5qfcaobjzppjylb2mm4",
+			"about.html": "bafkreifeeyxbzg6lyfzb5m76cnkycvcgbivsuljqpwvdeuzepbjgzzwmwe",
+			"index.html": "bafkreidpgupxwz4llwdd33krve4ttq6na53zup2dkrfxqujyxhcqob5tdu"
+		},
+		"file_objects": {
+			"file.bin": "cas/bafkreifbzpntaiz7rssxqyqcirvccfl6ehnaxj62ws6zq5aopbnwtr74p4.2ad27309.bin",
+			"gone.txt": "cas/bafkreibiho4553yc42cdvp5vhdx2d3fhbaa33ctqdq7zqgi6ci2jmm4si4.bf3fd57f.txt",
+			"café.txt": "cas/bafkreiefb564ioiq76eq7cdzydwsn7tjpsj2az5nsot5kd2gnjycrkn7jy.bf3fd57f.txt",
+			"sub/a.txt": "cas/bafkreibdgvrn4gqcrcyttrh2ic35dcpya3uqn3vqjbixv23h6nfmbyx26e.bf3fd57f.txt",
+			"theme.css": "cas/bafkreigo7mwyajesf4ifcue2cg5y4m24m7svcdbfmcjnuedzeqjq2sisr4.629c66c8.css",
+			"_redirects": "cas/bafkreiazthhcqphnmaqllarlrxvqjlhxkuqtjaa5qfcaobjzppjylb2mm4.bf3fd57f",
+			"about.html": "cas/bafkreifeeyxbzg6lyfzb5m76cnkycvcgbivsuljqpwvdeuzepbjgzzwmwe.ebb2ee7b.html",
+			"index.html": "cas/bafkreidpgupxwz4llwdd33krve4ttq6na53zup2dkrfxqujyxhcqob5tdu.ebb2ee7b.html"
+		},
+		"cold_synced": true
+	},
+	"settings": {
+		"record_cid": "bafyreib44g4qutgyxqnjimwrrztg5kccaeam4j5o56muxmc5loujrhyhmy",
+		"directory_listing": true,
+		"clean_urls": true,
+		"headers": [
+			{
+				"name": "X-Site",
+				"value": "test"
+			},
+			{
+				"name": "Set-Cookie",
+				"value": "a=b"
+			},
+			{
+				"name": "X-Asset",
+				"path": "/*.css",
+				"$type": "place.wisp.settings#customHeader",
+				"extra": "kept",
+				"value": "yes"
+			}
+		]
+	},
+	"objects": [
+		{
+			"key": "cas/bafkreiazthhcqphnmaqllarlrxvqjlhxkuqtjaa5qfcaobjzppjylb2mm4.bf3fd57f",
+			"refs": 1,
+			"size": "41"
+		},
+		{
+			"key": "cas/bafkreibdgvrn4gqcrcyttrh2ic35dcpya3uqn3vqjbixv23h6nfmbyx26e.bf3fd57f.txt",
+			"refs": 1,
+			"size": "6"
+		},
+		{
+			"key": "cas/bafkreibiho4553yc42cdvp5vhdx2d3fhbaa33ctqdq7zqgi6ci2jmm4si4.bf3fd57f.txt",
+			"refs": 1,
+			"size": "4"
+		},
+		{
+			"key": "cas/bafkreidpgupxwz4llwdd33krve4ttq6na53zup2dkrfxqujyxhcqob5tdu.ebb2ee7b.html",
+			"refs": 1,
+			"size": "27"
+		},
+		{
+			"key": "cas/bafkreiefb564ioiq76eq7cdzydwsn7tjpsj2az5nsot5kd2gnjycrkn7jy.bf3fd57f.txt",
+			"refs": 1,
+			"size": "5"
+		},
+		{
+			"key": "cas/bafkreifbzpntaiz7rssxqyqcirvccfl6ehnaxj62ws6zq5aopbnwtr74p4.2ad27309.bin",
+			"refs": 1,
+			"size": "65536"
+		},
+		{
+			"key": "cas/bafkreifeeyxbzg6lyfzb5m76cnkycvcgbivsuljqpwvdeuzepbjgzzwmwe.ebb2ee7b.html",
+			"refs": 1,
+			"size": "5"
+		},
+		{
+			"key": "cas/bafkreigo7mwyajesf4ifcue2cg5y4m24m7svcdbfmcjnuedzeqjq2sisr4.629c66c8.css",
+			"refs": 1,
+			"size": "39"
+		}
+	],
+	"GET bright-brook-fox-1234.priv.wisp.test/ {\"x-forwarded-proto\":\"https\"}": {
+		"status": 200,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "no-store, no-cache, must-revalidate, private",
+			"content-length": "5160",
+			"content-type": "text/html; charset=utf-8",
+			"pragma": "no-cache",
+			"referrer-policy": "no-referrer",
+			"x-robots-tag": "noindex, nofollow, noarchive, nosnippet"
+		},
+		"body": "ec9f0a206e09342b92fcb1aae9e820d67a35130450313a2f87c21720c2de36e2"
+	},
+	"GET bright-brook-fox-1234.priv.wisp.test/?k=bad {\"x-forwarded-proto\":\"https\"}": {
+		"status": 404,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "no-store, no-cache, must-revalidate, private",
+			"content-length": "9",
+			"content-type": "text/plain; charset=utf-8",
+			"pragma": "no-cache",
+			"referrer-policy": "no-referrer",
+			"x-robots-tag": "noindex, nofollow, noarchive, nosnippet"
+		},
+		"body": "Tm90IGZvdW5k"
+	},
+	"exchange": [
+		302,
+		"; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600; Secure"
+	],
+	"private GET": [
+		[
+			"access-control-allow-origin",
+			"*"
+		],
+		[
+			"access-control-expose-headers",
+			"Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag"
+		],
+		[
+			"cache-control",
+			"no-store, no-cache, must-revalidate, private"
+		],
+		[
+			"content-length",
+			"13"
+		],
+		[
+			"content-type",
+			"text/html"
+		],
+		[
+			"pragma",
+			"no-cache"
+		],
+		[
+			"referrer-policy",
+			"no-referrer"
+		],
+		[
+			"x-robots-tag",
+			"noindex, nofollow, noarchive, nosnippet"
+		]
+	],
+	"private HEAD": [
+		[
+			"access-control-allow-origin",
+			"*"
+		],
+		[
+			"access-control-expose-headers",
+			"Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag"
+		],
+		[
+			"cache-control",
+			"no-store, no-cache, must-revalidate, private"
+		],
+		[
+			"content-length",
+			"13"
+		],
+		[
+			"content-type",
+			"text/html"
+		],
+		[
+			"pragma",
+			"no-cache"
+		],
+		[
+			"referrer-policy",
+			"no-referrer"
+		],
+		[
+			"x-robots-tag",
+			"noindex, nofollow, noarchive, nosnippet"
+		]
+	],
+	"revoked": 200,
+	"GET demo.wisp.test/ {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "27",
+			"content-type": "text/html",
+			"etag": "\"6f351f7b678b5d863ded51a93939c3cd07779a3f43544b785138b9c50707b31d\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "PGEgaHJlZj0iL2Fib3V0Ij5ob21lIDE8L2E+"
+	},
+	"GET demo.wisp.test/about {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "5",
+			"content-type": "text/html",
+			"etag": "\"a4262e1c9bcbc1721eb3fe13558154460a2b2a2d307daa32532478526ce6ccb1\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "YWJvdXQ="
+	},
+	"GET demo.wisp.test/about.html {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "5",
+			"content-type": "text/html",
+			"etag": "\"a4262e1c9bcbc1721eb3fe13558154460a2b2a2d307daa32532478526ce6ccb1\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "YWJvdXQ="
+	},
+	"GET demo.wisp.test/about/ {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "5",
+			"content-type": "text/html",
+			"etag": "\"a4262e1c9bcbc1721eb3fe13558154460a2b2a2d307daa32532478526ce6ccb1\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "YWJvdXQ="
+	},
+	"GET demo.wisp.test/index.html {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "27",
+			"content-type": "text/html",
+			"etag": "\"6f351f7b678b5d863ded51a93939c3cd07779a3f43544b785138b9c50707b31d\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "PGEgaHJlZj0iL2Fib3V0Ij5ob21lIDE8L2E+"
+	},
+	"GET demo.wisp.test/sub {}": {
+		"status": 200,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "5758",
+			"content-type": "text/html; charset=utf-8"
+		},
+		"body": "5c70b96ebfc70e953a6b63d3c28462b824538f0da35627e3e7791a22338595d6"
+	},
+	"GET demo.wisp.test/sub/ {}": {
+		"status": 200,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "5758",
+			"content-type": "text/html; charset=utf-8"
+		},
+		"body": "5c70b96ebfc70e953a6b63d3c28462b824538f0da35627e3e7791a22338595d6"
+	},
+	"GET demo.wisp.test/sub/a.txt {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-type": "text/plain",
+			"etag": "\"233562de1a0288b139c4fa40b7d189f806e906eeb048517aeb67f34ac0e2faf1\"",
+			"x-cache-tier": "warm",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "bmVzdGVk"
+	},
+	"GET demo.wisp.test/theme.css {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-type": "text/css",
+			"etag": "\"cefb2d8024922f1051509a11bb8e335c67e5510c256092da107924130d49128f-identity\"",
+			"vary": "Accept-Encoding",
+			"x-asset": "yes",
+			"x-cache-tier": "cold",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "cCB7IGNvbG9yOiBncmVlbjsgfQ=="
+	},
+	"GET demo.wisp.test/file.bin {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-type": "application/octet-stream",
+			"etag": "\"a1cbdb30233f8ca5786202446a21157e21da0ba7dab4bd98740e785b69c7fc7f\"",
+			"x-cache-tier": "cold",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "a1cbdb30233f8ca5786202446a21157e21da0ba7dab4bd98740e785b69c7fc7f"
+	},
+	"GET demo.wisp.test/caf%C3%A9.txt {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-type": "text/plain",
+			"etag": "\"850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e\"",
+			"x-cache-tier": "cold",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "Y2Fmw6k="
+	},
+	"GET demo.wisp.test/move?x=1 {}": {
+		"status": 301,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "0",
+			"location": "/about?x=1"
+		},
+		"body": ""
+	},
+	"GET demo.wisp.test/inside {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "5",
+			"content-type": "text/html",
+			"etag": "\"a4262e1c9bcbc1721eb3fe13558154460a2b2a2d307daa32532478526ce6ccb1\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "YWJvdXQ="
+	},
+	"GET demo.wisp.test/_redirects {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "41",
+			"content-type": "text/plain",
+			"etag": "\"1999ce283ced6020b5822b8deb04acf7552134801d81440705397bd385874c67\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "L21vdmUgL2Fib3V0IDMwMQovaW5zaWRlIC9hYm91dC5odG1sIDIwMAo="
+	},
+	"GET demo.wisp.test/missing {}": {
+		"status": 404,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "6133",
+			"content-type": "text/html; charset=utf-8"
+		},
+		"body": "213f78bf817c2842b935d555e4e9ab4f9c4356096a3c5e91cdeebdd5c09e092a"
+	},
+	"GET demo.wisp.test/at://did:plc:a/ {}": {
+		"status": 404,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "6133",
+			"content-type": "text/html; charset=utf-8"
+		},
+		"body": "213f78bf817c2842b935d555e4e9ab4f9c4356096a3c5e91cdeebdd5c09e092a"
+	},
+	"GET demo.wisp.test/%FF {}": {
+		"status": 400,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "20",
+			"content-type": "text/plain; charset=UTF-8"
+		},
+		"body": "SW52YWxpZCBVUkwgZW5jb2Rpbmc="
+	},
+	"GET demo.wisp.test/%00 {}": {
+		"status": 400,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "20",
+			"content-type": "text/plain; charset=UTF-8"
+		},
+		"body": "SW52YWxpZCBVUkwgZW5jb2Rpbmc="
+	},
+	"GET demo.wisp.test/%252f {}": {
+		"status": 400,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "12",
+			"content-type": "text/plain; charset=UTF-8"
+		},
+		"body": "SW52YWxpZCBwYXRo"
+	},
+	"GET demo.wisp.test// {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "27",
+			"content-type": "text/html",
+			"etag": "\"6f351f7b678b5d863ded51a93939c3cd07779a3f43544b785138b9c50707b31d\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "PGEgaHJlZj0iL2Fib3V0Ij5ob21lIDE8L2E+"
+	},
+	"GET demo.wisp.test/a//b {}": {
+		"status": 404,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "6133",
+			"content-type": "text/html; charset=utf-8"
+		},
+		"body": "213f78bf817c2842b935d555e4e9ab4f9c4356096a3c5e91cdeebdd5c09e092a"
+	},
+	"GET demo.wisp.test/live {}": {
+		"status": 200,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "15",
+			"content-type": "application/json"
+		},
+		"body": "eyJzdGF0dXMiOiJvayJ9"
+	},
+	"GET custom.test/ {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "27",
+			"content-type": "text/html",
+			"etag": "\"6f351f7b678b5d863ded51a93939c3cd07779a3f43544b785138b9c50707b31d\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "PGEgaHJlZj0iL2Fib3V0Ij5ob21lIDE8L2E+"
+	},
+	"GET 0123456789abcdef.dns.wisp.test/ {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "27",
+			"content-type": "text/html",
+			"etag": "\"6f351f7b678b5d863ded51a93939c3cd07779a3f43544b785138b9c50707b31d\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "PGEgaHJlZj0iL2Fib3V0Ij5ob21lIDE8L2E+"
+	},
+	"GET unmapped.test/ {}": {
+		"status": 404,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "39",
+			"content-type": "text/plain; charset=UTF-8"
+		},
+		"body": "Q3VzdG9tIGRvbWFpbiBub3QgZm91bmQgb3Igbm90IHZlcmlmaWVk"
+	},
+	"GET demo--demo.sites.wisp.test/ {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "27",
+			"content-type": "text/html",
+			"etag": "\"6f351f7b678b5d863ded51a93939c3cd07779a3f43544b785138b9c50707b31d\"",
+			"x-cache-tier": "hot",
+			"x-site": "test"
+		},
+		"body": "PGEgaHJlZj0iL2Fib3V0Ij5ob21lIDE8L2E+"
+	},
+	"GET priv.wisp.test/ {}": {
+		"status": 404,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "no-store, no-cache, must-revalidate, private",
+			"content-length": "9",
+			"content-type": "text/plain; charset=utf-8",
+			"pragma": "no-cache",
+			"referrer-policy": "no-referrer",
+			"x-robots-tag": "noindex, nofollow, noarchive, nosnippet"
+		},
+		"body": "Tm90IGZvdW5k"
+	},
+	"GET bad.preview.test/ {}": {
+		"status": 404,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "17",
+			"content-type": "text/plain; charset=UTF-8"
+		},
+		"body": "UHJldmlldyBub3QgZm91bmQ="
+	},
+	"GET sites.wisp.test/ {\"x-forwarded-proto\":\"https\"}": {
+		"status": 400,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "56",
+			"content-type": "text/plain; charset=UTF-8"
+		},
+		"body": "SW52YWxpZCBwYXRoIGZvcm1hdC4gRXhwZWN0ZWQ6IC9pZGVudGlmaWVyL3NpdGVuYW1lL3BhdGg="
+	},
+	"GET sites.wisp.test/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/demo {\"x-forwarded-proto\":\"https\"}": {
+		"status": 308,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "0",
+			"location": "https://demo--demo.sites.wisp.test/"
+		},
+		"body": ""
+	},
+	"GET sites.wisp.test/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/demo/ {\"x-forwarded-proto\":\"https\"}": {
+		"status": 308,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "0",
+			"location": "https://demo--demo.sites.wisp.test/"
+		},
+		"body": ""
+	},
+	"GET sites.wisp.test/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/demo/theme.css?x=7 {\"x-forwarded-proto\":\"https\"}": {
+		"status": 308,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "0",
+			"location": "https://demo--demo.sites.wisp.test/theme.css?x=7"
+		},
+		"body": ""
+	},
+	"GET sites.wisp.test/bad/id {\"x-forwarded-proto\":\"https\"}": {
+		"status": 400,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "18",
+			"content-type": "text/plain; charset=UTF-8"
+		},
+		"body": "SW52YWxpZCBpZGVudGlmaWVy"
+	},
+	"HEAD demo.wisp.test/ {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "27",
+			"content-type": "text/html",
+			"etag": "\"6f351f7b678b5d863ded51a93939c3cd07779a3f43544b785138b9c50707b31d\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": ""
+	},
+	"OPTIONS demo.wisp.test/ {}": {
+		"status": 204,
+		"headers": {
+			"access-control-allow-headers": "Content-Type,Authorization",
+			"access-control-allow-methods": "GET,HEAD,OPTIONS",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"access-control-max-age": "86400",
+			"vary": "Access-Control-Request-Headers"
+		},
+		"body": ""
+	},
+	"POST demo.wisp.test/ {}": {
+		"status": 404,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"content-length": "13",
+			"content-type": "text/plain; charset=UTF-8"
+		},
+		"body": "NDA0IE5vdCBGb3VuZA=="
+	},
+	"GET demo.wisp.test/file.bin {\"range\":\"bytes=0-3\"}": {
+		"status": 206,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "4",
+			"content-range": "bytes 0-3/65536",
+			"content-type": "application/octet-stream",
+			"etag": "\"a1cbdb30233f8ca5786202446a21157e21da0ba7dab4bd98740e785b69c7fc7f\"",
+			"x-cache-tier": "warm",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "KioqKg=="
+	},
+	"GET demo.wisp.test/file.bin {\"range\":\"bytes=-12\"}": {
+		"status": 206,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "12",
+			"content-range": "bytes 65524-65535/65536",
+			"content-type": "application/octet-stream",
+			"etag": "\"a1cbdb30233f8ca5786202446a21157e21da0ba7dab4bd98740e785b69c7fc7f\"",
+			"x-cache-tier": "warm",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "KioqKioqKioqKioq"
+	},
+	"GET demo.wisp.test/file.bin {\"range\":\"bytes=4-\"}": {
+		"status": 206,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "65532",
+			"content-range": "bytes 4-65535/65536",
+			"content-type": "application/octet-stream",
+			"etag": "\"a1cbdb30233f8ca5786202446a21157e21da0ba7dab4bd98740e785b69c7fc7f\"",
+			"x-cache-tier": "warm",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "766d6e60d20debb358b2e73b92cd7aac80b8b1443fce1a1841aea71f632f716c"
+	},
+	"GET demo.wisp.test/file.bin {\"range\":\"bytes=100000-\"}": {
+		"status": 416,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "0",
+			"content-range": "bytes */65536",
+			"content-type": "application/octet-stream",
+			"etag": "\"a1cbdb30233f8ca5786202446a21157e21da0ba7dab4bd98740e785b69c7fc7f\"",
+			"x-cache-tier": "warm",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": ""
+	},
+	"GET demo.wisp.test/file.bin {\"range\":\"bytes=1-2,5-7\"}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-type": "application/octet-stream",
+			"etag": "\"a1cbdb30233f8ca5786202446a21157e21da0ba7dab4bd98740e785b69c7fc7f\"",
+			"x-cache-tier": "warm",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "a1cbdb30233f8ca5786202446a21157e21da0ba7dab4bd98740e785b69c7fc7f"
+	},
+	"GET demo.wisp.test/file.bin {\"range\":\"nonsense\"}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-type": "application/octet-stream",
+			"etag": "\"a1cbdb30233f8ca5786202446a21157e21da0ba7dab4bd98740e785b69c7fc7f\"",
+			"x-cache-tier": "warm",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "a1cbdb30233f8ca5786202446a21157e21da0ba7dab4bd98740e785b69c7fc7f"
+	},
+	"GET demo.wisp.test/ {\"accept-encoding\":\"gzip\"}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "27",
+			"content-type": "text/html",
+			"etag": "\"6f351f7b678b5d863ded51a93939c3cd07779a3f43544b785138b9c50707b31d\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "PGEgaHJlZj0iL2Fib3V0Ij5ob21lIDE8L2E+"
+	},
+	"GET demo.wisp.test/ {\"if-none-match\":\"\\\"6f351f7b678b5d863ded51a93939c3cd07779a3f43544b785138b9c50707b31d\\\"\"}": {
+		"status": 304,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"etag": "\"6f351f7b678b5d863ded51a93939c3cd07779a3f43544b785138b9c50707b31d\""
+		},
+		"body": ""
+	},
+	"GET demo.wisp.test/theme.css {\"accept-encoding\":\"gzip\"}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-encoding": "gzip",
+			"content-length": "39",
+			"content-type": "text/css",
+			"etag": "\"cefb2d8024922f1051509a11bb8e335c67e5510c256092da107924130d49128f-gzip\"",
+			"vary": "Accept-Encoding",
+			"x-asset": "yes",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "H4sIAAAAAAAAAytQqFZIzs/JL7JSSC9KTc2zVqgFAJIjr8UTAAAA"
+	},
+	"GET demo.wisp.test/theme.css {\"if-none-match\":\"\\\"cefb2d8024922f1051509a11bb8e335c67e5510c256092da107924130d49128f-gzip\\\"\"}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "19",
+			"content-type": "text/css",
+			"etag": "\"cefb2d8024922f1051509a11bb8e335c67e5510c256092da107924130d49128f-identity\"",
+			"vary": "Accept-Encoding",
+			"x-asset": "yes",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "cCB7IGNvbG9yOiBncmVlbjsgfQ=="
+	},
+	"GET demo.wisp.test/about {\"accept-encoding\":\"gzip\"}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "5",
+			"content-type": "text/html",
+			"etag": "\"a4262e1c9bcbc1721eb3fe13558154460a2b2a2d307daa32532478526ce6ccb1\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "YWJvdXQ="
+	},
+	"GET demo.wisp.test/about {\"if-none-match\":\"\\\"a4262e1c9bcbc1721eb3fe13558154460a2b2a2d307daa32532478526ce6ccb1\\\"\"}": {
+		"status": 304,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"etag": "\"a4262e1c9bcbc1721eb3fe13558154460a2b2a2d307daa32532478526ce6ccb1\""
+		},
+		"body": ""
+	},
+	"GET sites.wisp.test/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/doc.v2/ {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-type": "text/html",
+			"etag": "\"b5a5a4649bef49c4b8671e14c206190e769dac5487654ad3d9247dd992107627\"",
+			"x-cache-tier": "cold",
+			"x-site": "test"
+		},
+		"body": "PGEgaHJlZj0iL2RpZDpwbGM6YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhL2RvYy52Mi9hYm91dCI+aG9tZSAxPC9hPg=="
+	},
+	"GET sites.wisp.test/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/doc.v2/about {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-type": "text/html",
+			"etag": "\"a4262e1c9bcbc1721eb3fe13558154460a2b2a2d307daa32532478526ce6ccb1\"",
+			"x-cache-tier": "cold",
+			"x-site": "test"
+		},
+		"body": "YWJvdXQ="
+	},
+	"GET sites.wisp.test/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/doc.v2/theme.css {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "19",
+			"content-type": "text/css",
+			"etag": "\"cefb2d8024922f1051509a11bb8e335c67e5510c256092da107924130d49128f-identity\"",
+			"vary": "Accept-Encoding",
+			"x-asset": "yes",
+			"x-cache-tier": "hot",
+			"x-site": "test"
+		},
+		"body": "cCB7IGNvbG9yOiBncmVlbjsgfQ=="
+	},
+	"GET sites.wisp.test/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/doc.v2/move {}": {
+		"status": 301,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "0",
+			"location": "/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/doc.v2/about"
+		},
+		"body": ""
+	},
+	"GET sites.wisp.test/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/doc.v2/sub/ {}": {
+		"status": 200,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "5758",
+			"content-type": "text/html; charset=utf-8"
+		},
+		"body": "5c70b96ebfc70e953a6b63d3c28462b824538f0da35627e3e7791a22338595d6"
+	},
+	"GET sites.wisp.test/did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/doc.v2/missing {}": {
+		"status": 404,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "6133",
+			"content-type": "text/html; charset=utf-8"
+		},
+		"body": "213f78bf817c2842b935d555e4e9ab4f9c4356096a3c5e91cdeebdd5c09e092a"
+	},
+	"delta": [
+		"bafkreiax25h4o2bkesiapmlauxogklnkwcbh3xdj3oe4eans5cw4p52zme"
+	],
+	"refs": [
+		{
+			"key": "cas/bafkreiax25h4o2bkesiapmlauxogklnkwcbh3xdj3oe4eans5cw4p52zme.ebb2ee7b.html",
+			"refs": 1
+		},
+		{
+			"key": "cas/bafkreiazthhcqphnmaqllarlrxvqjlhxkuqtjaa5qfcaobjzppjylb2mm4.bf3fd57f",
+			"refs": 1
+		},
+		{
+			"key": "cas/bafkreibdgvrn4gqcrcyttrh2ic35dcpya3uqn3vqjbixv23h6nfmbyx26e.bf3fd57f.txt",
+			"refs": 1
+		},
+		{
+			"key": "cas/bafkreibiho4553yc42cdvp5vhdx2d3fhbaa33ctqdq7zqgi6ci2jmm4si4.bf3fd57f.txt",
+			"refs": 0
+		},
+		{
+			"key": "cas/bafkreidpgupxwz4llwdd33krve4ttq6na53zup2dkrfxqujyxhcqob5tdu.ebb2ee7b.html",
+			"refs": 0
+		},
+		{
+			"key": "cas/bafkreiefb564ioiq76eq7cdzydwsn7tjpsj2az5nsot5kd2gnjycrkn7jy.bf3fd57f.txt",
+			"refs": 1
+		},
+		{
+			"key": "cas/bafkreifbzpntaiz7rssxqyqcirvccfl6ehnaxj62ws6zq5aopbnwtr74p4.2ad27309.bin",
+			"refs": 1
+		},
+		{
+			"key": "cas/bafkreifeeyxbzg6lyfzb5m76cnkycvcgbivsuljqpwvdeuzepbjgzzwmwe.ebb2ee7b.html",
+			"refs": 1
+		},
+		{
+			"key": "cas/bafkreigo7mwyajesf4ifcue2cg5y4m24m7svcdbfmcjnuedzeqjq2sisr4.629c66c8.css",
+			"refs": 1
+		}
+	],
+	"GET demo.wisp.test/nonexistent {}": {
+		"status": 200,
+		"headers": {
+			"accept-ranges": "bytes",
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "27",
+			"content-type": "text/html",
+			"etag": "\"17d74fc7682a249007b160a5dc652daab0827ddc69db89c201b2e8adc7f75961\"",
+			"x-cache-tier": "hot",
+			"x-site": "test",
+			"set-cookie": "a=b"
+		},
+		"body": "PGEgaHJlZj0iL2Fib3V0Ij5ob21lIDI8L2E+"
+	},
+	"GET demo.wisp.test/gone.txt {}": {
+		"status": 404,
+		"headers": {
+			"access-control-allow-origin": "*",
+			"access-control-expose-headers": "Content-Length,Content-Type,Content-Encoding,Content-Range,Accept-Ranges,Cache-Control,ETag",
+			"cache-control": "public, max-age=600",
+			"content-length": "2301",
+			"content-type": "text/html; charset=utf-8"
+		},
+		"body": "f5203182cb4c7688985bb3af76b2c8eb09076c411116e9eac9e208f0802bffd6"
+	},
+	"health": {
+		"status": "healthy",
+		"lifecycle": "running",
+		"ready": true,
+		"readiness": "ready",
+		"mode": "firehose",
+		"revalidation": {
+			"enabled": true,
+			"configured": true,
+			"healthy": true,
+			"ready": true,
+			"reconnecting": false,
+			"running": true,
+			"hasRedisClient": true,
+			"hasLoop": true
+		},
+		"pending": 1,
+		"connected": true,
+		"replay": "caught-up",
+		"hosting": "ok"
+	}
+}

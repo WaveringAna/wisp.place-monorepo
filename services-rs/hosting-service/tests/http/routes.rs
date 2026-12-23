@@ -1,7 +1,6 @@
 //! Routing, checked against responses recorded from the TypeScript service.
 //!
-//! `../fixtures/record-routes.ts` sends the requests to the Bun service's own router over raw sockets, with
-//! the stand-in sites `support::Sites` mirrors.
+//! The recorder at 59348eed used raw sockets and the sites mirrored by `support::Sites`.
 use crate::support::{ALICE, BOB, Sites, request, start};
 use serde::Deserialize;
 use serde_json::Value;

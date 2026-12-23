@@ -34,7 +34,8 @@ Logs are tagged by service so you can filter them in Loki:
 
 ```
 {job="main-app"}         # OAuth, uploads, domain management
-{job="hosting-service"}  # Firehose, caching, content serving
+{job="hosting-service"}  # Caching, content serving
+{job="firehose-service"} # Firehose intake, site updates, repair
 ```
 
 ## All Options
@@ -46,9 +47,6 @@ GRAFANA_PROMETHEUS_URL      # Prometheus remote write endpoint
 GRAFANA_LOKI_TOKEN          # Bearer token (Grafana Cloud)
 GRAFANA_LOKI_USERNAME       # Basic auth (self-hosted)
 GRAFANA_LOKI_PASSWORD
-
-GRAFANA_BATCH_SIZE=100      # Entries per flush
-GRAFANA_FLUSH_INTERVAL=5000 # Flush interval in ms
 ```
 
 ## Dashboard Queries
@@ -70,7 +68,7 @@ sum(rate(http_requests_total[5m])) by (service)
 
 ```logql
 {job="main-app"} |= "error" | json
-{job="hosting-service"} |~ "duration.*[1-9][0-9]{3,}"
+{job="hosting-service", level="error"}
 ```
 
 ## Without Grafana
@@ -78,6 +76,8 @@ sum(rate(http_requests_total[5m])) by (service)
 The old in-memory observability endpoints were removed. Without Grafana, use service logs and the remaining health endpoints for operational checks.
 
 ## Programmatic Setup
+
+The Rust hosting and firehose services are configured only through environment variables. TypeScript services can also configure the exporters in code:
 
 ```typescript
 import { initializeGrafanaExporters } from '@wisp/observability'

@@ -3,7 +3,7 @@ title: Architecture
 description: How the hosting service, firehose service, and tiered storage work together
 ---
 
-Wisp.place splits into two microservices: the **firehose service** (write path) and the **hosting service** (read path). They communicate through S3-compatible storage and Redis pub/sub.
+Wisp.place splits serving into two Rust services in `services-rs`: the **firehose service** (write path) and the **hosting service** (read path). They communicate through S3-compatible storage and Redis pub/sub.
 
 ## Firehose Service
 
@@ -24,11 +24,11 @@ AWS_SECRET_ACCESS_KEY="..."
 REDIS_URL="redis://localhost:6379"
 ```
 
-Start with `--backfill` to do a one-time bulk sync of all existing sites into cache.
+Start `firehose` with `--backfill` to bulk sync all existing sites into storage. It keeps consuming the firehose afterwards.
 
 ## Hosting Service
 
-The hosting service is a read-only CDN built with Hono. It resolves sites from the request hostname or path, looks up files in tiered storage (hot → warm → cold), applies HTML path rewriting and `_redirects` rules, and serves the file. A missing manifest or file returns a bounded 503 while durable firehose revalidation repairs storage; the request path never fetches from the user's PDS.
+The hosting service is a read-only CDN built on Hyper. It resolves sites from the request hostname or path, looks up files in tiered storage (hot → warm → cold), applies HTML path rewriting and `_redirects` rules, and serves the file. A missing manifest or file returns a bounded 503 while durable firehose revalidation repairs storage; the request path never fetches from the user's PDS.
 
 It subscribes to Redis pub/sub for invalidation events from the firehose service. On invalidation, it evicts affected entries from hot and warm tiers so the next request fetches fresh content.
 
@@ -42,7 +42,7 @@ The hosting service reads an account's claims, default and pins from `domains` a
 
 ## Tiered Storage
 
-`@wispplace/tiered-storage` implements a three-tier cascading cache:
+The hosting service reads through a three-tier cascading cache, implemented in `services-rs/wisp-store`:
 
 ```
 Read:   Hot (memory) → Warm (disk) → Cold (S3/disk)

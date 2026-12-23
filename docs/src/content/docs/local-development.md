@@ -70,19 +70,24 @@ network. To work on its design alone, without main-app or the infrastructure, ru
 bun run apps/dashboard/dev.ts   # http://127.0.0.1:5199/editor?scene=two
 ```
 
-Run the hosting and firehose services in separate terminals:
+The hosting and firehose services are Rust binaries in `services-rs`, so they need a Rust
+toolchain. Run them from the repository root in separate terminals. They read exported
+variables, not `.env` files, so `bun run --env-file` loads the file for them:
 
 ```sh
-cd apps/hosting-service
-bun --env-file=../../.env src/index.ts
+PORT=3001 WISP_LABELER_DID=off \
+  bun run --env-file=.env cargo run --locked --manifest-path services-rs/Cargo.toml --bin hosting
 ```
 
 ```sh
-cd apps/firehose-service
-bunx tsx --env-file=../../.env src/index.ts
+bun run --env-file=.env cargo run --locked --manifest-path services-rs/Cargo.toml --bin firehose
 ```
 
-The firehose consumes only the local PDS at `ws://localhost:3300` (the client appends the `com.atproto.sync.subscribeRepos` XRPC path).
+- `PORT=3001` overrides the main app's `PORT=8000` from `.env`. The firehose health server uses `HEALTH_PORT`.
+- `WISP_ALLOW_LOCALHOST_FETCH=1` in `.env.dev.example` permits requests to the local PDS and PLC directory. It only works with `NODE_ENV=development`.
+- `WISP_LABELER_DID=off` turns off takedown checks. Without it, hosting answers 503 for public sites until the labeler has created its `labeler_labels` table.
+
+The firehose consumes only the local PDS at `ws://localhost:3300` (the service appends the `com.atproto.sync.subscribeRepos` XRPC path).
 
 Stop the infrastructure without deleting its data:
 

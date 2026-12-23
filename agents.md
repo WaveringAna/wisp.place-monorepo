@@ -101,11 +101,11 @@ The project is a monorepo. The package handler it uses is bun. Please when you w
 
 ### Typescript Bun Workspace Layout
 
-Bun workspaces: `packages/@wisp/*`, `apps/main-app`, `apps/hosting-service`, etc
+Bun workspaces: `packages/@wispplace/*`, `apps/main-app`, `apps/dashboard`, etc
 
 PLEASE USE `bun check` to type check and `biome check --write` to lint.
 
-The services are plain Bun + Effect-free TypeScript: explicit async, no framework runtime dependency. Do not introduce Effect without a reason, and keep configuration resolvable as a pure function of an environment object so it stays testable — `resolveDatabaseConfiguration(process.env)` in `apps/main-app/src/lib/db.ts` and `resolveHostConfig(env)` in `apps/hosting-service/src/server.ts` are the pattern to copy.
+The TypeScript services are plain Bun + Effect-free TypeScript: explicit async, no framework runtime dependency. Do not introduce Effect without a reason, and keep configuration resolvable as a pure function of an environment object so it stays testable — `resolveDatabaseConfiguration(process.env)` in `apps/main-app/src/lib/db.ts` is the pattern to copy.
 
 ### Vendored Repositories
 
@@ -124,8 +124,7 @@ must leave no process-global state behind: restore fake timers, `process.env` ke
 `globalThis.fetch` it replaced, and never call `mock.module`. Bun keeps a module mock
 for the rest of the process (`mock.restore()` does not undo it), so a mock in one file
 replaces the real module in every file loaded after it. Instead, a module takes its
-collaborators as arguments (`createFileServing(deps)`, `createApp(deps)`,
-`createHostingDb({ sql, cache })`, `createAuthRoutes(deps)`) and its production export
+collaborators as arguments (`createAuthRoutes(deps)`) and its production export
 is that factory applied to the real modules. Prefer real implementations in tests
 (observability, safe-fetch against a local `Bun.serve`, tiered-storage on a memory
 tier) and fake only external services (postgres, redis, a remote PDS) at the injected
@@ -144,10 +143,11 @@ dependency is visible. Run with WISP_TEST_ENV_REPORT=1 to see what was cleared.
 The same reasoning applies to any value a module reads at import time: a
 module-level `const X = process.env.X` is fixed for the life of the test file and
 cannot be varied between tests. Prefer passing an environment object to a resolver
-(`resolveHostConfig(env)`, `resolveDatabaseConfiguration(env)`) so config stays
+(`resolveDatabaseConfiguration(env)`) so config stays
 testable.
 
-There are three typescript apps
+### Applications
+
 **`apps/main-app`** - Main backend (Bun + Elysia)
 
 - OAuth authentication and session management
@@ -155,12 +155,12 @@ There are three typescript apps
 - Custom domain management
 - React frontend in public/
 
-**`apps/hosting-service`** - CDN static file server (Bun + Hono)
+**`services-rs/hosting-service`** - Rust static file server (Hyper)
 - Serves sites at `https://sites.wisp.place/{did}/{site-name}` and custom domains
 - Handles redirects (`_redirects` file support) and routing logic
-- Pulls sites from Tiered Storage (packages/@wispplace/tiered-storage)
+- Reads from memory, disk and S3 through `services-rs/wisp-store`
 
-**`apps/firehose-service`** - ATProto Firehose consumer (Bun or Node)
+**`services-rs/firehose-service`** - Rust ATProto Firehose consumer (Jacquard)
 - Watches AT Protocol firehose for `place.wisp.*` record changes
 - Downloads and caches site files to S3
 - Backfill mode for syncing existing sites
@@ -170,7 +170,9 @@ There are three typescript apps
 - Watches AT Protocol firehose for scoped aturis based on what is in place.wisp.v2.wh and POSTs them
 
 
-### Shared Packages (`packages/@wisp/*`)
+See `services-rs/README.md` for Rust build, configuration and verification commands.
+
+### Shared Packages (`packages/@wispplace/*`)
 
 - **`lexicons`** - AT Protocol lexicons (`place.wisp.fs`, `place.wisp.subfs`, `place.wisp.settings`) with
   generated TypeScript types

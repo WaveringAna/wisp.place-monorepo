@@ -16,7 +16,7 @@ Subjects are account DIDs or site records (`at://<did>/place.wisp.fs/<site>`). T
 the same one with `neg: true`.
 
 The hosting service reloads the active `!takedown` labels from the same table every 10 seconds and answers
-451 for a taken-down site, or for every site of a taken-down account (`apps/hosting-service/src/lib/moderation.ts`).
+451 for a taken-down site, or for every site of a taken-down account (`services-rs/hosting-service/src/takedowns.rs`).
 
 ## Configuration
 
