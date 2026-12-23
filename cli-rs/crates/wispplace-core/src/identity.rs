@@ -59,25 +59,32 @@ fn public_v6(ip: Ipv6Addr) -> bool {
             .any(|(base, bits)| in_prefix(address, *base, *bits, 128))
 }
 
-fn loopback_ip(ip: IpAddr) -> bool {
+pub fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => public_v4(ip),
+        IpAddr::V6(ip) => public_v6(ip),
+    }
+}
+
+pub fn is_loopback_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => ip.octets()[0] == 127,
         IpAddr::V6(ip) => ip == Ipv6Addr::LOCALHOST,
     }
 }
 
-fn valid_name(host: &str) -> bool {
-    !host.is_empty()
-        && host.len() <= 253
-        && host.split('.').all(|label| {
-            let bytes = label.as_bytes();
-            (1..=63).contains(&bytes.len())
-                && bytes
-                    .iter()
-                    .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
-                && bytes[0] != b'-'
-                && bytes[bytes.len() - 1] != b'-'
-        })
+pub(crate) fn is_hostname_label(label: &str) -> bool {
+    let bytes = label.as_bytes();
+    (1..=63).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        && bytes[0] != b'-'
+        && bytes[bytes.len() - 1] != b'-'
+}
+
+pub fn is_dns_name(host: &str) -> bool {
+    host.len() <= 253 && host.split('.').all(is_hostname_label)
 }
 
 /// Whether `host` is loopback: `localhost`, `*.localhost`, 127/8 or ::1.
@@ -87,8 +94,8 @@ pub fn is_loopback_host(url: &Url) -> bool {
             let name = name.trim_end_matches('.').to_ascii_lowercase();
             name == "localhost" || name.ends_with(".localhost")
         }
-        Some(Host::Ipv4(ip)) => loopback_ip(IpAddr::V4(ip)),
-        Some(Host::Ipv6(ip)) => loopback_ip(IpAddr::V6(ip)),
+        Some(Host::Ipv4(ip)) => is_loopback_ip(IpAddr::V4(ip)),
+        Some(Host::Ipv6(ip)) => is_loopback_ip(IpAddr::V6(ip)),
         None => false,
     }
 }
@@ -100,7 +107,7 @@ fn valid_host(url: &Url, allow_loopback: bool) -> bool {
     match url.host() {
         Some(Host::Domain(name)) => {
             let name = name.trim_end_matches('.').to_ascii_lowercase();
-            !BLOCKED_HOSTS.contains(&name.as_str()) && valid_name(&name)
+            !BLOCKED_HOSTS.contains(&name.as_str()) && is_dns_name(&name)
         }
         Some(Host::Ipv4(ip)) => public_v4(ip),
         Some(Host::Ipv6(ip)) => public_v6(ip),

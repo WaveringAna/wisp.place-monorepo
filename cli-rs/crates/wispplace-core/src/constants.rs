@@ -1,6 +1,7 @@
 //! Limits and defaults shared with the hosting service
 //! (`packages/@wispplace/constants`). Keep in sync with the TypeScript source.
 
+pub const DELETED_SITE_RECORD_CID: &str = "wisp:deleted:v1";
 pub const MAX_SITE_SIZE: u64 = 300 * 1024 * 1024;
 pub const MAX_SITE_SIZE_SUPPORTER: u64 = 700 * 1024 * 1024;
 pub const MAX_FILE_SIZE: u64 = 200 * 1024 * 1024;

@@ -3,11 +3,17 @@ use crate::mime_table;
 use sha2::{Digest, Sha256};
 
 /// The one gzip every client writes: see `wispplace-gzip`.
-pub use wispplace_gzip::gzip;
+pub use wispplace_gzip::{GunzipError, gunzip, gzip};
 
 pub fn compute_cid(bytes: &[u8]) -> String {
-    let mut cid = vec![1, 0x55, 0x12, 0x20];
-    cid.extend_from_slice(&Sha256::digest(bytes));
+    cid_from_digest(&Sha256::digest(bytes).into())
+}
+
+/// CIDv1 with a raw codec and a SHA-256 digest, including for streamed blobs.
+pub fn cid_from_digest(digest: &[u8; 32]) -> String {
+    let mut cid = [0; 36];
+    cid[..4].copy_from_slice(&[1, 0x55, 0x12, 0x20]);
+    cid[4..].copy_from_slice(digest);
     format!(
         "b{}",
         data_encoding::BASE32_NOPAD
@@ -42,41 +48,57 @@ fn lookup_extension(path: &str) -> Option<String> {
     (dot > 0 && !ext.is_empty() && base != "..").then(|| ext.to_ascii_lowercase())
 }
 
+/// `mime-types`' `lookup(path)`.
+pub fn mime_lookup(path: &str) -> Option<&'static str> {
+    let ext = lookup_extension(path)?;
+    let index = mime_table::TYPES
+        .binary_search_by(|(known, _)| known.cmp(&ext.as_str()))
+        .ok()?;
+    Some(mime_table::TYPES[index].1)
+}
+
 /// `lookup(path) || 'application/octet-stream'`, with the TS CLI's table.
 pub fn mime_for(path: &str) -> String {
-    lookup_extension(path)
-        .and_then(|ext| {
-            mime_table::TYPES
-                .binary_search_by(|(known, _)| known.cmp(&ext.as_str()))
-                .ok()
-        })
-        .map_or("application/octet-stream", |i| mime_table::TYPES[i].1)
+    mime_lookup(path)
+        .unwrap_or("application/octet-stream")
         .to_owned()
 }
 
+/// Text-based and uncompressed-audio types that gzip well. Matched as prefixes, so parameters
+/// such as `; charset=utf-8` still match.
+const COMPRESSIBLE_PREFIXES: [&str; 15] = [
+    "text/html",
+    "text/css",
+    "text/javascript",
+    "application/javascript",
+    "application/json",
+    "image/svg+xml",
+    "text/xml",
+    "application/xml",
+    "text/plain",
+    "application/x-javascript",
+    "audio/wav",
+    "audio/wave",
+    "audio/x-wav",
+    "audio/aiff",
+    "audio/x-aiff",
+];
+
+/// Whether a deploy gzips a file: the uploaded MIME type is matched as is.
 pub fn should_compress(mime: &str, path: &str) -> bool {
-    if path == "_redirects" || path.ends_with("/_redirects") {
-        return false;
-    }
-    [
-        "text/html",
-        "text/css",
-        "text/javascript",
-        "application/javascript",
-        "application/json",
-        "image/svg+xml",
-        "text/xml",
-        "application/xml",
-        "text/plain",
-        "application/x-javascript",
-        "audio/wav",
-        "audio/wave",
-        "audio/x-wav",
-        "audio/aiff",
-        "audio/x-aiff",
-    ]
-    .iter()
-    .any(|prefix| mime.starts_with(prefix))
+    path != "_redirects"
+        && !path.ends_with("/_redirects")
+        && COMPRESSIBLE_PREFIXES
+            .iter()
+            .any(|prefix| mime.starts_with(prefix))
+}
+
+/// Whether a stored or served type may stay gzipped, matched case-insensitively.
+pub fn is_compressible_mime(mime: &str) -> bool {
+    COMPRESSIBLE_PREFIXES.iter().any(|prefix| {
+        mime.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })
 }
 
 pub fn is_text_mime(mime: &str) -> bool {

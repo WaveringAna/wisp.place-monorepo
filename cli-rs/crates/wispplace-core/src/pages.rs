@@ -7,18 +7,19 @@ pub struct DirectoryEntry {
     pub is_directory: bool,
 }
 
-fn escape_html(value: &str) -> String {
-    value
-        .chars()
-        .map(|character| match character {
-            '&' => "&amp;".into(),
-            '<' => "&lt;".into(),
-            '>' => "&gt;".into(),
-            '"' => "&quot;".into(),
-            '\'' => "&#39;".into(),
-            c => c.to_string(),
-        })
-        .collect()
+pub fn escape_html(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            c => escaped.push(c),
+        }
+    }
+    escaped
 }
 
 pub fn generate_404_page() -> String {
@@ -39,6 +40,11 @@ pub fn generate_directory_listing(path: &str, entries: &[DirectoryEntry]) -> Str
             entry.name.clone(),
         )
     });
+    render_directory_listing(path, &sorted)
+}
+
+/// A listing in the order given, for callers with their own collation.
+pub fn render_directory_listing(path: &str, sorted: &[&DirectoryEntry]) -> String {
     let escaped_path = escape_html(path);
     let parent = if path.is_empty() {
         ""
@@ -205,7 +211,7 @@ pub fn site_updating_response() -> PageResponse {
     }
 }
 
-const NOT_FOUND: &str = r###"<!DOCTYPE html>
+pub const NOT_FOUND: &str = r###"<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
@@ -299,7 +305,7 @@ const NOT_FOUND: &str = r###"<!DOCTYPE html>
 </body>
 </html>"###;
 
-const SITE_UPDATING: &str = r###"<!DOCTYPE html>
+pub const SITE_UPDATING: &str = r###"<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">

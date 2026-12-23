@@ -1,12 +1,13 @@
 //! Bounded SubFS expansion with per-file source repository provenance.
-use jacquard_common::types::blob::BlobRef;
-use jacquard_lexicon::schema::LexiconSchema;
+use crate::{
+    constants::{FS_COLLECTION, SUBFS_COLLECTION},
+    record,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::{Future, poll_fn};
 use std::task::Poll;
-use wispplace_lexicons::place_wisp::{fs, subfs};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubfsSubject {
@@ -22,7 +23,7 @@ pub fn parse_subfs_subject(uri: &str) -> Result<SubfsSubject, ExpansionError> {
         .ok_or(ExpansionError::InvalidSubject)?
         .split('/')
         .collect();
-    if parts.len() != 3 || parts[1] != "place.wisp.subfs" {
+    if parts.len() != 3 || parts[1] != SUBFS_COLLECTION {
         return Err(ExpansionError::InvalidSubject);
     }
     let repo = parts[0];
@@ -52,12 +53,7 @@ pub fn parse_subfs_subject(uri: &str) -> Result<SubfsSubject, ExpansionError> {
         || !method.bytes().all(|b| b.is_ascii_lowercase())
         || !valid_identifier
         || !final_literal
-        || rkey.is_empty()
-        || rkey.len() > 512
-        || matches!(rkey, "." | "..")
-        || !rkey
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_~.:-".contains(&b))
+        || !record::is_record_key(rkey)
     {
         return Err(ExpansionError::InvalidSubject);
     }
@@ -178,108 +174,45 @@ fn entries(node: &Value) -> Result<&Vec<Value>, ExpansionError> {
         .ok_or(ExpansionError::InvalidRecord)
 }
 
-fn validate_typed<T>(raw: &Value) -> Result<T, ExpansionError>
-where
-    T: serde::de::DeserializeOwned + LexiconSchema,
-{
-    let typed: T =
-        serde_json::from_value(raw.clone()).map_err(|_| ExpansionError::InvalidRecord)?;
-    typed
-        .validate()
-        .map_err(|_| ExpansionError::InvalidRecord)?;
-    Ok(typed)
-}
-
-/// Open unions fall back to unknown variants on malformed known nodes, so each
-/// known node needs explicit deserialization plus deferred CID/lexicon checks.
-fn validate_directory(node: &Value, namespace: &str, nesting: usize) -> Result<(), ExpansionError> {
-    if nesting > 128 || node["type"] != "directory" || entries(node)?.len() > 500 {
-        return Err(ExpansionError::InvalidRecord);
-    }
-    if namespace == "place.wisp.fs" {
-        validate_typed::<fs::Directory<String>>(node)?;
-    } else {
-        validate_typed::<subfs::Directory<String>>(node)?;
-    }
-    for entry in entries(node)? {
-        if namespace == "place.wisp.fs" {
-            validate_typed::<fs::Entry<String>>(entry)?;
-        } else {
-            validate_typed::<subfs::Entry<String>>(entry)?;
-        }
-        let name = entry["name"]
-            .as_str()
-            .ok_or(ExpansionError::InvalidRecord)?;
-        if name.len() > 255 {
-            return Err(ExpansionError::InvalidRecord);
-        }
-        let child = &entry["node"];
-        let tag = child["$type"]
-            .as_str()
-            .ok_or(ExpansionError::InvalidRecord)?;
-        let kind = tag
-            .strip_prefix(namespace)
-            .and_then(|suffix| suffix.strip_prefix('#'));
-        match kind {
-            Some("directory") => validate_directory(child, namespace, nesting + 1)?,
-            Some("file") => {
-                let blob: BlobRef<String> = serde_json::from_value(child["blob"].clone())
-                    .map_err(|_| ExpansionError::InvalidRecord)?;
-                if !blob.blob().cid().is_valid()
-                    || child["type"] != "file"
-                    || blob.blob().size > 1_000_000_000
-                    || child.get("encoding").is_some_and(|value| value != "gzip")
-                    || child.get("base64").is_some_and(|value| !value.is_boolean())
-                    || child
-                        .get("mimeType")
-                        .is_some_and(|value| !value.is_string())
-                {
-                    return Err(ExpansionError::InvalidRecord);
-                }
-                if namespace == "place.wisp.fs" {
-                    validate_typed::<fs::File<String>>(child)?;
-                } else {
-                    validate_typed::<subfs::File<String>>(child)?;
-                }
-            }
-            Some("subfs") => {
-                if child["type"] != "subfs" {
-                    return Err(ExpansionError::InvalidRecord);
-                }
-                if namespace == "place.wisp.fs" {
-                    validate_typed::<fs::Subfs<String>>(child)?;
-                } else {
-                    validate_typed::<subfs::Subfs<String>>(child)?;
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn validate_record_shape(raw: &Value, namespace: &str) -> Result<(), ExpansionError> {
-    if raw["$type"] != namespace
-        || raw
-            .get("fileCount")
-            .is_some_and(|count| count.as_u64().is_none_or(|count| count > 1000))
-    {
-        return Err(ExpansionError::InvalidRecord);
-    }
-    validate_directory(&raw["root"], namespace, 0)
-}
-
-/// Validate a raw root manifest recursively before trusting its open-union nodes.
+/// Validate a root manifest for local pull, including the declared blob size.
 pub fn validate_fs_record(raw: &Value) -> Result<(), ExpansionError> {
-    validate_record_shape(raw, "place.wisp.fs")?;
-    validate_typed::<fs::Fs<String>>(raw)?;
-    Ok(())
+    record::validate_tree_for_pull(raw, FS_COLLECTION).map_err(|_| ExpansionError::InvalidRecord)
 }
 
-fn validate_record(raw: Value) -> Result<Value, ExpansionError> {
-    validate_record_shape(&raw, "place.wisp.subfs")?;
-    validate_typed::<subfs::SubfsRecord<String>>(&raw)?;
-    Ok(raw)
+/// Some PDS records carry only `type` on union members. Fill in missing
+/// tags before validation, never replacing a supplied or unknown variant.
+pub fn normalize_tree(record: &mut Value, namespace: &str) {
+    let Some(root) = record.get_mut("root") else {
+        return;
+    };
+    let mut pending = vec![root];
+    while let Some(directory) = pending.pop() {
+        let Some(entries) = directory.get_mut("entries").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for entry in entries {
+            let Some(node) = entry.get_mut("node") else {
+                continue;
+            };
+            let Some(kind @ ("directory" | "file" | "subfs")) = node["type"].as_str() else {
+                continue;
+            };
+            let directory = kind == "directory";
+            if node.get("$type").is_none() {
+                node["$type"] = format!("{namespace}#{kind}").into();
+            }
+            if directory {
+                pending.push(node);
+            }
+        }
+    }
+}
+
+fn take_entries(node: &mut Value) -> Result<Vec<Value>, ExpansionError> {
+    node.get_mut("entries")
+        .and_then(Value::as_array_mut)
+        .map(std::mem::take)
+        .ok_or(ExpansionError::InvalidRecord)
 }
 
 fn convert_entries(children: &[Value], nesting: usize) -> Result<Vec<Value>, ExpansionError> {
@@ -369,7 +302,10 @@ struct Branch<'a> {
     nesting: usize,
 }
 
+type Validate = fn(&Value, &str) -> Result<(), record::InvalidRecord>;
+
 struct Expansion<F> {
+    validate: Validate,
     fetch: F,
     limits: ExpansionLimits,
     records: BTreeMap<String, Value>,
@@ -406,7 +342,7 @@ where
         subject: &SubfsSubject,
         raw: Option<Value>,
     ) -> Result<(), ExpansionError> {
-        let raw = raw
+        let mut raw = raw
             .filter(|value| !value.is_null())
             .ok_or(ExpansionError::MissingRecord)?;
         let bytes = serde_json::to_vec(&raw)
@@ -419,8 +355,9 @@ where
         if self.raw_bytes > self.limits.max_raw_json_bytes {
             return Err(ExpansionError::MaxRawBytes);
         }
-        self.records
-            .insert(subject.uri.clone(), validate_record(raw)?);
+        normalize_tree(&mut raw, SUBFS_COLLECTION);
+        (self.validate)(&raw, SUBFS_COLLECTION).map_err(|_| ExpansionError::InvalidRecord)?;
+        self.records.insert(subject.uri.clone(), raw);
         Ok(())
     }
 
@@ -462,7 +399,7 @@ where
 
     async fn expand_entries(
         &mut self,
-        children: Vec<Value>,
+        mut children: Vec<Value>,
         context: Branch<'_>,
     ) -> Result<Vec<Value>, ExpansionError> {
         let Branch {
@@ -476,7 +413,7 @@ where
             return Err(ExpansionError::InvalidRecord);
         }
         let mut output = Vec::new();
-        for batch in children.chunks(32) {
+        for batch in children.chunks_mut(32) {
             // Cooperative yielding lets an outer timeout cancel even fetch-free trees.
             let mut yielded = false;
             poll_fn(|cx| {
@@ -491,7 +428,7 @@ where
             .await;
             let mut subjects = Vec::new();
             let mut seen = BTreeSet::new();
-            for entry in batch {
+            for entry in batch.iter() {
                 let node = &entry["node"];
                 if node["type"] == "subfs" && node.get("subject").is_some() {
                     if depth >= self.limits.max_depth {
@@ -512,7 +449,7 @@ where
                 }
             }
             self.prefetch(subjects).await?;
-            for mut entry in batch.iter().cloned() {
+            for mut entry in batch.iter_mut().map(Value::take) {
                 let name = entry["name"]
                     .as_str()
                     .ok_or(ExpansionError::InvalidRecord)?;
@@ -548,7 +485,7 @@ where
                         output.extend(replacement);
                     }
                 } else if node["type"] == "directory" && node.get("entries").is_some() {
-                    let children = entries(node)?.clone();
+                    let children = take_entries(&mut entry["node"])?;
                     let expanded = Box::pin(self.expand_entries(
                         children,
                         Branch {
@@ -574,7 +511,7 @@ where
 /// Fetches raw record values, never XRPC wrappers. Dropping this future cancels
 /// all pending callbacks; callers own deadline and transfer-budget enforcement.
 pub async fn expand_subfs<F, Fut>(
-    mut root: Value,
+    root: Value,
     root_owner_did: &str,
     limits: ExpansionLimits,
     fetch: F,
@@ -583,7 +520,43 @@ where
     F: FnMut(SubfsSubject) -> Fut,
     Fut: Future<Output = Result<Option<Value>, ExpansionError>>,
 {
+    expand(
+        root,
+        root_owner_did,
+        limits,
+        fetch,
+        record::validate_tree_for_pull,
+    )
+    .await
+}
+
+/// The ingestion worker also accepts legacy blobs. It limits downloads by actual size.
+pub async fn expand_subfs_for_ingest<F, Fut>(
+    root: Value,
+    root_owner_did: &str,
+    limits: ExpansionLimits,
+    fetch: F,
+) -> Result<ExpandedSubfs, ExpansionError>
+where
+    F: FnMut(SubfsSubject) -> Fut,
+    Fut: Future<Output = Result<Option<Value>, ExpansionError>>,
+{
+    expand(root, root_owner_did, limits, fetch, record::validate_tree).await
+}
+
+async fn expand<F, Fut>(
+    mut root: Value,
+    root_owner_did: &str,
+    limits: ExpansionLimits,
+    fetch: F,
+    validate: Validate,
+) -> Result<ExpandedSubfs, ExpansionError>
+where
+    F: FnMut(SubfsSubject) -> Fut,
+    Fut: Future<Output = Result<Option<Value>, ExpansionError>>,
+{
     let mut state = Expansion {
+        validate,
         fetch,
         limits: limits.validate()?,
         records: BTreeMap::new(),
@@ -592,7 +565,7 @@ where
         files: 0,
         raw_bytes: 0,
     };
-    let children = entries(&root)?.clone();
+    let children = take_entries(&mut root)?;
     root["entries"] = Value::Array(
         state
             .expand_entries(
@@ -1080,6 +1053,25 @@ mod tests {
                 "{raw}"
             );
         }
+    }
+
+    #[test]
+    fn missing_tags_are_inferred_only_for_known_union_members() {
+        let mut record = json!({"root":root(vec![
+            json!({"name":"nested","node":{"type":"directory","entries":[
+                {"name":"x","node":{"type":"file"}}]}}),
+            json!({"name":"mount","node":{"type":"subfs","$type":null}}),
+            json!({"name":"new","node":{"type":"future"}}),
+        ])});
+        normalize_tree(&mut record, "place.wisp.subfs");
+        let entries = &record["root"]["entries"];
+        assert_eq!(entries[0]["node"]["$type"], "place.wisp.subfs#directory");
+        assert_eq!(
+            entries[0]["node"]["entries"][0]["node"]["$type"],
+            "place.wisp.subfs#file"
+        );
+        assert!(entries[1]["node"]["$type"].is_null());
+        assert!(entries[2]["node"].get("$type").is_none());
     }
 
     #[test]

@@ -1,7 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -16,9 +15,10 @@ use futures_util::{StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wispplace_core::{
-    constants::{MAX_BLOB_SIZE, MAX_SITE_SIZE_SUPPORTER},
+    blob::{GunzipError, gunzip},
+    constants::{FS_COLLECTION, MAX_BLOB_SIZE, MAX_SITE_SIZE_SUPPORTER},
     path::require_site_file_path,
-    subfs::{ExpansionError, ExpansionLimits, expand_subfs, validate_fs_record},
+    subfs::{ExpansionError, ExpansionLimits, expand_subfs, normalize_tree, validate_fs_record},
 };
 use wispplace_ui::{Direction, Line, s};
 
@@ -150,20 +150,11 @@ fn decompress_pulled_gzip(bytes: &[u8], limit: u64) -> Result<Vec<u8>> {
         limit <= MAX_BLOB_SIZE,
         "Pulled gzip output limit must be within the blob limit"
     );
-    ensure!(
-        bytes.starts_with(&[0x1f, 0x8b]),
-        "Blob is marked gzip but is not a gzip stream"
-    );
-    let mut output = Vec::new();
-    flate2::read::MultiGzDecoder::new(bytes)
-        .take(limit + 1)
-        .read_to_end(&mut output)
-        .context("Could not safely decompress gzip blob")?;
-    ensure!(
-        output.len() as u64 <= limit,
-        "Could not safely decompress gzip blob"
-    );
-    Ok(output)
+    match gunzip(bytes, limit as usize) {
+        Ok(data) => Ok(data),
+        Err(GunzipError::NotGzip) => bail!("Blob is marked gzip but is not a gzip stream"),
+        Err(err) => Err(err).context("Could not safely decompress gzip blob"),
+    }
 }
 
 fn reserve(total: &mut u64, bytes: u64, limit: u64) -> Result<()> {
@@ -396,15 +387,19 @@ pub async fn pull_site(identifier: &str, site: &str, output: &Path) -> Result<Pu
     resolving.succeed(Some(format!("Resolved to {did}")));
     wispplace_ui::spinner("Getting PDS endpoint...").succeed(Some("Got PDS endpoint".into()));
     let fetching = wispplace_ui::spinner("Fetching site record...");
-    let response = match fetch_record(&pds, &did, "place.wisp.fs", site).await {
+    let mut response = match fetch_record(&pds, &did, FS_COLLECTION, site).await {
         Ok(record) => record,
         Err(_) => {
             fetching.fail(Some("Site not found".into()));
             bail!("Site not found: {site}");
         }
     };
-    let value = &response["value"];
-    let validation = validate_fs_record(value);
+    let mut value = response
+        .get_mut("value")
+        .map(Value::take)
+        .unwrap_or_default();
+    normalize_tree(&mut value, FS_COLLECTION);
+    let validation = validate_fs_record(&value);
     if validation.is_err() {
         fetching.fail(Some("Site record is invalid".into()));
         bail!("Site record is invalid");
@@ -413,7 +408,7 @@ pub async fn pull_site(identifier: &str, site: &str, output: &Path) -> Result<Pu
     let expanding = wispplace_ui::spinner("Expanding subfs nodes...");
     let sources = SourceEndpoints::new(&did, &pds);
     let expanded = expand_subfs(
-        value["root"].clone(),
+        value["root"].take(),
         &did,
         ExpansionLimits {
             max_entries: 4_000,

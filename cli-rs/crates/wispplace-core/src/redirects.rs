@@ -2,6 +2,10 @@
 use std::collections::HashSet;
 
 pub const MAX_REDIRECT_FILE_BYTES: usize = 1_000_000;
+/// Only the file at the site root holds rules.
+pub fn is_redirects_file(path: &str) -> bool {
+    path == "_redirects"
+}
 /// Ordered records preserve JavaScript's query-string insertion order.
 pub type StringRecord = Vec<(String, String)>;
 
@@ -47,7 +51,7 @@ struct CompiledPath {
     params: Vec<String>,
     splat: Option<(String, bool)>,
 }
-fn js_whitespace(c: char) -> bool {
+pub(crate) fn js_whitespace(c: char) -> bool {
     matches!(c, '\u{0009}'..='\u{000d}' | ' ' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }
 fn js_trim(value: &str) -> &str {
@@ -84,37 +88,22 @@ fn set(record: &mut StringRecord, key: String, value: String, bounded: bool) {
     }
 }
 fn safe_decode(value: &str) -> String {
-    let mut bytes = Vec::with_capacity(value.len());
-    let mut input = value.as_bytes().iter().copied();
-    while let Some(byte) = input.next() {
-        if byte == b'%' {
-            let Some(high) = input.next().and_then(|v| (v as char).to_digit(16)) else {
-                return value.into();
-            };
-            let Some(low) = input.next().and_then(|v| (v as char).to_digit(16)) else {
-                return value.into();
-            };
-            bytes.push((high * 16 + low) as u8);
+    crate::path::decode_uri_component(value).unwrap_or_else(|| value.into())
+}
+/// `encodeURIComponent`; `strict` also escapes `!'()*`.
+pub fn encode_component(value: &str, strict: bool) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) || (!strict && b"!'()*".contains(&b)) {
+            encoded.push(b as char);
         } else {
-            bytes.push(byte);
+            encoded.push('%');
+            encoded.push(HEX[usize::from(b >> 4)] as char);
+            encoded.push(HEX[usize::from(b & 15)] as char);
         }
     }
-    String::from_utf8(bytes).unwrap_or_else(|_| value.into())
-}
-pub(crate) fn encode_component(value: &str, strict: bool) -> String {
-    value
-        .bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric()
-                || b"-_.~".contains(&b)
-                || (!strict && b"!'()*".contains(&b))
-            {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
+    encoded
 }
 pub fn parse_query_string(url: &str) -> StringRecord {
     let mut result = Vec::new();
@@ -356,7 +345,11 @@ fn match_segments(pattern: &[Segment], request: &[&str], complete: bool) -> Opti
 fn match_path(compiled: &CompiledPath, path: &str, request: &[&str]) -> Option<Vec<String>> {
     if let Some((prefix, separator)) = &compiled.splat {
         let mut captures = match_segments(&compiled.segments, request, false)?;
-        let start = request[..compiled.segments.len()].join("/").len();
+        let start = request[..compiled.segments.len()]
+            .iter()
+            .map(|segment| segment.len() + 1)
+            .sum::<usize>()
+            .saturating_sub(1);
         let remaining = path.get(start..)?;
         let remaining = if *separator {
             remaining.strip_prefix('/')?
@@ -417,6 +410,27 @@ fn matches_conditions(conditions: &Conditions, context: &MatchRedirectContext) -
     }
     true
 }
+/// What a host adds to matching beyond the request itself.
+#[derive(Default)]
+pub struct MatchHooks<'a> {
+    /// Filled with the request headers that conditions on path-matching rules read, whether or
+    /// not a rule matched: the response depends on them and should name them in `Vary`.
+    pub vary: Option<&'a mut Vec<&'static str>>,
+    /// Whether an internal rewrite target exists. An `Accept=` rewrite whose target is missing is
+    /// skipped, so a splat rule falls through to the next rule or the page itself.
+    pub rewrite_target_exists: Option<&'a dyn Fn(&str) -> bool>,
+}
+fn add_condition_vary(conditions: &Conditions, vary: &mut Vec<&'static str>) {
+    for (read, header) in [
+        (conditions.language.is_some(), "Accept-Language"),
+        (conditions.accept.is_some(), "Accept"),
+        (conditions.cookie.is_some(), "Cookie"),
+    ] {
+        if read && !vary.contains(&header) {
+            vary.push(header);
+        }
+    }
+}
 /// Same rule as the hosting service: one of the rule's media types must be among the client's most
 /// preferred types it names itself. Wildcard ranges are ignored, as are parameters other than q
 /// and case; a rule value `type/*` matches any subtype.
@@ -464,6 +478,29 @@ pub fn match_redirect_rule_with_visited<'a>(
     context: Option<&MatchRedirectContext>,
     visited: &mut HashSet<String>,
 ) -> Option<RedirectMatch<'a>> {
+    match_rule(request_path, rules, context, visited, MatchHooks::default())
+}
+pub fn match_redirect_rule_with_hooks<'a>(
+    request_path: &str,
+    rules: &'a [RedirectRule],
+    context: &MatchRedirectContext,
+    hooks: MatchHooks<'_>,
+) -> Option<RedirectMatch<'a>> {
+    match_rule(
+        request_path,
+        rules,
+        Some(context),
+        &mut HashSet::new(),
+        hooks,
+    )
+}
+fn match_rule<'a>(
+    request_path: &str,
+    rules: &'a [RedirectRule],
+    context: Option<&MatchRedirectContext>,
+    visited: &mut HashSet<String>,
+    mut hooks: MatchHooks<'_>,
+) -> Option<RedirectMatch<'a>> {
     let path = if request_path.starts_with('/') {
         request_path.to_owned()
     } else {
@@ -479,13 +516,18 @@ pub fn match_redirect_rule_with_visited<'a>(
         if !rule.query_params.iter().all(|(key, value)| {
             get(&context.query_params, key)
                 .is_some_and(|v| value.is_empty() || value.starts_with(':') || v == value)
-        }) || !matches_conditions(&rule.conditions, context)
-        {
+        }) {
             continue;
         }
         let Some(captures) = match_path(&rule.compiled, &path, &segments) else {
             continue;
         };
+        if let Some(vary) = hooks.vary.as_deref_mut() {
+            add_condition_vary(&rule.conditions, vary);
+        }
+        if !matches_conditions(&rule.conditions, context) {
+            continue;
+        }
         let mut target = rule.to.clone();
         for (param, value) in rule.compiled.params.iter().zip(captures) {
             let encoded = encode_component(&value, false);
@@ -506,6 +548,15 @@ pub fn match_redirect_rule_with_visited<'a>(
                 }
             }
             target = path + &target[end..];
+        }
+        if rule.conditions.accept.is_some()
+            && rule.status == 200
+            && target.starts_with('/')
+            && hooks
+                .rewrite_target_exists
+                .is_some_and(|exists| !exists(&target))
+        {
+            continue;
         }
         for (key, placeholder) in &rule.query_params {
             if let Some(param) = placeholder.strip_prefix(':').filter(|v| !v.is_empty())
@@ -646,6 +697,57 @@ mod tests {
         assert_eq!(target("/x/:id /:id", "/x/", None), None);
         assert_eq!(target("/x/:id /:id", "/x/a?b", None), None);
         assert_eq!(target("/x/ /ok", "/x", None), None);
+    }
+    #[test]
+    fn hooks_report_vary_and_skip_missing_accept_rewrites() {
+        let rules = parse_redirects_file(
+            "/ /llms.txt 200! Accept=text/markdown\n/* /:splat/index.md 200! Accept=text/markdown",
+        );
+        let ctx = context(&[], &[("accept", "text/markdown")], &[]);
+        let find = |path: &str| {
+            let mut vary = Vec::new();
+            let exists = |target: &str| ["/llms.txt", "/configuration/index.md"].contains(&target);
+            let matched = match_redirect_rule_with_hooks(
+                path,
+                &rules,
+                &ctx,
+                MatchHooks {
+                    vary: Some(&mut vary),
+                    rewrite_target_exists: Some(&exists),
+                },
+            )
+            .map(|m| m.target_path);
+            (matched, vary)
+        };
+        assert_eq!(find("/"), (Some("/llms.txt".into()), vec!["Accept"]));
+        for path in ["/configuration", "/configuration/"] {
+            assert_eq!(find(path).0.as_deref(), Some("/configuration/index.md"));
+        }
+        assert_eq!(find("/no-markdown-copy/"), (None, vec!["Accept"]));
+
+        let spa = parse_redirects_file("/* /app.html 200");
+        let matched = match_redirect_rule_with_hooks(
+            "/x",
+            &spa,
+            &ctx,
+            MatchHooks {
+                vary: None,
+                rewrite_target_exists: Some(&|_| false),
+            },
+        );
+        assert_eq!(matched.unwrap().target_path, "/app.html");
+
+        let rules = parse_redirects_file(
+            "/ /index.json 200! Accept=application/json\n/ /de/ 302 Language=de\n/other /x 302 Cookie=a",
+        );
+        let mut vary = Vec::new();
+        let hooks = MatchHooks {
+            vary: Some(&mut vary),
+            rewrite_target_exists: None,
+        };
+        let ctx = context(&[], &[("accept", "text/html")], &[]);
+        assert!(match_redirect_rule_with_hooks("/", &rules, &ctx, hooks).is_none());
+        assert_eq!(vary, ["Accept", "Accept-Language"]);
     }
     #[test]
     fn first_rule_and_specific_before_general() {

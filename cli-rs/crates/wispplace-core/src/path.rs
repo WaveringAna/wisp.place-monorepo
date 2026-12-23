@@ -11,6 +11,20 @@ fn drive_prefix(segment: &str) -> bool {
 }
 
 pub fn normalize_site_path(path: &str, allow_trailing_slash: bool) -> Option<&str> {
+    validate_path(path, allow_trailing_slash, false)
+}
+
+/// Routing may preserve empty segments in links such as `at://did:plc:…`.
+/// Never use this to validate a storage key or a local filesystem path.
+pub fn normalize_request_path(path: &str) -> Option<&str> {
+    validate_path(path, true, true)
+}
+
+pub fn has_empty_path_segment(path: &str) -> bool {
+    !path.is_empty() && path.split('/').any(str::is_empty)
+}
+
+fn validate_path(path: &str, allow_trailing_slash: bool, allow_empty: bool) -> Option<&str> {
     if js_length(path) > 4096
         || path.starts_with('/')
         || path.contains('\\')
@@ -25,7 +39,6 @@ pub fn normalize_site_path(path: &str, allow_trailing_slash: bool) -> Option<&st
                         | (b'5', b'c')
                 )
         })
-        || path.split('/').any(drive_prefix)
     {
         return None;
     }
@@ -33,19 +46,24 @@ pub fn normalize_site_path(path: &str, allow_trailing_slash: bool) -> Option<&st
         return Some(path);
     }
     let canonical = if let Some(path) = path.strip_suffix('/') {
-        if !allow_trailing_slash || path.is_empty() || path.ends_with('/') {
+        if !allow_trailing_slash {
             return None;
         }
         path
     } else {
         path
     };
-    let segments: Vec<_> = canonical.split('/').collect();
-    (segments.len() <= 128
-        && segments.iter().all(|part| {
-            !part.is_empty() && *part != "." && *part != ".." && js_length(part) <= 255
-        }))
-    .then_some(canonical)
+    for (i, part) in canonical.split('/').enumerate() {
+        if i >= 128
+            || (!allow_empty && part.is_empty())
+            || matches!(part, "." | "..")
+            || drive_prefix(part)
+            || js_length(part) > 255
+        {
+            return None;
+        }
+    }
+    Some(canonical)
 }
 
 /// Legacy lossy sanitizer; do not use at trust boundaries.
@@ -125,6 +143,11 @@ pub fn normalize_rewrite_path(path: &str) -> Option<String> {
 
 /// Strict decodeURIComponent equivalent followed by request-path validation.
 pub fn decode_serve_request_path(path: &str) -> Option<String> {
+    normalize_serve_request_path(&decode_uri_component(path)?)
+}
+
+/// Like decodeURIComponent, reject malformed escapes and non-UTF-8 sequences.
+pub fn decode_uri_component(path: &str) -> Option<String> {
     let mut decoded = Vec::with_capacity(path.len());
     let mut bytes = path.bytes();
     while let Some(byte) = bytes.next() {
@@ -136,12 +159,34 @@ pub fn decode_serve_request_path(path: &str) -> Option<String> {
             byte
         });
     }
-    normalize_serve_request_path(std::str::from_utf8(&decoded).ok()?)
+    String::from_utf8(decoded).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routing_does_not_relax_storage_paths() {
+        for path in ["at://did:plc:abc/site", "a//b", "a//"] {
+            let normalized = normalize_request_path(path).unwrap();
+            assert_eq!(normalized, path.strip_suffix('/').unwrap_or(path));
+            assert!(has_empty_path_segment(normalized));
+            assert_eq!(normalize_site_path(path, true), None);
+        }
+        assert!(!has_empty_path_segment(""));
+        for bad in ["/", "//foo", "a//../b", "at://C:/", "at://%2f"] {
+            assert_eq!(normalize_request_path(bad), None);
+        }
+    }
+
+    #[test]
+    fn component_decoding_is_not_form_decoding() {
+        assert_eq!(decode_uri_component("+%2B%2F☃").as_deref(), Some("++/☃"));
+        for bad in ["%", "%1", "%0g", "%ff", "%c0%af"] {
+            assert_eq!(decode_uri_component(bad), None);
+        }
+    }
 
     #[test]
     fn canonical_paths_and_trailing_slashes() {

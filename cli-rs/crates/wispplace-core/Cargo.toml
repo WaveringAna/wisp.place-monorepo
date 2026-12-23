@@ -17,8 +17,6 @@ ignore.workspace = true
 url.workspace = true
 percent-encoding.workspace = true
 
-jacquard-lexicon.workspace = true
-
 [dev-dependencies]
 tempfile.workspace = true
 

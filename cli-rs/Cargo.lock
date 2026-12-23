@@ -5250,7 +5250,6 @@ dependencies = [
  "data-encoding",
  "ignore",
  "jacquard-common",
- "jacquard-lexicon",
  "percent-encoding",
  "serde",
  "serde_json",

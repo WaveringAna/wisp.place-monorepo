@@ -125,11 +125,11 @@ pub fn site_suffix(claim: &AddressClaim) -> Option<String> {
     ))
 }
 
-const MAX_LABEL_LENGTH: usize = 63;
+pub const MAX_LABEL_LENGTH: usize = 63;
 
 /// A DNS label, as the server's `LABEL_PATTERN` has it: lowercase letters and
 /// digits, single hyphens between them, at most 63 characters.
-fn is_dns_label(label: &str) -> bool {
+pub fn is_dns_label(label: &str) -> bool {
     label.len() <= MAX_LABEL_LENGTH
         && !label.is_empty()
         && !label.starts_with('-')
