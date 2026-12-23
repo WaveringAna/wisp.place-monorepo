@@ -23,8 +23,8 @@ Your site appears at `https://sites.wisp.place/{your-did}/{site-name}` or your c
 ## Architecture
 
 - **`/apps/main-app`** - Main backend (OAuth, site management, custom domains)
-- **`/apps/hosting-service`** - Microservice that serves cached sites from disk
-- **`/apps/firehose-service`** - Watches the firehose and caches sites to S3
+- **[`/services-rs`](./services-rs/README.md)** - Rust hosting and firehose services. They share site logic and compression with `wispctl`.
+- **`/apps/hosting-service` and `/apps/firehose-service`** - Bun implementations for compatibility tests and rollback. The existing release configuration still builds these images.
 - **`/apps/webhook-service`** - Delivers outbound webhooks
 - **`/cli-rs`** - Rust CLI (`wispctl`) for direct PDS uploads
 - **`/apps/main-app/public`** - Static frontend plus a Bun-bundled React editor
@@ -34,8 +34,8 @@ Your site appears at `https://sites.wisp.place/{your-did}/{site-name}` or your c
 
 1. Sites stored as `place.wisp.fs` records in your AT Protocol repo
 2. Files compressed (gzip) and base64-encoded as blobs
-3. Hosting service watches firehose, caches sites locally
-4. Sites served via custom domains or `*.wisp.place` subdomains
+3. The firehose service verifies repository events, fetches files from PDSes and updates object storage and PostgreSQL.
+4. The hosting service reads those projections and serves sites at custom domains, site addresses and shared paths.
 
 ## Development
 

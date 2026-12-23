@@ -70,12 +70,19 @@ for existing exporters, so restrict its write access separately if needed.
 ## hosting latency and 404s
 
 hosting exports `hosting_response_time_ms` (time to response headers, labels
-`tier` hot/warm/cold/none, `status_class` 2xx/3xx/404/4xx/5xx, `kind`
+`tier` hot/warm/cold/coalesced/none, `status_class` 2xx/3xx/404/4xx/5xx, `kind`
 html/asset/other) and `hosting_not_found_total{reason}`. every label is a closed
 set; hosts never become labels. the hosts behind each 404 reason are in the
 hosting log line `[NotFound] 404 summary`, once every 5 minutes per reason with its top
 5 hosts. `grafana/infra-monitoring/hosting-visibility.json` charts both; there
 are no alert rules for them yet.
+
+rust hosting reports one `cold` reader per shared small S3 result. the other
+readers report `coalesced`. they waited for the fetch but did not issue their
+own GET. on file responses, count `hot` + `warm` for local hits and add
+`coalesced` for requests that avoided a separate origin read. exclude `none`
+from both denominators. use S3 request metrics for actual backend traffic,
+including prefetches and failures. bun does not distinguish shared reads.
 
 ## revalidation quarantine
 
@@ -125,6 +132,7 @@ python's standard library, docker and existing redis-cli in stolas's redis conta
 | operations / revalidation | oldest pending <30 minutes; pending+consumer lag >=100 must persist 15 minutes; new DLQ entry marks unhealthy for 10 minutes, except `FETCH_FAILED` entries (a user's own PDS not serving their record) from fewer than 3 accounts in one probe interval |
 | operations / log-ingestion | any main/hosting/firehose log ingested within 30 minutes, using VictoriaLogs `/select/logsql/query` |
 | operations / metrics-scrape | no VictoriaMetrics scrape target failed every scrape of the last 5 minutes (`max_over_time(up{job!="strata"}[5m]) == 0` is empty; strata is on a desktop that is often off). added 2026-10-27 after baal and stolas caddy metrics were rejected for 4 days by `sample_limit` without anyone noticing |
+| operations / takedown-list (opt-in) | no hosting instance reports `hosting_takedown_list_age_seconds` >=5 minutes; see below |
 
 all failing predicates require 3 continuous minutes before pushing `success=false`.
 gatus alerts through the **existing discord contact** after 1 failed push and
@@ -156,6 +164,60 @@ which made every transient fetch failure page for half an hour. keep claim idle
 well under the 30-minute threshold. the probe never replays, claims,
 acknowledges or deletes work.
 standby nodes never publish false shared ingestion checks on probe errors.
+
+## takedown list age (opt-in)
+
+rust hosting keeps its last good takedown list when a reload fails, so an edge can
+serve on an old list without an outage. `hosting_takedown_list_age_seconds` is the
+monotonic time since a successful primary or eligible replica read. hosting samples
+it every 10 seconds, independently of database requests. failed reads never reset it. the check queries VictoriaMetrics for
+`last_over_time(hosting_takedown_list_age_seconds[2m]) >= 300`. any result fails it.
+
+the gauge travels the same OTLP path as the other hosting metrics, so the service
+needs `GRAFANA_PROMETHEUS_URL`. VictoriaMetrics runs without
+`-opentelemetry.usePrometheusNaming` and stores the name as sent. the only labels are
+the resource's `service.name`, `service.version` and `instance`
+(`hosting-service-<hostname>`).
+
+nothing changes for a setup that does not opt in. to enable it:
+
+1. confirm the edges report. every rust edge with takedowns on should be listed,
+   with a value that stays near 0:
+   `curl -sG http://valefar.mesh.wisp.place:8428/api/v1/query --data-urlencode 'query=last_over_time(hosting_takedown_list_age_seconds[2m])'`
+2. run `gatus-overlay.py config.json --with takedown-list` and add
+   `OPS_OPERATIONS_TAKEDOWN_LIST_TOKEN` to the gatus `secrets.env`.
+3. install the new `probe.py` on **one** host that has `metrics_url` (stolas) and add
+   the destination there. the destination is the switch:
+   `"takedown-list": {"url": "https://status.wisp.place/api/v1/endpoints/operations_takedown-list/external", "token": "REPLACE"}`
+4. recreate gatus, then start the probe within 4 minutes, when the endpoint would alert
+   on its missing heartbeat. look for `takedown-list: healthy; status accepted`. until
+   gatus has the endpoint the probe logs `status withheld` and exits 1.
+
+to try it in staging without gatus or a token, run the predicate alone against the
+VictoriaMetrics that staging exports to. it prints `True` while healthy:
+
+```sh
+cd deploy/observability && python3 -c 'import probe, sys; print(probe.takedown_list_ok(sys.argv[1]))' http://valefar.mesh.wisp.place:8428
+```
+
+then block a staging edge's primary database after its list has loaded. the predicate
+turns `False` about 5 minutes later and `True` again after the first good reload. with
+the probe installed, the 3-minute confirmation puts the page about 8 to 10 minutes after
+the last good load. the query covers every instance in that VictoriaMetrics, so a
+staging edge that exports to the shared one also pages the shared endpoint.
+
+what it does not see:
+
+- bun edges and `WISP_LABELER_DID=off` have no series, and no series is healthy. the
+  same is true of an edge that stopped exporting, so this is not a liveness check.
+- an edge that has never loaded a list has no age. it answers public sites and health
+  with 503 instead, which the health checks catch.
+- a stopped or replaced container's last value drops out after 2 minutes, before the
+  3-minute confirmation, so a rollout does not page.
+- a failed query fails the check, so a VictoriaMetrics outage pages here as well as in
+  `metrics-scrape`.
+
+to disable it, remove the gatus endpoint first, then the destination.
 
 ## install and recover
 

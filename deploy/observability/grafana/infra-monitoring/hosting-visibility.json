@@ -55,7 +55,7 @@
       "id": 1,
       "title": "p95 time to headers \u00b7 by edge and tier",
       "type": "timeseries",
-      "description": "95th percentile from request start to response headers in hosting, split by the tier that served the body (hot memory, warm disk, cold S3; none = generated responses such as 404 pages and redirects). Body transfer time is not included.",
+      "description": "95th percentile from request start to response headers in hosting, split by the tier that served the body (hot memory, warm disk, cold source, coalesced waiters on a shared cold read; none = no tier). Body transfer time is not included.",
       "datasource": {
         "type": "prometheus",
         "uid": "victoria-metrics"
@@ -112,7 +112,7 @@
       "id": 2,
       "title": "responses by tier \u00b7 req/s",
       "type": "timeseries",
-      "description": "Hosting responses per second by serving tier. A high cold share on one edge means its warm/hot tiers are not holding the working set.",
+      "description": "Hosting responses per second by serving tier. Hot and warm are local hits. Coalesced responses waited on a cold fetch without issuing a separate GET.",
       "datasource": {
         "type": "prometheus",
         "uid": "victoria-metrics"
