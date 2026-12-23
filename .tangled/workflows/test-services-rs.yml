@@ -1,0 +1,49 @@
+# Production images are built by Komodo. Keep this job within the hosted
+# runner's time budget by building the test profile without debug symbols.
+when:
+  - event: ["push", "manual"]
+    branch: main
+  - event: ["pull_request"]
+    branch: main
+
+engine: microvm
+image: nixos
+
+dependencies:
+  - git
+  - gcc
+  - cargo
+  - rustc
+  - clippy
+  - rustfmt
+  - cacert
+  - postgresql
+  - redis
+
+environment:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: "never"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+steps:
+  - name: check service formatting
+    command: |
+      export PATH="$HOME/.nix-profile/bin:$PATH"
+      echo "available CPUs: $(nproc)"
+      grep '^MemTotal:' /proc/meminfo
+      df -h .
+      cd services-rs
+      cargo fmt --check
+
+  - name: test services with postgres and redis
+    command: |
+      export PATH="$HOME/.nix-profile/bin:$PATH"
+      export SSL_CERT_FILE="$HOME/.nix-profile/etc/ssl/certs/ca-bundle.crt"
+      test -r "$SSL_CERT_FILE"
+      bash services-rs/ci-test.sh
+
+  - name: lint service targets
+    command: |
+      export PATH="$HOME/.nix-profile/bin:$PATH"
+      cd services-rs
+      cargo clippy --locked --workspace --all-targets -- -D warnings
