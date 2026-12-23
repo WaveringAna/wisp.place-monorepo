@@ -19,9 +19,11 @@ COPY cli-rs/crates/wispplace-lexicons cli-rs/crates/wispplace-lexicons
 COPY services-rs services-rs
 WORKDIR /build/services-rs
 ARG CARGO_BUILD_JOBS=2
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/build/services-rs/target \
+# Both platforms build at once and share these mounts, but not Cargo's own lock
+# file, which sits outside them. Without the lock they race to clone jacquard.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,target=/build/services-rs/target,sharing=locked \
     release=target/release && \
     if [ "$BUILDARCH" != "$TARGETARCH" ]; then \
         export CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu \
