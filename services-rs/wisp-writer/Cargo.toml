@@ -1,0 +1,33 @@
+[package]
+name = "wisp-writer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wisp-runtime.workspace = true
+wisp-at.workspace = true
+wisp-projection.workspace = true
+wisp-store.workspace = true
+wispplace-core.workspace = true
+wispplace-gzip.workspace = true
+
+anyhow.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+redis.workspace = true
+reqwest.workspace = true
+sqlx.workspace = true
+tempfile.workspace = true

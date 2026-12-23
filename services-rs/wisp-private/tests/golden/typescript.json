@@ -1,0 +1,212 @@
+{
+	"anonymous": {
+		"status": 200,
+		"headers": [
+			[
+				"cache-control",
+				"no-store, no-cache, must-revalidate, private"
+			],
+			[
+				"content-type",
+				"text/html; charset=utf-8"
+			],
+			[
+				"pragma",
+				"no-cache"
+			],
+			[
+				"referrer-policy",
+				"no-referrer"
+			],
+			[
+				"x-robots-tag",
+				"noindex, nofollow, noarchive, nosnippet"
+			]
+		],
+		"body": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"robots\" content=\"noindex, nofollow\">\n<title>sign in — wisp.place</title>\n<style>\n:root {\n  color-scheme: light;\n  --private-bg: oklch(0.978 0.011 17);\n  --private-surface: oklch(0.996 0.002 17);\n  --private-text: oklch(0.409 0.001 90);\n  --private-muted: oklch(0.453 0.001 90);\n  --private-subtle: oklch(0.485 0.001 90);\n  --private-border: oklch(0.716 0.078 5);\n  --private-input: oklch(0.928 0.029 18);\n  --private-accent: oklch(0.529 0.125 9);\n  --private-cta-bg: oklch(0.529 0.125 9);\n  --private-cta-text: oklch(0.996 0.002 17);\n  --private-control-height: 3rem;\n}\n\n@media (prefers-color-scheme: dark) {\n  :root {\n    color-scheme: dark;\n    --private-bg: oklch(0.23 0.015 285);\n    --private-surface: oklch(0.28 0.015 285);\n    --private-text: oklch(0.90 0.005 285);\n    --private-muted: oklch(0.72 0.01 285);\n    --private-subtle: oklch(0.55 0.01 285);\n    --private-border: oklch(0.38 0.02 285);\n    --private-input: oklch(0.20 0.015 285);\n    --private-accent: oklch(0.85 0.08 5);\n    --private-cta-bg: oklch(0.70 0.10 295);\n    --private-cta-text: oklch(0.23 0.015 285);\n  }\n}\n\n* { box-sizing: border-box; }\n\nhtml, body { min-height: 100%; }\n\nbody {\n  display: flex;\n  min-height: 100vh;\n  align-items: center;\n  justify-content: center;\n  margin: 0;\n  padding: 1.5rem;\n  background: var(--private-bg);\n  color: var(--private-text);\n  font: 400 0.9rem/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;\n}\n\n.private-page { width: min(100%, 32rem); }\n\n.private-shell {\n  border: 1px solid var(--private-border);\n  background: var(--private-surface);\n  padding: clamp(1.5rem, 5vw, 2.25rem);\n}\n\n.private-brand {\n  display: flex;\n  align-items: baseline;\n  justify-content: space-between;\n  gap: 1rem;\n  margin-bottom: 2.25rem;\n  padding-bottom: 0.85rem;\n  border-bottom: 1px solid color-mix(in oklch, var(--private-border) 55%, transparent);\n  color: var(--private-text);\n  font-size: 0.85rem;\n  font-weight: 700;\n  letter-spacing: -0.02em;\n}\n\n.private-brand strong {\n  color: var(--private-text);\n  font-size: 0.85rem;\n  font-weight: 700;\n  letter-spacing: -0.02em;\n}\n\n.private-kicker {\n  margin: 0 0 0.75rem;\n  color: var(--private-accent);\n  font-size: 0.7rem;\n  font-weight: 700;\n  letter-spacing: 0.1em;\n  text-transform: uppercase;\n}\n\nh1 {\n  margin: 0 0 0.75rem;\n  color: var(--private-text);\n  font-size: clamp(1.35rem, 4vw, 1.7rem);\n  line-height: 1.2;\n  letter-spacing: -0.04em;\n}\n\np { margin: 0; color: var(--private-muted); }\n\n.private-form { margin-top: 1.75rem; }\n\nlabel {\n  display: block;\n  margin-bottom: 0.5rem;\n  color: var(--private-text);\n  font-size: 0.8rem;\n  font-weight: 600;\n}\n\ninput[type=text] {\n  display: block;\n  width: 100%;\n  height: var(--private-control-height);\n  margin: 0;\n  padding: 0.75rem 0.85rem;\n  border: 1px solid var(--private-border);\n  border-radius: 0;\n  background: var(--private-input);\n  color: var(--private-text);\n  font: inherit;\n}\n\ninput[type=text]:focus {\n  outline: 2px solid var(--private-accent);\n  outline-offset: 2px;\n}\n\ninput[type=text]::placeholder { color: var(--private-subtle); }\n\n.private-action {\n  display: inline-flex;\n  width: 100%;\n  height: var(--private-control-height);\n  align-items: center;\n  justify-content: space-between;\n  margin-top: 1rem;\n  padding: 0.8rem 1rem;\n  border: 2px solid var(--private-border);\n  border-radius: 0;\n  background: var(--private-cta-bg);\n  color: var(--private-cta-text);\n  font: 600 0.8rem/1.2 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;\n  letter-spacing: 0.06em;\n  text-transform: uppercase;\n  cursor: pointer;\n  transition: transform 160ms ease-out, background-color 160ms ease-out, color 160ms ease-out, opacity 160ms ease-out;\n}\n\n@media (hover: hover) and (pointer: fine) {\n  .private-action:hover:not(:disabled) {\n    background: var(--private-bg);\n    color: var(--private-text);\n  }\n}\n\n.private-action:active:not(:disabled) { transform: scale(0.97); }\n\n.private-action:focus-visible { outline: 2px solid var(--private-accent); outline-offset: 3px; }\n\n.private-action:disabled { cursor: not-allowed; opacity: 0.5; }\n\n.private-action > span[aria-hidden=\"true\"] {\n  font-size: 1.2rem;\n  font-weight: 700;\n  line-height: 1;\n}\n\n.private-error {\n  min-height: 1.5rem;\n  margin-top: 0.75rem;\n  color: var(--private-accent);\n  font-size: 0.75rem;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .private-action { transition: opacity 160ms ease-out, background-color 160ms ease-out, color 160ms ease-out; }\n}\n</style></head>\n<body><main class=\"private-page private-shell\">\n<div class=\"private-brand\"><strong>wisp.place</strong></div>\n<p class=\"private-kicker\">access required</p>\n<h1>private site</h1>\n<p>this address needs a share link, or an account with access to it.</p>\n<form class=\"private-form\" method=\"GET\" action=\"https://wisp.place/private/open\">\n <input type=\"hidden\" name=\"siteId\" value=\"bright-brook-fox-1234\">\n <button class=\"private-action\" type=\"submit\">sign in with atproto <span aria-hidden=\"true\">→</span></button>\n</form>\n</main></body></html>"
+	},
+	"scoped": {
+		"status": 200,
+		"headers": [
+			[
+				"cache-control",
+				"no-store, no-cache, must-revalidate, private"
+			],
+			[
+				"content-type",
+				"text/html; charset=utf-8"
+			],
+			[
+				"pragma",
+				"no-cache"
+			],
+			[
+				"referrer-policy",
+				"strict-origin"
+			],
+			[
+				"x-robots-tag",
+				"noindex, nofollow, noarchive, nosnippet"
+			]
+		],
+		"body": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"robots\" content=\"noindex, nofollow\">\n<title>sign in required — wisp.place</title>\n<style>\n:root {\n  color-scheme: light;\n  --private-bg: oklch(0.978 0.011 17);\n  --private-surface: oklch(0.996 0.002 17);\n  --private-text: oklch(0.409 0.001 90);\n  --private-muted: oklch(0.453 0.001 90);\n  --private-subtle: oklch(0.485 0.001 90);\n  --private-border: oklch(0.716 0.078 5);\n  --private-input: oklch(0.928 0.029 18);\n  --private-accent: oklch(0.529 0.125 9);\n  --private-cta-bg: oklch(0.529 0.125 9);\n  --private-cta-text: oklch(0.996 0.002 17);\n  --private-control-height: 3rem;\n}\n\n@media (prefers-color-scheme: dark) {\n  :root {\n    color-scheme: dark;\n    --private-bg: oklch(0.23 0.015 285);\n    --private-surface: oklch(0.28 0.015 285);\n    --private-text: oklch(0.90 0.005 285);\n    --private-muted: oklch(0.72 0.01 285);\n    --private-subtle: oklch(0.55 0.01 285);\n    --private-border: oklch(0.38 0.02 285);\n    --private-input: oklch(0.20 0.015 285);\n    --private-accent: oklch(0.85 0.08 5);\n    --private-cta-bg: oklch(0.70 0.10 295);\n    --private-cta-text: oklch(0.23 0.015 285);\n  }\n}\n\n* { box-sizing: border-box; }\n\nhtml, body { min-height: 100%; }\n\nbody {\n  display: flex;\n  min-height: 100vh;\n  align-items: center;\n  justify-content: center;\n  margin: 0;\n  padding: 1.5rem;\n  background: var(--private-bg);\n  color: var(--private-text);\n  font: 400 0.9rem/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;\n}\n\n.private-page { width: min(100%, 32rem); }\n\n.private-shell {\n  border: 1px solid var(--private-border);\n  background: var(--private-surface);\n  padding: clamp(1.5rem, 5vw, 2.25rem);\n}\n\n.private-brand {\n  display: flex;\n  align-items: baseline;\n  justify-content: space-between;\n  gap: 1rem;\n  margin-bottom: 2.25rem;\n  padding-bottom: 0.85rem;\n  border-bottom: 1px solid color-mix(in oklch, var(--private-border) 55%, transparent);\n  color: var(--private-text);\n  font-size: 0.85rem;\n  font-weight: 700;\n  letter-spacing: -0.02em;\n}\n\n.private-brand strong {\n  color: var(--private-text);\n  font-size: 0.85rem;\n  font-weight: 700;\n  letter-spacing: -0.02em;\n}\n\n.private-kicker {\n  margin: 0 0 0.75rem;\n  color: var(--private-accent);\n  font-size: 0.7rem;\n  font-weight: 700;\n  letter-spacing: 0.1em;\n  text-transform: uppercase;\n}\n\nh1 {\n  margin: 0 0 0.75rem;\n  color: var(--private-text);\n  font-size: clamp(1.35rem, 4vw, 1.7rem);\n  line-height: 1.2;\n  letter-spacing: -0.04em;\n}\n\np { margin: 0; color: var(--private-muted); }\n\n.private-form { margin-top: 1.75rem; }\n\nlabel {\n  display: block;\n  margin-bottom: 0.5rem;\n  color: var(--private-text);\n  font-size: 0.8rem;\n  font-weight: 600;\n}\n\ninput[type=text] {\n  display: block;\n  width: 100%;\n  height: var(--private-control-height);\n  margin: 0;\n  padding: 0.75rem 0.85rem;\n  border: 1px solid var(--private-border);\n  border-radius: 0;\n  background: var(--private-input);\n  color: var(--private-text);\n  font: inherit;\n}\n\ninput[type=text]:focus {\n  outline: 2px solid var(--private-accent);\n  outline-offset: 2px;\n}\n\ninput[type=text]::placeholder { color: var(--private-subtle); }\n\n.private-action {\n  display: inline-flex;\n  width: 100%;\n  height: var(--private-control-height);\n  align-items: center;\n  justify-content: space-between;\n  margin-top: 1rem;\n  padding: 0.8rem 1rem;\n  border: 2px solid var(--private-border);\n  border-radius: 0;\n  background: var(--private-cta-bg);\n  color: var(--private-cta-text);\n  font: 600 0.8rem/1.2 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;\n  letter-spacing: 0.06em;\n  text-transform: uppercase;\n  cursor: pointer;\n  transition: transform 160ms ease-out, background-color 160ms ease-out, color 160ms ease-out, opacity 160ms ease-out;\n}\n\n@media (hover: hover) and (pointer: fine) {\n  .private-action:hover:not(:disabled) {\n    background: var(--private-bg);\n    color: var(--private-text);\n  }\n}\n\n.private-action:active:not(:disabled) { transform: scale(0.97); }\n\n.private-action:focus-visible { outline: 2px solid var(--private-accent); outline-offset: 3px; }\n\n.private-action:disabled { cursor: not-allowed; opacity: 0.5; }\n\n.private-action > span[aria-hidden=\"true\"] {\n  font-size: 1.2rem;\n  font-weight: 700;\n  line-height: 1;\n}\n\n.private-error {\n  min-height: 1.5rem;\n  margin-top: 0.75rem;\n  color: var(--private-accent);\n  font-size: 0.75rem;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .private-action { transition: opacity 160ms ease-out, background-color 160ms ease-out, color 160ms ease-out; }\n}\n</style></head>\n<body><main class=\"private-page private-shell\">\n<script>history.replaceState(null, '', location.pathname)</script>\n<div class=\"private-brand\"><strong>wisp.place</strong></div>\n<h1>this link is for a specific account</h1>\n<p>it was shared with <code>did:web:&quot;a&quot;&amp;&#39;b&#39;&lt;c&gt;</code>. sign in with that account to open it.</p>\n<form class=\"private-form\" method=\"POST\" action=\"https://wisp.place/private/redeem\">\n <input type=\"hidden\" name=\"siteId\" value=\"bright-brook-fox-1234\">\n <input type=\"hidden\" name=\"token\" value=\"tok&lt;&amp;&quot;&#39;&gt;é\">\n <button class=\"private-action\" type=\"submit\">sign in with atproto <span aria-hidden=\"true\">→</span></button>\n</form>\n</main></body></html>"
+	},
+	"locations": [
+		[
+			"/docs/?keep=1&k=a&g=x",
+			"/docs/?keep=1"
+		],
+		[
+			"/a%20b?g=x",
+			"/a%20b"
+		],
+		[
+			"/?a=1&a=2&g=x&b=%20+%2B~*!%27()%E9&c",
+			"/?a=1&a=2&b=++%2B%7E*%21%27%28%29%EF%BF%BD&c="
+		],
+		[
+			"/x?g=x&=&k",
+			"/x?="
+		],
+		[
+			"/p?&&g=x&d=%zz",
+			"/p?d=%25zz"
+		],
+		[
+			"/é?g=1&é=ü",
+			"/%C3%A9?%C3%A9=%C3%BC"
+		],
+		[
+			"/a/./b?g=x#frag",
+			"/a/b"
+		],
+		[
+			"/?g=1&k=2&g=3",
+			"/"
+		],
+		[
+			"/%7E%2f?g=1&q=a/b:c@d",
+			"/%7E%2f?q=a%2Fb%3Ac%40d"
+		]
+	],
+	"cookies": [
+		[
+			"__Host-wsps=abc",
+			"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+		],
+		[
+			"__Host-wsps=a%5Fb",
+			"648fa9b31bc7ff7eb914e7a7180f07e0df0f8467839b1af8902da1d0bead03a2"
+		],
+		[
+			" __Host-wsps =  x y ;b",
+			"887fcea6a80333c6c02ae7e79735f0edad8d811f0b61431495f796f4bf6a7c19"
+		],
+		[
+			"__Host-wsps=%zz",
+			"6fca9bb6789bd085f9ee729608a588b958c97bbc9521f314d9af39424a320e8e"
+		],
+		[
+			"__Host-wsps=%ff",
+			"e9d1debcc7c0897933906b62f1e03a05abee15852dfad8901c9cdd2a52e1bbf1"
+		],
+		[
+			"__Host-wsps=",
+			null
+		],
+		[
+			"__Host-wsps=a=b",
+			"42144f3939c3ffbbf0bf8b1f12affb5c23a4c5bd41e0ff672d54a5754f062058"
+		],
+		[
+			"__Host-wsps=\"q\"",
+			"90edba1c9d0bb14ec514a96ca800a95448adb82f1adced02b66c15b4091777d2"
+		],
+		[
+			"__Host-wsps=a; __Host-wsps=b",
+			null
+		],
+		[
+			"wsps=a",
+			null
+		],
+		[
+			"__Host-wsps",
+			null
+		],
+		[
+			"__Host-wsps;__Host-wsps=z",
+			"594e519ae499312b29433b7dd8a97ff068defcba9755b6d5d00e84c524d67b06"
+		],
+		[
+			"__host-wsps=a",
+			null
+		],
+		[
+			"__Host-wsps=a%00b",
+			"59b271ae1bbcb1d31d41929817f4b16fb439eb4f31520b5ad1d5ce98920a7138"
+		],
+		[
+			" __Host-wsps=n",
+			"1b16b1df538ba12dc3f97edbb85caa7050d46c148134290feba80f8236c83db9"
+		],
+		[
+			"__Host-wsps=é",
+			"4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c"
+		]
+	],
+	"mimeTypes": [
+		[
+			null,
+			null
+		],
+		[
+			"",
+			null
+		],
+		[
+			" ",
+			""
+		],
+		[
+			"   ",
+			""
+		],
+		[
+			"text/html",
+			"text/html"
+		],
+		[
+			" text/html ",
+			"text/html"
+		],
+		[
+			"text/html; charset=utf-8",
+			"text/html; charset=utf-8"
+		],
+		[
+			"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		],
+		[
+			"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			null
+		],
+		[
+			"                                                                                                                                                                                                                                                           text/html",
+			null
+		],
+		[
+			"text/plain\t",
+			null
+		],
+		[
+			"text/plain\r\nX-Injected: yes",
+			null
+		],
+		[
+			"text/é",
+			null
+		]
+	]
+}

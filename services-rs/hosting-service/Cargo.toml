@@ -1,0 +1,42 @@
+[package]
+name = "hosting-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hosting"
+path = "src/main.rs"
+
+[dependencies]
+wisp-at.workspace = true
+wisp-cache.workspace = true
+wisp-files.workspace = true
+wisp-observe.workspace = true
+wisp-private.workspace = true
+wisp-runtime.workspace = true
+wisp-store.workspace = true
+wispplace-core.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+http.workspace = true
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+metrics.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+# The version axum's own WebSocket support resolves to.
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+url.workspace = true
+
+[dev-dependencies]
+redis.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

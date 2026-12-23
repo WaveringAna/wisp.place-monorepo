@@ -1,0 +1,37 @@
+[package]
+name = "wisp-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wisp-runtime.workspace = true
+wispplace-core.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+metrics.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+url.workspace = true
+sha2.workspace = true
+data-encoding = "2"
+parking_lot = "0.12"
+lru = "0.18"
+# The official SDK, trimmed to ring TLS and tokio: the JS SDK's retry policy, error codes and
+# credential chain without the default aws-lc client.
+aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "http-1x"] }
+aws-config = { version = "1", default-features = false, features = ["rt-tokio", "credentials-process"] }
+aws-credential-types = "1"
+aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-ring"] }
+aws-smithy-types = "1"
+
+[dev-dependencies]
+axum.workspace = true
+http.workspace = true
+tempfile.workspace = true

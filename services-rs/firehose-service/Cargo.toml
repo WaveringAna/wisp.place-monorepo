@@ -1,0 +1,51 @@
+[package]
+name = "firehose-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "firehose"
+path = "src/bin/firehose.rs"
+
+[[bin]]
+name = "firehose-supervisor"
+path = "src/bin/supervisor.rs"
+
+[[bin]]
+name = "firehose-watchdog"
+path = "src/bin/watchdog.rs"
+
+[dependencies]
+wisp-runtime.workspace = true
+wisp-at.workspace = true
+wisp-store.workspace = true
+wisp-projection.workspace = true
+wisp-writer.workspace = true
+wisp-repair.workspace = true
+wisp-relay.workspace = true
+wisp-observe.workspace = true
+wispplace-core.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+metrics.workspace = true
+redis.workspace = true
+rustix = { version = "1", features = ["fs", "process", "stdio"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+reqwest.workspace = true
+serde_ipld_dagcbor = "0.7"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,0 +1,235 @@
+//! The websocket under a subscription.
+
+use std::{collections::VecDeque, sync::Mutex, time::Duration};
+
+use anyhow::{Context, Result};
+use bytes::Bytes;
+use futures_util::{SinkExt, StreamExt};
+use tokio::{
+    net::TcpStream,
+    sync::Notify,
+    time::{Instant, timeout, timeout_at},
+};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    tungstenite::{Message, protocol::WebSocketConfig},
+};
+
+use crate::{frame, progress, seek::Position};
+
+/// The protocol allows 5 MB; the rest is room for relays that do not care.
+const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+/// Queued bytes past which the reader lets the consumer run before reading on.
+const YIELD_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug)]
+pub struct SocketLimits {
+    /// Reconnect after this long without a message. `None` means silence is
+    /// normal, as from a quiet local PDS: liveness is then ping and pong, and
+    /// a pong never counts as a message.
+    pub max_silence: Option<Duration>,
+    pub ping_interval: Duration,
+    pub pong_timeout: Duration,
+    pub open_timeout: Duration,
+    pub max_queued_bytes: usize,
+}
+
+impl Default for SocketLimits {
+    fn default() -> Self {
+        Self {
+            max_silence: Some(Duration::from_secs(15)),
+            ping_interval: Duration::from_secs(5),
+            pong_timeout: Duration::from_secs(5),
+            open_timeout: Duration::from_secs(60),
+            max_queued_bytes: 16 * 1024 * 1024,
+        }
+    }
+}
+
+pub struct Socket(WebSocketStream<MaybeTlsStream<TcpStream>>);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum End {
+    /// The consumer fell too far behind. What is queued is still in order.
+    Overflow,
+    Closed(String),
+}
+
+impl Socket {
+    pub async fn open(service: &str, cursor: Option<u64>) -> Result<Self> {
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_MESSAGE_BYTES))
+            .max_frame_size(Some(MAX_MESSAGE_BYTES));
+        let url = subscribe_url(service, cursor);
+        let (stream, _) = connect_async_with_config(url, Some(config), false)
+            .await
+            .context("WebSocket error")?;
+        Ok(Self(stream))
+    }
+
+    /// Queue binary messages until the connection ends.
+    pub async fn receive(mut self, queue: &FrameQueue, limits: &SocketLimits) -> End {
+        let patience = limits.max_silence.unwrap_or(limits.ping_interval);
+        let mut deadline = Instant::now() + patience;
+        let mut pinged: Option<Bytes> = None;
+        loop {
+            let message = match timeout_at(deadline, self.0.next()).await {
+                Ok(Some(Ok(message))) => message,
+                Ok(Some(Err(error))) => return End::Closed(format!("Connection lost: {error}")),
+                Ok(None) => return End::Closed("Connection closed".into()),
+                Err(_) if limits.max_silence.is_some() => {
+                    return End::Closed(format!("No messages for {}s", patience.as_secs_f64()));
+                }
+                Err(_) if pinged.is_some() => return End::Closed("No pong".into()),
+                Err(_) => {
+                    let nonce = Bytes::from(rand::random::<[u8; 16]>().to_vec());
+                    let ping = self.0.send(Message::Ping(nonce.clone()));
+                    if !matches!(timeout(limits.pong_timeout, ping).await, Ok(Ok(()))) {
+                        return End::Closed("Ping failed".into());
+                    }
+                    pinged = Some(nonce);
+                    deadline = Instant::now() + limits.pong_timeout;
+                    continue;
+                }
+            };
+            match message {
+                Message::Binary(frame) => {
+                    if !queue.push(frame, limits.max_queued_bytes) {
+                        return End::Overflow;
+                    }
+                    if limits.max_silence.is_some() {
+                        deadline = Instant::now() + patience;
+                    }
+                    if queue.bytes() > YIELD_BYTES {
+                        tokio::task::yield_now().await;
+                    }
+                }
+                Message::Pong(nonce) if pinged.as_ref() == Some(&nonce) => {
+                    pinged = None;
+                    deadline = Instant::now() + limits.ping_interval;
+                }
+                Message::Close(_) => return End::Closed("Connection closed".into()),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Received frames the consumer has not taken yet.
+#[derive(Default)]
+pub struct FrameQueue {
+    state: Mutex<Queued>,
+    changed: Notify,
+}
+
+#[derive(Default)]
+struct Queued {
+    frames: VecDeque<Bytes>,
+    bytes: usize,
+    closed: bool,
+}
+
+impl FrameQueue {
+    /// False when the frame does not fit. One frame always fits an empty queue.
+    fn push(&self, frame: Bytes, max_bytes: usize) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !state.frames.is_empty() && state.bytes + frame.len() > max_bytes {
+            return false;
+        }
+        state.bytes += frame.len();
+        state.frames.push_back(frame);
+        self.changed.notify_one();
+        true
+    }
+
+    fn bytes(&self) -> usize {
+        self.state.lock().unwrap().bytes
+    }
+
+    pub fn close(&self) {
+        self.state.lock().unwrap().closed = true;
+        self.changed.notify_one();
+    }
+
+    /// The next frame, or `None` once the queue is closed and empty.
+    pub async fn pop(&self) -> Option<Bytes> {
+        loop {
+            {
+                let mut state = self.state.lock().unwrap();
+                if let Some(frame) = state.frames.pop_front() {
+                    state.bytes -= frame.len();
+                    return Some(frame);
+                }
+                if state.closed {
+                    return None;
+                }
+            }
+            self.changed.notified().await;
+        }
+    }
+}
+
+fn subscribe_url(service: &str, cursor: Option<u64>) -> String {
+    let base = service.strip_suffix('/').unwrap_or(service);
+    let query = cursor.map(|seq| format!("?cursor={seq}"));
+    format!(
+        "{base}/xrpc/com.atproto.sync.subscribeRepos{}",
+        query.unwrap_or_default()
+    )
+}
+
+/// The first event with a sequence and a time after `cursor`, or the live head
+/// without one. Frames such as `#info` are skipped.
+pub async fn probe(service: &str, cursor: Option<u64>, limit: Duration) -> Result<Position> {
+    let first = async {
+        let mut socket = Socket::open(service, cursor).await?;
+        while let Some(message) = socket.0.next().await {
+            let Message::Binary(bytes) = message? else {
+                continue;
+            };
+            let body = frame::decode(&bytes)?.body;
+            let seq = body.seq().filter(|seq| crate::cursor::is_valid_seq(*seq));
+            if let Some(seq) = seq
+                && let Some(time_ms) = body.time().and_then(progress::parse_time)
+            {
+                return Ok(Position { seq, time_ms });
+            }
+        }
+        anyhow::bail!("Relay probe closed before a sequenced event")
+    };
+    timeout(limit, first)
+        .await
+        .with_context(|| format!("Relay probe timed out after {}ms", limit.as_millis()))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_the_subscription_url() {
+        assert_eq!(
+            subscribe_url("wss://relay.example/", Some(42)),
+            "wss://relay.example/xrpc/com.atproto.sync.subscribeRepos?cursor=42"
+        );
+        assert_eq!(
+            subscribe_url("ws://localhost:3300", None),
+            "ws://localhost:3300/xrpc/com.atproto.sync.subscribeRepos"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_queue_is_bounded_by_bytes_but_takes_any_single_frame() {
+        let queue = FrameQueue::default();
+        assert!(queue.push(Bytes::from_static(&[0; 100]), 10));
+        assert!(!queue.push(Bytes::from_static(&[1]), 10));
+        assert_eq!(queue.pop().await.unwrap().len(), 100);
+        assert!(queue.push(Bytes::from_static(&[2; 6]), 10));
+        assert!(queue.push(Bytes::from_static(&[3; 4]), 10));
+        assert_eq!(queue.bytes(), 10);
+        queue.close();
+        assert_eq!(queue.pop().await.unwrap()[0], 2);
+        assert_eq!(queue.pop().await.unwrap()[0], 3);
+        assert_eq!(queue.pop().await, None);
+    }
+}

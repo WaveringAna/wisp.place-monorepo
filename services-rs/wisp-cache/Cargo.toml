@@ -1,0 +1,30 @@
+[package]
+name = "wisp-cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wisp-at.workspace = true
+wisp-runtime.workspace = true
+wisp-store.workspace = true
+wispplace-core.workspace = true
+anyhow.workspace = true
+futures-util.workspace = true
+lru = "0.18"
+metrics.workspace = true
+percent-encoding.workspace = true
+redis.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+bytes.workspace = true
+http.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

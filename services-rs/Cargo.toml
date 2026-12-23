@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = ["wisp-*", "hosting-service", "firehose-service"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+metrics = "0.24"
+wisp-observe = { path = "wisp-observe" }
+wispplace-core = { path = "../cli-rs/crates/wispplace-core" }
+wispplace-gzip = { path = "../cli-rs/crates/wispplace-gzip" }
+wisp-store = { path = "wisp-store" }
+wisp-at = { path = "wisp-at" }
+wisp-cache = { path = "wisp-cache" }
+wisp-files = { path = "wisp-files" }
+wisp-private = { path = "wisp-private" }
+wisp-projection = { path = "wisp-projection" }
+wisp-writer = { path = "wisp-writer" }
+wisp-repair = { path = "wisp-repair" }
+wisp-relay = { path = "wisp-relay" }
+wisp-runtime = { path = "wisp-runtime" }
+
+anyhow = "1"
+thiserror = "2"
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io", "rt"] }
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+chrono = { version = "0.4", features = ["serde"] }
+bytes = "1"
+http = "1"
+http-body-util = "0.1"
+futures-util = "0.3"
+url = "2"
+percent-encoding = "2"
+regex = "1"
+sha2 = "0.11"
+base64 = "0.22"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+moka = { version = "0.12", features = ["future", "sync"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "json", "chrono", "uuid", "derive"] }
+redis = { version = "0.32", features = ["tokio-rustls-comp", "connection-manager", "streams"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream", "json", "query"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tempfile = "3"
+
+jacquard-common = { git = "https://tangled.org/okami.mom/jacquard", branch = "main" }
+jacquard-api = { git = "https://tangled.org/okami.mom/jacquard", branch = "main", default-features = false, features = ["minimal", "std", "streaming"] }
+
+[profile.release]
+strip = true

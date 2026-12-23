@@ -1,0 +1,36 @@
+[package]
+name = "wisp-repair"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wisp-runtime.workspace = true
+wisp-at.workspace = true
+wisp-cache.workspace = true
+wisp-projection.workspace = true
+wisp-store.workspace = true
+wisp-writer.workspace = true
+wispplace-core.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+fastrand = "2"
+futures-util.workspace = true
+gethostname = "1"
+metrics.workspace = true
+percent-encoding.workspace = true
+redis.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+sqlx.workspace = true
+tempfile.workspace = true

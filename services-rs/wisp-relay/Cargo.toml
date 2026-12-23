@@ -1,0 +1,35 @@
+[package]
+name = "wisp-relay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wisp-at.workspace = true
+wispplace-core.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+# The versions Jacquard uses; Jacquard's client hides pings.
+cid = { version = "0.11", features = ["serde"] }
+serde_ipld_dagcbor = "0.7"
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
+futures-util.workspace = true
+jacquard-common.workspace = true
+jacquard-repo = { git = "https://tangled.org/okami.mom/jacquard", branch = "main" }
+rand = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+k256 = "0.13"
+reqwest.workspace = true
+serde_bytes = "0.11"
+wisp-runtime.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

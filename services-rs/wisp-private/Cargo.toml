@@ -1,0 +1,29 @@
+[package]
+name = "wisp-private"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wisp-runtime.workspace = true
+wisp-store.workspace = true
+wispplace-core.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+bytes.workspace = true
+data-encoding = "2"
+futures-util.workspace = true
+getrandom = "0.3"
+http.workspace = true
+moka.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+serde_json.workspace = true

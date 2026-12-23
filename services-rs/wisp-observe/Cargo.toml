@@ -1,0 +1,29 @@
+[package]
+name = "wisp-observe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flate2.workspace = true
+hashbrown = "0.16"
+metrics.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rustix = { version = "1", features = ["system"] }
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+axum.workspace = true
+opentelemetry-proto = { version = "0.31", default-features = false, features = ["gen-tonic-messages", "metrics"] }
+prost = "0.14"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

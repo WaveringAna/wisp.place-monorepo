@@ -201,15 +201,25 @@ def queue_ok(sample, state, now):
             and now - state.get("growthAt", -1e12) >= 600)
 
 
-def scrape_ok(url):
-    """No VictoriaMetrics scrape target has failed every scrape of the last 5 minutes."""
-    # max, not min: min_over_time is 0 after a single failed scrape, which pages on every blip.
-    # strata runs on a desktop that is often off, so its target being down is normal
-    query = 'max_over_time(up{job!="strata"}[5m]) == 0'
+def no_matches(url, query):
     body = json.loads(request(url + "/api/v1/query?" + urllib.parse.urlencode({"query": query})))
     if body.get("status") != "success":
         raise ValueError("query failed")
     return len(body["data"]["result"]) == 0
+
+
+def scrape_ok(url):
+    """No VictoriaMetrics scrape target has failed every scrape of the last 5 minutes."""
+    # max, not min: min_over_time is 0 after a single failed scrape, which pages on every blip.
+    # strata runs on a desktop that is often off, so its target being down is normal
+    return no_matches(url, 'max_over_time(up{job!="strata"}[5m]) == 0')
+
+
+def takedown_list_ok(url):
+    """No hosting instance that reports its takedown list's age has gone 5 minutes without a load."""
+    # Bun edges, edges with takedowns off and edges still waiting for a first load have no series,
+    # so an empty result is healthy. The short window drops a replaced container's last value.
+    return no_matches(url, "last_over_time(hosting_takedown_list_age_seconds[2m]) >= 300")
 
 
 def logs_ok(url):
@@ -246,6 +256,9 @@ def collect(config, state, now):
         check("logs", lambda: logs_ok(config["logs_url"]))
     if "metrics_url" in config:
         check("metrics", lambda: scrape_ok(config["metrics_url"]))
+    # Opt-in by destination. Without a metrics_url it fails rather than being skipped silently.
+    if "takedown-list" in config.get("destinations", {}):
+        check("takedown-list", lambda: takedown_list_ok(config["metrics_url"]))
     if "apps" in config:
         apps = config["apps"]
         network = config.get("network", "proxy_network")
