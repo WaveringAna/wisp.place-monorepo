@@ -173,6 +173,28 @@ class OperationsTests(unittest.TestCase):
         with patch.object(probe, "request", return_value='{"status":"error"}'), self.assertRaises(ValueError):
             probe.scrape_ok("http://metrics")
 
+    def test_a_reporting_edge_with_a_stale_takedown_list_fails_and_silence_does_not(self):
+        with patch.object(probe, "request", return_value='{"status":"success","data":{"result":[]}}') as request:
+            self.assertTrue(probe.takedown_list_ok("http://metrics"))
+            self.assertIn("last_over_time(hosting_takedown_list_age_seconds[2m]) >= 300",
+                          urllib.parse.unquote_plus(request.call_args.args[0]))
+        stale = '{"status":"success","data":{"result":[{"metric":{"instance":"edge"},"value":[1,"300"]}]}}'
+        with patch.object(probe, "request", return_value=stale):
+            self.assertFalse(probe.takedown_list_ok("http://metrics"))
+        with patch.object(probe, "request", return_value='{"status":"error"}'), self.assertRaises(ValueError):
+            probe.takedown_list_ok("http://metrics")
+
+    def test_the_takedown_list_check_is_opt_in_by_destination(self):
+        empty = '{"status":"success","data":{"result":[]}}'
+        with patch.object(probe, "request", return_value=empty) as request:
+            self.assertEqual(probe.collect({"metrics_url": "http://metrics"}, {}, 1), {"metrics": True})
+            request.assert_called_once()
+            opted_in = {"destinations": {"takedown-list": {"url": "x", "token": "y"}}}
+            self.assertEqual(probe.collect({"metrics_url": "http://metrics", **opted_in}, {}, 1),
+                             {"metrics": True, "takedown-list": True})
+            # opting in without a metrics_url is a mistake, not a reason to look healthy
+            self.assertEqual(probe.collect(opted_in, {}, 1), {"takedown-list": False})
+
     def test_status_destination_is_fixed_and_credentials_not_redirected(self):
         destination = {"url": "https://status.wisp.place/api/v1/endpoints/operations_test/external", "token": "secret"}
         with patch.object(probe, "request") as request:
@@ -219,6 +241,17 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(len(result["external-endpoints"]), 14)
         for endpoint in result["external-endpoints"][1:]:
             self.assertEqual([alert["type"] for alert in endpoint["alerts"]], ["discord", "custom"])
+        self.assertEqual(overlay.extend(result), result)
+
+    def test_overlay_adds_the_takedown_list_endpoint_only_on_request(self):
+        default = overlay.extend({})
+        self.assertNotIn("takedown-list", [entry["name"] for entry in default["external-endpoints"]])
+        result = overlay.extend(default, ["takedown-list"])
+        self.assertEqual(result["external-endpoints"][:-1], default["external-endpoints"])
+        added = result["external-endpoints"][-1]
+        self.assertEqual((added["group"], added["name"], added["token"]),
+                         ("operations", "takedown-list", "${OPS_OPERATIONS_TAKEDOWN_LIST_TOKEN}"))
+        # a later run without the flag keeps it
         self.assertEqual(overlay.extend(result), result)
 
     def test_overlay_adds_only_the_endpoints_an_installed_config_lacks(self):

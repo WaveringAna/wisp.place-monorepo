@@ -1,0 +1,55 @@
+services:
+  pg:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      retries: 30
+  objects:
+    image: cgr.dev/chainguard/minio:latest-dev
+    user: "0:0"
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: wisp-test
+      MINIO_ROOT_PASSWORD: only-local-test
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000"]
+      interval: 2s
+      retries: 30
+  buckets:
+    image: cgr.dev/chainguard/minio:latest-dev
+    depends_on:
+      objects:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mc alias set fixtures http://objects:9000 wisp-test only-local-test
+        mc mb --ignore-existing fixtures/parity-bun fixtures/parity-rust
+  redis:
+    image: redis:7-alpine
+    network_mode: service:objects
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+  parity:
+    build:
+      context: ../..
+      dockerfile: services-rs/Dockerfile
+      target: parity
+    init: true
+    # Local HTTP endpoints are permitted only on loopback, even in development.
+    network_mode: service:objects
+    depends_on:
+      pg:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      buckets:
+        condition: service_completed_successfully
+networks:
+  default:
+    internal: true
