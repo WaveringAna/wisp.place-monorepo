@@ -26,7 +26,7 @@ export const config = {
 		{ $type: 'place.wisp.settings#customHeader', name: 'X-Asset', value: 'yes', path: '/*.css', extra: 'kept' },
 	],
 }
-export async function fixture({ recovery = false } = {}) {
+export async function fixture({ recovery = false, holdSite } = {}) {
 	const key = await Secp256k1Keypair.create()
 	const storage = new MemoryBlockstore()
 	const blobs = new Map()
@@ -35,13 +35,18 @@ export async function fixture({ recovery = false } = {}) {
 	const cursors = []
 	const gets = []
 	const frames = []
+	let failedLookups = 0
 	let repo
 	const server = Bun.serve({
 		hostname: '127.0.0.1',
 		port: 0,
-		fetch(req, server) {
+		async fetch(req, server) {
 			const { pathname, searchParams: args } = new URL(req.url)
 			if (server.upgrade(req, { data: Number(args.get('cursor') || 0) })) return
+			if (holdSite && decodeURIComponent(pathname) === `/${did}` && failedLookups < 2) {
+				failedLookups++
+				return new Response(null, { status: 503 })
+			}
 			if (decodeURIComponent(pathname) === `/${did}`)
 				return Response.json({
 					id: did,
@@ -65,6 +70,7 @@ export async function fixture({ recovery = false } = {}) {
 				if (blobs.has(cid)) return new Response(blobs.get(cid))
 			}
 			if (pathname.endsWith('.getRecord')) {
+				if (holdSite && args.get('collection') === fs && args.get('rkey') === site) await holdSite()
 				const row = records.get(`${args.get('collection')}/${args.get('rkey')}`)
 				if (row) return Response.json(row)
 			}
@@ -154,6 +160,7 @@ export async function fixture({ recovery = false } = {}) {
 	return {
 		url: server.url.origin,
 		connected: () => peers.size > 0,
+		failedLookups: () => failedLookups,
 		cursors,
 		stop: () => server.stop(true),
 		gets,

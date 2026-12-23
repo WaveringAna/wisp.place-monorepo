@@ -35,3 +35,4 @@ console.log(`All four service combinations agree on ${Object.keys(reference).len
 await run('bun', 'rust', 'handover')
 await run('rust', 'bun', 'handover')
 await run('rust', 'rust', 'recovery')
+await run('rust', 'rust', 'fenced')

@@ -19,7 +19,21 @@ await admin.unsafe(`create database ${name}`)
 const database = `postgres://postgres@pg/${name}`
 const db = new Bun.SQL(database)
 const recovery = process.argv[4] === 'recovery'
-const relay = await fixture({ recovery })
+const fenced = process.argv[4] === 'fenced'
+let waiting = false
+let release
+const held = new Promise((resolve) => {
+	release = resolve
+})
+const relay = await fixture({
+	recovery,
+	holdSite: fenced
+		? () => {
+				waiting = true
+				return held
+			}
+		: undefined,
+})
 const local = 'http://127.0.0.1'
 const env = {
 	PATH: process.env.PATH,
@@ -232,6 +246,42 @@ async function recover() {
 	}
 	console.log('Recovered both hints, processed next commit, served cold range and whole 404s')
 }
+// Two failed key lookups leave no revision to compare with the existing fence. The
+// dead letter is deliberately absent. The next site must not wait for this one's PDS.
+async function recoverFenced() {
+	const redis = new Bun.RedisClient(env.REDIS_URL)
+	const fence = `wisp:revalidate:quarantine:${encodeURIComponent(did)}/${site}`
+	const due = `${env.WISP_REVALIDATE_STREAM}:fenced-reread:v1`
+	const version = '3qnewrevision'
+	try {
+		await redis.set(fence, version)
+		start('firehose')
+		await until('relay connection', relay.connected)
+		const [first] = await relay.deploy()
+		await until('fenced reread', () => waiting)
+		assert.equal(relay.failedLookups(), 2)
+		assert.equal(await redis.send('ZCARD', [due]), 1)
+		const [other] = await relay.shared()
+		await until(
+			'independent publication',
+			async () =>
+				(await db`select record_cid from site_cache where did=${did} and rkey='doc.v2'`)[0]?.record_cid === other,
+		)
+		assert.equal((await db`select 1 from site_cache where did=${did} and rkey=${site}`).length, 0)
+		assert.equal(await redis.get(fence), version)
+		release()
+		await projected(first)
+		await until('verified reread release', async () => (await redis.get(fence)) === null)
+		assert.equal(await redis.send('ZCARD', [due]), 0)
+		assert.equal(await redis.send('HLEN', [`${due}:state`]), 0)
+		assert.deepEqual(relay.cursors, [0])
+		console.log('Published another site during a fenced reread, then verified and released the original')
+	} finally {
+		release()
+		await redis.del(fence)
+		redis.close()
+	}
+}
 async function exercise() {
 	const fire = start('firehose')
 	await until('relay connection', relay.connected)
@@ -368,7 +418,8 @@ let results
 try {
 	await runDatabaseMigrations(db)
 	for (const statement of LABELER_SCHEMA_STATEMENTS) await db.unsafe(statement)
-	if (recovery) await recover()
+	if (fenced) await recoverFenced()
+	else if (recovery) await recover()
 	else if (process.argv[4] === 'handover') await handover()
 	else {
 		await exercise()
