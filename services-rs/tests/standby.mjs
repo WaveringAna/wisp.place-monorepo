@@ -27,7 +27,14 @@ const metrics = Bun.serve({
 		return new Response(null, { status: 204 })
 	},
 })
+let online = false
 const primary = createServer((socket) => {
+	if (!online) {
+		// A local HAProxy accepts the SSLRequest before it knows the primary is down.
+		socket.on('error', () => socket.destroy())
+		socket.once('data', () => setTimeout(() => socket.end(), 3000))
+		return
+	}
 	const server = connect(5432, 'pg')
 	socket.on('error', () => server.destroy())
 	server.on('error', () => socket.destroy())
@@ -74,9 +81,11 @@ try {
 		DATABASE_URL: `postgres://postgres@${local}:${port + 1}/${name}`,
 		DATABASE_READ_URL: `postgres://postgres@standby/${name}`,
 	}
+	primary.listen(port + 1, local)
+	await once(primary, 'listening')
 	host = Bun.spawn([binary], { env: options, stdout: 'inherit', stderr: 'inherit' })
-	// One full primary connect timeout plus a standby lookup. Paused replay is not proof,
-	// even if new WAL keeps arriving and the standby has the site's rows.
+	// Allow several attempts. A paused standby cannot authorize startup even when
+	// the proxy drops every connection to the primary.
 	await Bun.sleep(13000)
 	assert.equal(await status('/health'), 503)
 	const denied = await get('/')
@@ -108,8 +117,7 @@ try {
 
 	await replica`select pg_wal_replay_pause()`
 	await db`insert into labeler_labels(src,uri,val,cts,sig) values(${labeler},${subject},'!takedown','2026-01-03T00:00:00.000Z','test')`
-	primary.listen(port + 1, local)
-	await once(primary, 'listening')
+	online = true
 	await until('primary took over', async () => (await status('/', 1)) === 451, 30000)
 	await until('age reset', () => ages.at(-1) < 15)
 } finally {

@@ -127,20 +127,23 @@ impl Takedowns {
 
     async fn refresh_or_fall_back(&self, db: &PgPool, replica: Option<&PgPool>, labeler: &str) {
         let loaded = timeout(LOAD_TIMEOUT, active_takedowns(db, labeler)).await;
-        // A query that timed out had reached the primary, so it is no reason to fall back.
-        let unreachable = matches!(&loaded, Ok(Err(error)) if is_unreachable(error));
-        let loaded = loaded.unwrap_or(Err(sqlx::Error::PoolTimedOut));
-        let replica = replica.filter(|_| unreachable && !self.has_primary_list());
-        let Some(replica) = replica else {
-            return self.apply(loaded);
+        // A deadline alone does not prove a lost connection. Only a classified outage
+        // before the first primary load can authorize a read from the standby.
+        let (replica, primary_error) = match (replica, loaded) {
+            (Some(replica), Ok(Err(error)))
+                if !self.has_primary_list() && is_unreachable(&error) =>
+            {
+                (replica, error)
+            }
+            (_, result) => return self.apply(result.unwrap_or(Err(sqlx::Error::PoolTimedOut))),
         };
         let stood_in = match timeout(LOAD_TIMEOUT, load_from_replica(replica, labeler)).await {
-            Ok(Ok(Some(active))) => self.stand_in(active),
+            Ok(Ok(Some(active))) => self.stand_in(active, &primary_error),
             Ok(Err(error)) => return self.apply(Err(error)),
             _ => false,
         };
         if !stood_in {
-            self.apply(loaded);
+            self.apply(Err(primary_error));
         }
     }
 
@@ -181,7 +184,7 @@ impl Takedowns {
     }
 
     /// Once the primary answers, only it can refresh the list.
-    fn stand_in(&self, active: Active) -> bool {
+    fn stand_in(&self, active: Active, primary_error: &sqlx::Error) -> bool {
         let Some(position) = active.replay else {
             return false;
         };
@@ -198,6 +201,8 @@ impl Takedowns {
             tracing::warn!(
                 target: "moderation",
                 count = active.count,
+                errorKind = error_kind(primary_error),
+                code = error_code(primary_error),
                 "Primary database unreachable; using a caught-up replica's takedown list"
             );
         }
@@ -224,11 +229,12 @@ impl Takedowns {
                     } else {
                         "Takedown list failed to load; public sites are unavailable until it does"
                     };
-                    // Database errors can carry connection details, so log only the code.
+                    // Driver messages can include credentials or server-supplied text.
                     tracing::warn!(
                         target: "moderation",
                         count,
                         ageSeconds = self.age().map(|age| age.as_secs()),
+                        errorKind = error_kind(&error),
                         code = error_code(&error),
                         "{message}"
                     );
@@ -251,11 +257,32 @@ async fn load_from_replica(db: &PgPool, labeler: &str) -> Result<Option<Active>,
     }))
 }
 
+// sqlx-postgres 0.8.6 reads the SSLRequest reply into a zeroed byte and ignores the
+// read count. EOF before the proxy connects upstream looks like a zero reply, not
+// UnexpectedEof. err_protocol! appends a source location to the message.
+fn empty_ssl_reply(message: &str) -> bool {
+    message.split(" (").next() == Some("unexpected response from SSLRequest: 0x00")
+}
+
+fn error_kind(error: &sqlx::Error) -> &'static str {
+    match error {
+        sqlx::Error::Protocol(message) if empty_ssl_reply(message) => "empty-ssl-reply",
+        sqlx::Error::Protocol(_) => "protocol",
+        sqlx::Error::Database(_) => "database",
+        sqlx::Error::Io(_) => "io",
+        sqlx::Error::Tls(_) => "tls",
+        sqlx::Error::PoolTimedOut => "pool-timeout",
+        sqlx::Error::PoolClosed => "pool-closed",
+        _ => "other",
+    }
+}
+
 /// Whether the primary could not be asked. An answer that it cannot serve the list, such as a missing
 /// table or a refused login, is not an outage.
 fn is_unreachable(error: &sqlx::Error) -> bool {
     match error {
         sqlx::Error::PoolTimedOut => true,
+        sqlx::Error::Protocol(message) => empty_ssl_reply(message),
         // The excluded kinds are how bad certificates and bad settings surface.
         sqlx::Error::Io(error) => !matches!(
             error.kind(),
@@ -362,8 +389,30 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_proxy_closing_during_ssl_negotiation_is_unreachable() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let proxy = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 8];
+            socket.read_exact(&mut request).await.unwrap();
+            assert_eq!(request, [0, 0, 0, 8, 4, 210, 22, 47]);
+        };
+        let url = format!("postgres://test@{address}/test?sslmode=prefer");
+        let ((), result) = tokio::join!(proxy, PgPool::connect(&url));
+        let error = result.unwrap_err();
+        assert!(is_unreachable(&error), "{error:?}");
+        assert!(matches!(error_kind(&error), "empty-ssl-reply" | "io"));
+    }
+
     #[test]
     fn only_an_outage_is_unreachable() {
+        let bad = sqlx::Error::Protocol("unexpected response from SSLRequest: 0x45".into());
+        assert!(!is_unreachable(&bad));
+        assert_eq!(error_kind(&bad), "protocol");
+        assert!(!is_unreachable(&sqlx::Error::Tls("bad certificate".into())));
         assert!(is_unreachable(&sqlx::Error::PoolTimedOut));
         for (kind, unreachable) in [
             (ErrorKind::ConnectionRefused, true),
@@ -383,27 +432,27 @@ mod tests {
     async fn a_replica_list_survives_an_outage_but_ages_until_a_valid_refresh() {
         let takedowns = Takedowns::default();
         assert_eq!(takedowns.age(), None);
-        assert!(takedowns.stand_in(from_replica("did:plc:bob", 100)));
+        assert!(takedowns.stand_in(from_replica("did:plc:bob", 100), &sqlx::Error::PoolTimedOut));
         let outage = Duration::from_secs(3600);
         tokio::time::advance(outage).await;
         takedowns.apply(Err(sqlx::Error::PoolTimedOut));
-        assert!(!takedowns.stand_in(from_replica("did:plc:old", 99)));
+        assert!(!takedowns.stand_in(from_replica("did:plc:old", 99), &sqlx::Error::PoolTimedOut));
         assert_eq!(takedowns.age(), Some(outage));
         assert!(takedowns.loaded().now_or_never().is_some());
         assert_eq!(takedowns.contains("did:plc:bob", "home"), Some(true));
         assert_eq!(takedowns.contains("did:plc:alice", "home"), Some(false));
 
         // A quiet but caught-up standby can confirm the same list again.
-        assert!(takedowns.stand_in(from_replica("did:plc:bob", 100)));
+        assert!(takedowns.stand_in(from_replica("did:plc:bob", 100), &sqlx::Error::PoolTimedOut));
         assert_eq!(takedowns.age(), Some(Duration::ZERO));
     }
 
     #[tokio::test(start_paused = true)]
     async fn the_primary_list_replaces_a_replica_list_for_good() {
         let takedowns = Takedowns::default();
-        assert!(takedowns.stand_in(from_replica("did:plc:bob", 100)));
+        assert!(takedowns.stand_in(from_replica("did:plc:bob", 100), &sqlx::Error::PoolTimedOut));
         takedowns.apply(Ok(vec!["did:plc:alice".into()]));
-        assert!(!takedowns.stand_in(from_replica("did:plc:bob", 200)));
+        assert!(!takedowns.stand_in(from_replica("did:plc:bob", 200), &sqlx::Error::PoolTimedOut));
         takedowns.apply(Err(sqlx::Error::PoolTimedOut));
         tokio::time::advance(Duration::from_secs(3600)).await;
         assert_eq!(takedowns.contains("did:plc:bob", "home"), Some(false));
