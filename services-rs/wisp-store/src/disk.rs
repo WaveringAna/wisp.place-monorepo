@@ -30,7 +30,7 @@ const STRIPES: usize = 64;
 /// Eviction candidates found per scan of the index.
 const VICTIM_BATCH: usize = 4096;
 const INDEX_WORKERS: usize = 8;
-/// A removed parent directory is recreated this many times before a write gives up.
+/// Total attempts to create the parent and install the metadata.
 const WRITE_ATTEMPTS: usize = 5;
 
 #[derive(Clone, Copy)]
@@ -182,6 +182,19 @@ fn absent_ok<T>(result: io::Result<T>) -> io::Result<Option<T>> {
         Err(error) if is_absent(&error) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+// A neighbour can prune an empty parent between mkdir and the directory
+// check in create_dir_all (AlreadyExists), or before rename (NotFound).
+fn retry_parent_race(mut install: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for _ in 1..WRITE_ATTEMPTS {
+        match install() {
+            Err(error)
+                if matches!(error.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound) => {}
+            result => return result,
+        }
+    }
+    install()
 }
 
 fn meta_path(path: &Path) -> PathBuf {
@@ -440,18 +453,12 @@ impl Disk {
         file.write_all(&info.to_file())?;
         drop(file);
         let parent = path.parent().expect("a key path is below the root");
-        // Deleting a neighbour may prune the parent just after it is created. Once the metadata is
-        // in place the directory is not empty, so the body's rename cannot meet that race.
-        let mut attempt = 1;
-        loop {
+        let destination = meta_path(path);
+        retry_parent_race(|| {
             fs::create_dir_all(parent)?;
-            match fs::rename(&meta.path, meta_path(path)) {
-                Err(error) if error.kind() == ErrorKind::NotFound && attempt < WRITE_ATTEMPTS => {
-                    attempt += 1
-                }
-                renamed => break renamed?,
-            }
-        }
+            fs::rename(&meta.path, &destination)
+        })?;
+        // The metadata now keeps the parent nonempty until the body is in place.
         fs::rename(&staged.path, path)
     }
 
@@ -977,6 +984,31 @@ mod tests {
         assert!(!disk.update_metadata("a", |_| None).unwrap());
         assert!(!disk.update_metadata("gone", bump).unwrap());
         assert_eq!(files(&disk.root).len(), 2);
+    }
+
+    #[test]
+    fn parent_creation_and_metadata_rename_share_a_retry_limit() {
+        let mut failures = [ErrorKind::AlreadyExists, ErrorKind::NotFound].into_iter();
+        retry_parent_race(|| match failures.next() {
+            Some(kind) => Err(kind.into()),
+            None => Ok(()),
+        })
+        .unwrap();
+
+        for (kind, expected) in [
+            (ErrorKind::AlreadyExists, WRITE_ATTEMPTS),
+            (ErrorKind::NotFound, WRITE_ATTEMPTS),
+            (ErrorKind::PermissionDenied, 1),
+        ] {
+            let mut attempts = 0;
+            let error = retry_parent_race(|| {
+                attempts += 1;
+                Err(kind.into())
+            })
+            .unwrap_err();
+            assert_eq!(error.kind(), kind);
+            assert_eq!(attempts, expected);
+        }
     }
 
     #[test]
