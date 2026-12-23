@@ -1,8 +1,9 @@
 //! One relay's event stream: connect, read, verify, deliver, reconnect.
 //!
-//! Frames are handled strictly one after another. One that cannot be handled
-//! stops the stream and is replayed from the safe cursor, so no later sequence
-//! ever passes it.
+//! Frames are handled strictly one after another. One that cannot be read stops
+//! the stream and is replayed from the safe cursor, so no later sequence ever
+//! passes it. One that cannot be verified is delivered as such instead, so that
+//! a single account cannot hold up the rest.
 
 use std::{future::Future, time::Duration};
 
@@ -74,6 +75,8 @@ pub struct IngestLimits {
     pub max_reconnect_units: u32,
     /// Wait before replaying a frame that could not be handled.
     pub replay_delay: Duration,
+    /// Wait before the only retry of a failed key lookup. Later frames wait too.
+    pub key_retry_delay: Duration,
 }
 
 impl Default for IngestLimits {
@@ -83,6 +86,7 @@ impl Default for IngestLimits {
             reconnect_unit: Duration::from_secs(1),
             max_reconnect_units: 64,
             replay_delay: Duration::from_secs(2),
+            key_retry_delay: Duration::from_millis(500),
         }
     }
 }
@@ -131,7 +135,7 @@ async fn subscribe(
                 };
                 let consume = async {
                     while let Some(bytes) = queue.pop().await {
-                        let seq = handle_frame(&bytes, keys, sink).await?;
+                        let seq = handle_frame(&bytes, keys, sink, limits).await?;
                         last_delivered = seq.or(last_delivered);
                     }
                     anyhow::Ok(())
@@ -174,6 +178,7 @@ async fn handle_frame(
     bytes: &[u8],
     keys: &dyn KeyResolver,
     sink: &impl Sink,
+    limits: &IngestLimits,
 ) -> Result<Option<u64>> {
     let Frame { kind, body } = frame::decode(bytes)?;
     let Some(seq) = body.seq().filter(|seq| is_valid_seq(*seq)) else {
@@ -184,7 +189,7 @@ async fn handle_frame(
     };
     let commits = match kind {
         Kind::Notice => Some(vec![]),
-        Kind::Commit => commits(&body, seq, keys).await?,
+        Kind::Commit => commits(&body, seq, keys, limits.key_retry_delay).await?,
         Kind::Other => None,
     };
     if let Some(commits) = commits {
@@ -211,8 +216,15 @@ struct Change<'a> {
 /// A commit that does not verify, even with a freshly resolved key, would fail
 /// the same way on every replay and hold up everybody, so its operations are
 /// passed on as unverified: the consumer re-reads those records from the PDS.
-/// A definitive absence takes the same path. A failed lookup still needs replay.
-async fn commits(body: &Body<'_>, seq: u64, keys: &dyn KeyResolver) -> Result<Option<Vec<Commit>>> {
+/// So are those of a commit whose key is definitively absent, or could not be
+/// looked up: the refresh doubles as the one retry, so no commit costs more than
+/// two lookups, however long an identity server is down.
+async fn commits(
+    body: &Body<'_>,
+    seq: u64,
+    keys: &dyn KeyResolver,
+    retry_delay: Duration,
+) -> Result<Option<Vec<Commit>>> {
     let changes = wisp_changes(body)?;
     if changes.is_empty() {
         return Ok(None);
@@ -223,7 +235,13 @@ async fn commits(body: &Body<'_>, seq: u64, keys: &dyn KeyResolver) -> Result<Op
         let key = match keys.resolve(did, refresh).await {
             Ok(key) => key,
             Err(error) if error.is::<wisp_at::NoSigningKey>() => break,
-            Err(error) => return Err(error),
+            Err(_) => {
+                tracing::warn!(did, seq, refresh, "[Firehose] Signing key lookup failed");
+                if !refresh {
+                    sleep(retry_delay).await;
+                }
+                continue;
+            }
         };
         verified = verified_records(body, did, &key, &changes).await.ok();
         if verified.is_some() {

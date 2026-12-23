@@ -87,8 +87,8 @@ pub struct Commit {
     pub record: Option<Value>,
     pub seq: u64,
     pub time: Option<String>,
-    /// The commit's proof did not verify, so only the path and action are
-    /// known: read the record from its PDS instead of applying this.
+    /// A missing key, failed lookup or failed proof leaves only a hint. Read the
+    /// authoritative record from the PDS instead of applying this operation.
     pub unverified: bool,
 }
 

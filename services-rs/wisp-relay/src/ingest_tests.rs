@@ -25,6 +25,7 @@ struct Keys {
     /// Lookups to fail before answering.
     failures: AtomicUsize,
     absent_on: Option<bool>,
+    unavailable_on: Option<bool>,
     hang: AtomicBool,
 }
 
@@ -46,7 +47,8 @@ impl KeyResolver for Arc<Keys> {
             let failing = self
                 .failures
                 .try_update(SeqCst, SeqCst, |left| left.checked_sub(1));
-            anyhow::ensure!(failing.is_err(), "DID unavailable");
+            let failing = failing.is_ok() || self.unavailable_on == Some(refresh);
+            anyhow::ensure!(!failing, "DID unavailable");
             Ok(fixture::key())
         })
     }
@@ -137,6 +139,7 @@ fn quick() -> IngestLimits {
     IngestLimits {
         reconnect_unit: Duration::from_millis(10),
         replay_delay: Duration::from_millis(50),
+        key_retry_delay: Duration::from_millis(50),
         ..IngestLimits::default()
     }
 }
@@ -202,7 +205,12 @@ async fn a_missing_signer_yields_only_revalidation_hints_and_allows_the_next_fra
             ..Keys::default()
         });
         let sink = Arc::new(Recorder::new(Some(9)));
-        let ingest = follow(&relay, &keys, &sink, quick());
+        // A definitive answer is not worth waiting to ask again.
+        let limits = IngestLimits {
+            key_retry_delay: Duration::from_secs(3_600),
+            ..quick()
+        };
+        let ingest = follow(&relay, &keys, &sink, limits);
         until("the next frame", || sink.cursor() == Some(12)).await;
         ingest.abort();
         assert_eq!(sink.seqs(), [10, 11, 11, 12]);
@@ -219,18 +227,50 @@ async fn a_missing_signer_yields_only_revalidation_hints_and_allows_the_next_fra
 }
 
 #[tokio::test]
-async fn a_failed_key_lookup_blocks_later_frames_and_replays() {
+async fn a_failed_key_lookup_is_retried_in_place() {
     let relay = three_frames(fixture::commit(11)).await;
     let (keys, sink) = (Arc::<Keys>::default(), Arc::new(Recorder::new(Some(9))));
     keys.failures.store(1, SeqCst);
     let ingest = follow(&relay, &keys, &sink, quick());
-    until("the failure", || sink.error_count() == 1).await;
-    assert_eq!(sink.seqs(), [10]);
-    assert!(sink.errors.lock().unwrap()[0].contains("DID unavailable"));
-    until("the replay", || sink.seqs().last() == Some(&12)).await;
+    until("the last frame", || sink.seqs().last() == Some(&12)).await;
     ingest.abort();
     assert_eq!(sink.seqs(), [10, 11, 11, 12]);
-    assert_eq!(relay.cursors(), [Some(9), Some(10)]);
+    let commits = sink.commits();
+    assert!(commits.iter().all(|c| !c.unverified && c.record.is_some()));
+    assert_eq!(*keys.refreshes.lock().unwrap(), [false, true]);
+    assert_eq!(sink.error_count(), 0);
+    assert_eq!(relay.cursors(), [Some(9)]);
+}
+
+#[tokio::test]
+async fn an_unavailable_key_yields_only_revalidation_hints_and_no_replay() {
+    // Without a cursor there is nothing to replay from, which must not matter.
+    for cursor in [Some(9), None] {
+        for stale_key in [false, true] {
+            let mut commit = fixture::Commit::genuine(11);
+            let mut keys = Keys::default();
+            if stale_key {
+                // The remembered key does not verify it and the refresh fails.
+                commit.blocks.clear();
+                keys.unavailable_on = Some(true);
+            } else {
+                keys.failures = AtomicUsize::new(usize::MAX);
+            }
+            let relay = three_frames(commit.frame()).await;
+            let (keys, sink) = (Arc::new(keys), Arc::new(Recorder::new(cursor)));
+            let ingest = follow(&relay, &keys, &sink, quick());
+            until("the next frame", || sink.cursor() == Some(12)).await;
+            ingest.abort();
+            assert_eq!(sink.seqs(), [10, 11, 11, 12]);
+            assert_eq!(*keys.refreshes.lock().unwrap(), [false, true]);
+            assert_eq!(sink.error_count(), 0);
+            assert_eq!(relay.cursors(), [cursor]);
+            for hint in sink.commits() {
+                assert!(hint.unverified && hint.rev.is_empty());
+                assert!(hint.record.is_none() && hint.cid.is_none());
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -385,11 +425,10 @@ async fn an_invalid_path_never_targets_an_existing_site() {
 
 #[tokio::test]
 async fn without_a_safe_cursor_a_failure_ends_ingest() {
-    let relay = three_frames(fixture::commit(11)).await;
+    let relay = three_frames(vec![0xff]).await;
     let mut sink = Recorder::new(None);
     sink.advances = false;
     let (keys, sink) = (Arc::<Keys>::default(), Arc::new(sink));
-    keys.failures.store(1, SeqCst);
     follow(&relay, &keys, &sink, quick()).await.unwrap();
     assert_eq!(sink.seqs(), [10]);
     assert_eq!(relay.cursors(), [None]);
@@ -404,6 +443,26 @@ async fn stopping_during_a_lookup_delivers_nothing_more() {
     until("the lookup", || !keys.refreshes.lock().unwrap().is_empty()).await;
     ingest.abort();
     assert!(ingest.await.unwrap_err().is_cancelled());
+    assert_eq!(sink.seqs(), [10]);
+    until("the socket to close", || relay.open() == 0).await;
+}
+
+#[tokio::test]
+async fn stopping_before_a_lookup_is_retried_delivers_nothing_more() {
+    let relay = three_frames(fixture::commit(11)).await;
+    let (keys, sink) = (Arc::<Keys>::default(), Arc::new(Recorder::new(Some(9))));
+    keys.failures.store(1, SeqCst);
+    let limits = IngestLimits {
+        key_retry_delay: Duration::from_secs(3_600),
+        ..quick()
+    };
+    let ingest = follow(&relay, &keys, &sink, limits);
+    until("the lookup", || !keys.refreshes.lock().unwrap().is_empty()).await;
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(sink.seqs(), [10], "later frames wait for the retry");
+    ingest.abort();
+    assert!(ingest.await.unwrap_err().is_cancelled());
+    assert_eq!(*keys.refreshes.lock().unwrap(), [false]);
     assert_eq!(sink.seqs(), [10]);
     until("the socket to close", || relay.open() == 0).await;
 }
