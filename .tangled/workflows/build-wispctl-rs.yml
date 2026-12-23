@@ -1,5 +1,5 @@
-# Lint and test the shipped Rust CLI (cli-rs/). build-wispctl.yml builds the
-# same workspace through the root Nix flake and publishes it to Cachix.
+# Lint and test the shipped Rust CLI (cli-rs/). build-wispctl.yml makes the
+# release build of the same workspace through the root Nix flake.
 when:
   - event: ["push", "manual"]
     branch: main
@@ -21,9 +21,21 @@ dependencies:
 environment:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: "never"
+  # Clippy and the tests share dependencies between runs through the cache;
+  # without debug info the target directory stays small enough to keep.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_HOME: "/workspace/.cache/cargo"
+  CARGO_TARGET_DIR: "/workspace/.cache/target"
   # Tests must never touch a real keychain or open a browser.
   WISPCTL_NO_KEYCHAIN: "1"
   WISPCTL_NO_BROWSER: "1"
+
+cache:
+  - key: cargo
+    hash: [cli-rs/Cargo.lock]
+    fallback: true
+    when: always
+    paths: [/workspace/.cache/cargo, /workspace/.cache/target]
 
 steps:
   - name: check formatting
@@ -46,12 +58,3 @@ steps:
       export SSL_CERT_FILE="$HOME/.nix-profile/etc/ssl/certs/ca-bundle.crt"
       test -r "$SSL_CERT_FILE"
       cargo test --locked --workspace
-
-  - name: release build
-    command: |
-      export PATH="$HOME/.nix-profile/bin:$PATH"
-      cd cli-rs
-      # The release profile's fat LTO needs more memory than a small CI VM
-      # has; thin LTO checks the same build. Release packaging will use fat.
-      CARGO_PROFILE_RELEASE_LTO=thin cargo build --locked --release -p wispctl
-      ls -l target/release/wispctl
