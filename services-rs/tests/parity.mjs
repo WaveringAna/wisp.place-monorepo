@@ -8,7 +8,7 @@ import { generateShareToken } from '../../packages/@wispplace/private-sites/src/
 import { config, did, fixture, fs, settings, site } from './relay.mjs'
 
 const scenario = process.argv[2] ?? 'transcript'
-assert(['transcript', 'handover', 'recovery', 'fenced'].includes(scenario))
+assert(['transcript', 'handover', 'recovery', 'fenced', 'republish'].includes(scenario))
 const run = crypto.randomUUID().replaceAll('-', '')
 const tmp = mkdtempSync('/tmp/wisp-parity-')
 const admin = new Bun.SQL('postgres://postgres@pg/postgres')
@@ -28,6 +28,14 @@ const relay = await fixture({
 			? () => {
 					waiting = true
 					return held
+				}
+			: undefined,
+	holdBlob:
+		scenario === 'republish'
+			? async (body) => {
+					if (body?.toString() !== '/move / 302\n') return
+					waiting = true
+					await held
 				}
 			: undefined,
 })
@@ -61,6 +69,13 @@ const env = {
 	LEADER_ELECTION: 'false',
 	TOKIO_WORKER_THREADS: '4',
 }
+const s3 = new Bun.S3Client({
+	bucket: env.S3_BUCKET,
+	endpoint: env.S3_ENDPOINT,
+	region: env.S3_REGION,
+	accessKeyId: env.AWS_ACCESS_KEY_ID,
+	secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+})
 const children = []
 const binaries = `${process.cwd()}/services-rs/target/release`
 function start(service, options = {}) {
@@ -136,13 +151,6 @@ async function privateSite() {
 	const content = 'private bytes'
 	const digest = Bun.SHA256.hash(content, 'hex')
 	const { token, tokenHash, tokenPrefix } = generateShareToken()
-	const s3 = new Bun.S3Client({
-		bucket: env.S3_BUCKET,
-		endpoint: env.S3_ENDPOINT,
-		region: env.S3_REGION,
-		accessKeyId: env.AWS_ACCESS_KEY_ID,
-		secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
-	})
 	const key = env.PRIVATE_S3_PREFIX + buildPrivateStorageKey(id, 'index.html')
 	await s3.write(key, content)
 	await db`insert into private_sites(site_id,owner_did,name) values(${id},${did},'test')`
@@ -275,6 +283,96 @@ async function recoverFenced() {
 		release()
 		await redis.del(fence)
 		redis.close()
+	}
+}
+// The new page and its copy for the shared host are stored while the new redirects are held.
+// Until the new version commits, warm and cold reads must all come from the old one.
+async function republish() {
+	start('firehose')
+	await until('relay connection', relay.connected)
+	const [first] = await relay.deploy()
+	await projected(first)
+	const [other] = await relay.shared(2)
+	await until(
+		'second site',
+		async () => (await db`select record_cid from site_cache where rkey='doc.v2'`)[0]?.record_cid === other,
+	)
+	// A wisp subdomain claim would redirect the shared path to the site's own address.
+	await db`insert into custom_domains(id,domain,did,rkey,verified) values
+		('0123456789abcdef','custom.test',${did},${site},true),
+		('0000000000000001','move.test',${did},${site},true)`
+	start('hosting')
+	await until('hosting health', async () => (await status(3123))?.status === 'ok')
+	const custom = (route) => get(route, {}, 'custom.test')
+	const moved = async () => (await get('/', {}, 'move.test')).text()
+	const shared = (route) => get(`${path}/${route}`, {}, 'sites.wisp.test')
+	async function observe() {
+		const [home, copy, move, sharedMove, inside, gone] = await Promise.all([
+			custom('/'),
+			shared(''),
+			custom('/move'),
+			shared('move'),
+			custom('/inside'),
+			custom('/gone.txt'),
+		])
+		await Promise.all([inside, gone, move, sharedMove].map((response) => response.body?.cancel()))
+		return [
+			await home.text(),
+			await copy.text(),
+			[move.status, move.headers.get('location')],
+			[sharedMove.status, sharedMove.headers.get('location')],
+			inside.status,
+			gone.status,
+		]
+	}
+	const page = (base, version) => `<a href="${base}/about">home ${version}</a>`
+	const before = [page('', 1), page(path, 1), [301, '/about'], [301, `${path}/about`], 200, 200]
+	const after = [page('', 3), page(path, 3), [302, '/'], [302, `${path}/`], 404, 404]
+	try {
+		// Leaves the shared page and gone.txt cold.
+		await until('old version', async () => (await (await custom('/')).text()) === before[0])
+		const redirect = await custom('/move')
+		assert.equal(redirect.status, 301)
+		await redirect.body?.cancel()
+		assert.equal(await moved(), before[0])
+		const [next] = await relay.update(3)
+		await until('held redirects', () => waiting)
+		const copy = s3.file(`${env.S3_PREFIX}${did}/${site}/.rewritten/index.html`)
+		await until('new shared page in storage', async () => (await copy.text()) === after[1])
+		const gone = await custom('/gone.txt')
+		assert.equal(gone.status, 200)
+		assert.equal(gone.headers.get('x-cache-tier'), 'cold')
+		assert.equal(await gone.text(), 'gone')
+		// Long enough for hosting to act on an early invalidation.
+		for (let i = 0; i < 10; i++) {
+			assert.deepEqual(await observe(), before)
+			await Bun.sleep(50)
+		}
+		await db`update custom_domains set rkey='doc.v2' where domain='move.test'`
+		const redis = new Bun.RedisClient(env.REDIS_URL)
+		try {
+			await redis.send('XADD', [
+				env.WISP_CACHE_INVALIDATION_STREAM,
+				'*',
+				'action',
+				'domain',
+				'domain',
+				'move.test',
+				'domainKind',
+				'custom',
+			])
+			await until('domain reassignment', async () => (await moved()) === page('', 2))
+		} finally {
+			redis.close()
+		}
+		assert.equal((await db`select record_cid from site_cache where rkey=${site}`)[0].record_cid, first)
+		release()
+		await projected(next)
+		await until('new version', async () => Bun.deepEquals(await observe(), after))
+		assert.equal(await moved(), page('', 2))
+		console.log('Served the old version warm and cold until the new one committed')
+	} finally {
+		release()
 	}
 }
 async function exercise() {
@@ -415,6 +513,7 @@ try {
 	for (const statement of LABELER_SCHEMA_STATEMENTS) await db.unsafe(statement)
 	if (scenario === 'fenced') await recoverFenced()
 	else if (scenario === 'recovery') await recover()
+	else if (scenario === 'republish') await republish()
 	else if (scenario === 'handover') await handover()
 	else {
 		await exercise()

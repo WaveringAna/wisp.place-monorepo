@@ -394,6 +394,7 @@ impl Processor {
             // Rewrite repairs only repopulate derived HTML. They must not flip the whole site into
             // "updating" while the original files remain serveable.
             skip_invalidation: is_rewrite,
+            serve_previous: false,
             resources: Some((*resources).clone()),
             verified_repair: repair.clone(),
             on_verified_repair_complete: repair

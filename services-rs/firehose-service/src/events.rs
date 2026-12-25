@@ -32,8 +32,7 @@ const CAPACITY_RETRY_MAX: Duration = Duration::from_secs(5);
 pub trait Sites: Clone + Send + Sync + 'static {
     fn update_site(
         &self,
-        did: &str,
-        rkey: &str,
+        commit: &Commit,
         resources: &Resources,
     ) -> impl Future<Output = Result<()>> + Send;
     fn delete_site(
@@ -71,12 +70,15 @@ pub struct LiveSites {
 }
 
 impl Sites for LiveSites {
-    async fn update_site(&self, did: &str, rkey: &str, resources: &Resources) -> Result<()> {
+    async fn update_site(&self, commit: &Commit, resources: &Resources) -> Result<()> {
         let options = UpdateOptions {
+            serve_previous: commit.action == Action::Update,
             resources: Some(resources.clone()),
             ..UpdateOptions::default()
         };
-        self.writer.update_site(did, rkey, options).await
+        self.writer
+            .update_site(&commit.did, &commit.rkey, options)
+            .await
     }
 
     async fn delete_site(&self, did: &str, rkey: &str, resources: &Resources) -> Result<()> {
@@ -192,7 +194,7 @@ async fn process_site<S: Sites>(
         resources.check()?;
         match commit.action {
             Action::Delete => sites.delete_site(did, rkey, &resources).await?,
-            _ => sites.update_site(did, rkey, &resources).await?,
+            _ => sites.update_site(&commit, &resources).await?,
         }
         resources.check()?;
         // The monotonic revision keeps a replay of this event from clearing a later fence.
@@ -325,8 +327,8 @@ mod tests {
     }
 
     impl Sites for Fake {
-        async fn update_site(&self, _: &str, rkey: &str, _: &Resources) -> Result<()> {
-            self.record(format!("update {rkey}"));
+        async fn update_site(&self, commit: &Commit, _: &Resources) -> Result<()> {
+            self.record(format!("update {}", commit.rkey));
             self.result()
         }
 

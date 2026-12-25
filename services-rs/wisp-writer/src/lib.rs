@@ -65,6 +65,8 @@ pub struct UpdateOptions {
     /// Fetch every blob again even when its stored body looks usable.
     pub force_download: bool,
     pub force_rewrite_html: bool,
+    /// A live update may keep serving the previous complete CAS snapshot during download.
+    pub serve_previous: bool,
     pub skip_invalidation: bool,
     /// The caller's deadline and transfer budget. Work stops when it aborts,
     /// but a storage or database write that has begun is allowed to settle.

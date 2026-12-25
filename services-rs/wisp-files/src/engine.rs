@@ -155,10 +155,6 @@ fn gzip_concurrency(env: &Env) -> usize {
     bounded_integer(configured.map(String::as_str), 2, 1, 4) as usize
 }
 
-fn site_key(did: &str, rkey: &str) -> String {
-    format!("{did}:{rkey}")
-}
-
 impl<S: Storage, C: Sites> Engine<S, C> {
     pub fn new(env: &Env, storage: S, sites: C) -> Self {
         let cache_dir = env
@@ -202,8 +198,9 @@ impl<S: Storage, C: Sites> Engine<S, C> {
             let (storage, key) = (self.storage.clone(), key.map(str::to_owned));
             async move { Ok((rules::load(&storage, key.as_deref()).await?, Keep::Default)) }
         };
-        let rules = self.rules.get_or_fetch(&site_key(did, rkey), fetch).await?;
-        Ok(rules)
+        // A request holding the previous manifest can arrive here after the purge.
+        let version = format!("{did}:{rkey}:{}", key.unwrap_or_default());
+        Ok(self.rules.get_or_fetch(&version, fetch).await?)
     }
 
     /// [`Self::read`], remembering for a moment that storage lacks the file.
@@ -408,9 +405,8 @@ fn warn(wanted: Wanted<'_>, tier: Option<&str>, message: &str) {
 
 impl<S: Storage, C: Sites> Invalidated for Engine<S, C> {
     fn site(&self, did: &str, rkey: &str, _settings_only: bool) {
-        let site = site_key(did, rkey);
-        self.rules.remove(&site);
-        let prefix = format!("{site}:");
+        let prefix = format!("{did}:{rkey}:");
+        self.rules.remove_prefix(&prefix);
         self.missing.remove_prefix(&prefix);
         self.mismatches.remove_prefix(&prefix);
     }

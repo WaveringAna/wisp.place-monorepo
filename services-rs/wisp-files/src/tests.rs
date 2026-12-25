@@ -810,6 +810,17 @@ async fn an_outage_is_neither_a_repair_nor_remembered() {
 }
 
 #[tokio::test]
+async fn a_late_reader_cannot_install_old_redirects_for_the_new_manifest() {
+    let site = Site::new(&["_redirects"], None);
+    site.put("old", object("/move /old 301", &[]));
+    site.put("_redirects", object("/move /new 302", &[]));
+    site.engine.site(DID, RKEY, false);
+    let old = site.engine.rules(DID, RKEY, Some(&key("old"))).await;
+    assert!(old.is_ok_and(|rules| rules[0].to == "/old"));
+    assert_eq!(site.get("move").await.0, 302);
+}
+
+#[tokio::test]
 async fn an_outage_while_reading_redirects_is_not_ignored() {
     let site = Site::new(&["_redirects"], None);
     site.put("_redirects", Answer::Outage);

@@ -28,7 +28,7 @@ export const config = {
 		{ $type: 'place.wisp.settings#customHeader', name: 'X-Asset', value: 'yes', path: '/*.css', extra: 'kept' },
 	],
 }
-export async function fixture({ recovery = false, holdSite } = {}) {
+export async function fixture({ recovery = false, holdSite, holdBlob } = {}) {
 	const key = await Secp256k1Keypair.create()
 	const storage = new MemoryBlockstore()
 	const blobs = new Map()
@@ -69,6 +69,7 @@ export async function fixture({ recovery = false, holdSite } = {}) {
 			if (pathname.endsWith('.getBlob')) {
 				const cid = args.get('cid')
 				gets.push(cid)
+				await holdBlob?.(blobs.get(cid))
 				if (blobs.has(cid)) return new Response(blobs.get(cid))
 			}
 			if (pathname.endsWith('.getRecord')) {
@@ -104,7 +105,7 @@ export async function fixture({ recovery = false, holdSite } = {}) {
 			file('file.bin', Buffer.alloc(65536, 42), 'application/octet-stream'),
 			file('theme.css', stylesheet, 'text/css', 'gzip'),
 			file('café.txt', 'café', 'text/plain'),
-			file('_redirects', '/move /about 301\n/inside /about.html 200\n', 'text/plain'),
+			file('_redirects', version === 3 ? '/move / 302\n' : '/move /about 301\n/inside /about.html 200\n', 'text/plain'),
 			{ name: 'sub', node: { type: 'subfs', flat: false, subject: `at://${did}/${subfs}/child` } },
 		]
 		if (recovery) {
@@ -173,11 +174,11 @@ export async function fixture({ recovery = false, holdSite } = {}) {
 				[settings, config],
 				[subfs, child, 'child'],
 			]),
-		shared: () =>
+		shared: (version = 1) =>
 			commit([
-				[fs, { ...manifest(1), site: 'doc.v2' }, 'doc.v2'],
+				[fs, { ...manifest(version), site: 'doc.v2' }, 'doc.v2'],
 				[settings, config, 'doc.v2'],
 			]),
-		update: () => commit([[fs, manifest(2)]]),
+		update: (version = 2) => commit([[fs, manifest(version)]]),
 	}
 }

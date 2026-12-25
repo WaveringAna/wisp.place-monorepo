@@ -15,9 +15,9 @@ use uuid::Uuid;
 use wisp_at::{BlobSource, FsRecord, Lookup, Pds, Resources, Settings};
 use wisp_projection::{Action, SiteCache, SiteSettings};
 use wispplace_core::{
-    cas::FileMap,
-    constants::{MAX_FILE_COUNT, MAX_SITE_SIZE, MAX_SITE_SIZE_SUPPORTER},
-    html::rewritten_storage_key,
+    cas::{FileMap, parse_cas_key},
+    constants::{DELETED_SITE_RECORD_CID, MAX_FILE_COUNT, MAX_SITE_SIZE, MAX_SITE_SIZE_SUPPORTER},
+    html::{is_rewritten_path, rewritten_storage_key},
     subfs::{ExpansionError, ExpansionLimits, expand_subfs_for_ingest},
 };
 
@@ -82,6 +82,46 @@ struct Current {
     record: FsRecord,
     cid: String,
     pds: Pds,
+}
+
+fn same_snapshot(old: &SiteCache, record_cid: &str, files: &[FileInfo]) -> bool {
+    let Some(objects) = &old.file_objects else {
+        return false;
+    };
+    old.cold_synced
+        && old.record_cid == record_cid
+        && old.file_cids.len() == files.len()
+        && objects.len() == files.len()
+        && files.iter().all(|file| {
+            objects.get(&file.path) == Some(&file.key)
+                && old.file_cids.get(&file.path) == Some(&file.cid)
+        })
+}
+
+/// Hosting can fall back to the old CAS body if a shared HTML copy has a
+/// different source CID. It cannot distinguish two interpretations of one CID.
+fn can_serve_previous(previous: &SiteCache, files: &[FileInfo]) -> bool {
+    let Some(objects) = &previous.file_objects else {
+        return false;
+    };
+    let cids = &previous.file_cids;
+    previous.cold_synced
+        && previous.record_cid != DELETED_SITE_RECORD_CID
+        && !cids.is_empty()
+        && cids.len() == objects.len()
+        && cids
+            .iter()
+            .zip(objects)
+            .all(|((path, cid), (mapped, key))| {
+                path == mapped
+                    && !is_rewritten_path(path)
+                    && parse_cas_key(key).is_some_and(|parsed| parsed.cid == cid)
+            })
+        && files.iter().all(|file| {
+            !file.is_html()
+                || cids.get(&file.path) != Some(&file.cid)
+                || objects.get(&file.path) == Some(&file.key)
+        })
 }
 
 /// One site being written, under its lock.
@@ -180,7 +220,8 @@ impl<B: Backend> Engine<B> {
                     None => Resources::new(None, None, Some(&fence)),
                 };
                 res.check()?;
-                work(engine, id, res).await
+                // Keep the full publication future out of the database lock state machine.
+                Box::pin(work(engine, id, res)).await
             })
             .await
     }
@@ -454,7 +495,6 @@ impl<B: Backend> Engine<B> {
         let record_cid = current.cid.clone();
         let repair = options.verified_repair.as_ref();
         let force_download = options.force_download || repair.is_some();
-        let skip_invalidation = options.skip_invalidation && repair.is_none();
         tracing::info!(
             recordCid = %record_cid,
             forceRewriteHtml = options.force_rewrite_html,
@@ -476,14 +516,21 @@ impl<B: Backend> Engine<B> {
                 "Cold tier not yet synced for {did}/{rkey}; forcing full download"
             );
         }
-        let token = (!skip_invalidation).then(|| Uuid::new_v4().to_string());
-        if token.is_some() {
-            backend
-                .publish(did, rkey, Action::Updating, token.as_deref())
-                .await;
-        }
-
-        let site = Site {
+        // A rewrite miss queued by an old reader can reach the lock after a
+        // failed deploy. It may skip invalidation only for the same snapshot.
+        let skip = options.skip_invalidation
+            && repair.is_none()
+            && ledger
+                .as_ref()
+                .is_some_and(|old| same_snapshot(old, &record_cid, &admitted.files));
+        let defer = options.serve_previous
+            && !skip
+            && !force_download
+            && !options.force_rewrite_html
+            && ledger
+                .as_ref()
+                .is_some_and(|old| can_serve_previous(old, &admitted.files));
+        let mut site = Site {
             did,
             rkey,
             record_cid: &record_cid,
@@ -492,15 +539,27 @@ impl<B: Backend> Engine<B> {
             size_limit: admitted.size_limit,
             files: admitted.files,
             strict: repair.is_some(),
-            token,
+            token: None,
             budget: SizeBudget::new(admitted.size_limit),
         };
         let force = Force {
             download: force_download || unsynced,
             rewrite_html: options.force_rewrite_html,
         };
-        self.store_files(&site, ledger, force).await?;
-        self.commit(&site).await?;
+        if !skip && !defer {
+            self.mark_updating(&mut site).await;
+        }
+        let stale = self.store_files(&site, ledger, force).await?;
+        // Finish network reads under the site lock but outside the cutover.
+        res.check()?;
+        let pds = site.endpoints.get(backend, did, res).await?;
+        let settings = backend.settings_record(did, rkey, Some(&pds), res).await;
+        res.check()?;
+        if defer {
+            self.mark_updating(&mut site).await;
+        }
+        self.delete_outputs(&site, stale).await?;
+        self.commit(&site, settings.ok()).await?;
 
         if let Some(request) = repair {
             res.check()?;
@@ -523,14 +582,21 @@ impl<B: Backend> Engine<B> {
         Ok(())
     }
 
-    /// Bring storage in line with the manifest. Outputs of removed paths go
-    /// last, once every replacement is stored.
+    async fn mark_updating(&self, site: &mut Site<'_>) {
+        let token = Uuid::new_v4().to_string();
+        self.backend()
+            .publish(site.did, site.rkey, Action::Updating, Some(&token))
+            .await;
+        site.token = Some(token);
+    }
+
+    /// Store the replacements and return the per-site outputs to remove under the marker.
     async fn store_files(
         &self,
         site: &Site<'_>,
         ledger: Option<SiteCache>,
         force: Force,
-    ) -> Result<()> {
+    ) -> Result<Vec<String>> {
         let (old_cids, old_objects) = ledger.map_or_else(Default::default, |ledger| {
             (ledger.file_cids, ledger.file_objects)
         });
@@ -568,7 +634,7 @@ impl<B: Backend> Engine<B> {
             })
             .map(|path| rewritten_storage_key(site.did, site.rkey, path))
             .collect();
-        self.delete_outputs(site, stale).await
+        Ok(stale)
     }
 
     /// Split the files into those to download and those whose body storage
@@ -939,7 +1005,7 @@ impl<B: Backend> Engine<B> {
 
     /// The point of no return: resources are checked around every write so an
     /// aborted update never starts the next one.
-    async fn commit(&self, site: &Site<'_>) -> Result<()> {
+    async fn commit(&self, site: &Site<'_>, settings: Option<Lookup<Settings>>) -> Result<()> {
         let (backend, res) = (self.backend(), site.res);
         let (did, rkey) = (site.did, site.rkey);
         res.check()?;
@@ -960,11 +1026,8 @@ impl<B: Backend> Engine<B> {
             .await?;
         res.check()?;
 
-        let pds = site.endpoints.get(backend, did, res).await?;
-        let settings = backend.settings_record(did, rkey, Some(&pds), res).await;
-        res.check()?;
         // Settings have their own events, so a failed lookup is theirs to retry.
-        if let Ok(Lookup::Present { record, cid, .. }) = settings {
+        if let Some(Lookup::Present { record, cid, .. }) = settings {
             self.save_settings(did, rkey, &cid, record).await?;
             res.check()?;
         }

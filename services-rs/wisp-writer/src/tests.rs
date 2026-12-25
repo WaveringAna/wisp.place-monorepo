@@ -601,6 +601,125 @@ fn cause<E: std::error::Error + Send + Sync + 'static>(error: &anyhow::Error) ->
         .unwrap_or_else(|| panic!("unexpected error: {error:?}"))
 }
 
+mod republish {
+    use super::*;
+
+    fn live() -> UpdateOptions {
+        UpdateOptions {
+            serve_previous: true,
+            ..Default::default()
+        }
+    }
+
+    async fn published() -> World {
+        let world = World::new();
+        world.publish(&[html("index.html", "old"), html("gone.html", "gone")]);
+        world.update_with("site", live()).await.unwrap();
+        assert!(world.position("publish Updating") < world.position("put"));
+        world.forget_events();
+        world
+    }
+
+    #[tokio::test]
+    async fn only_the_cutover_is_marked() {
+        let world = published().await;
+        world.publish(&[html("index.html", "new")]);
+        world.update_with("site", live()).await.unwrap();
+        let marker = world.position("publish Updating");
+        assert!(world.position(&format!("put {}", rewritten("site", "index.html"))) < marker);
+        assert!(marker < world.position("delete"));
+        assert!(world.position("delete") < world.position("commit"));
+        assert!(world.position("commit") < world.position("publish Update"));
+        let state = world.state();
+        assert_eq!(state.tokens.len(), 2);
+        assert!(state.tokens[0].is_some());
+        assert_eq!(state.tokens[0], state.tokens[1]);
+    }
+
+    #[tokio::test]
+    async fn incomplete_or_deleted_snapshots_are_marked_before_writes() {
+        let spoil: [fn(&mut SiteCache); 5] = [
+            |old| old.cold_synced = false,
+            |old| old.record_cid = wisp_projection::DELETED_SITE_RECORD_CID.into(),
+            |old| old.file_objects = None,
+            |old| {
+                old.file_objects.as_mut().unwrap().remove("gone.html");
+            },
+            |old| {
+                old.file_cids.insert("index.html".into(), "wrong".into());
+            },
+        ];
+        for spoil in spoil {
+            let world = published().await;
+            spoil(world.state().ledger.values_mut().next().unwrap());
+            world.publish(&[html("index.html", "new")]);
+            world.update_with("site", live()).await.unwrap();
+            assert!(world.position("publish Updating") < world.position("put"));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_same_html_blob_with_another_variant_needs_an_early_marker() {
+        let world = published().await;
+        world.publish(&[file("index.html", "text/plain", "old")]);
+        world.update_with("site", live()).await.unwrap();
+        assert!(world.position("publish Updating") < world.position("put"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_download_neither_marks_nor_purges_the_previous_site() {
+        let world = published().await;
+        let previous = world.mapping("site");
+        world.publish(&[html("index.html", "new")]);
+        world.state().blob_status = Some(503);
+        assert!(world.update_with("site", live()).await.is_err());
+        assert!(world.state().tokens.is_empty());
+        assert_eq!(world.mapping("site"), previous);
+        assert!(world.object(&rewritten("site", "gone.html")).is_some());
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_a_download_leaves_the_previous_site_unmarked() {
+        let world = published().await;
+        let previous = world.mapping("site");
+        world.publish(&[html("index.html", "new")]);
+        *world.memory().hold.lock().unwrap() = Some(Arc::new(Notify::new()));
+        let cancel = CancellationToken::new();
+        let options = UpdateOptions {
+            resources: Some(Resources::new(None, None, Some(&cancel))),
+            ..live()
+        };
+        let interrupt = async {
+            while world.memory().active.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+            cancel.cancel();
+        };
+        let (result, ()) = tokio::join!(world.update_with("site", options), interrupt);
+        assert!(matches!(cause(&result.unwrap_err()), Aborted::Cancelled));
+        assert!(world.state().tokens.is_empty());
+        assert_eq!(world.mapping("site"), previous);
+    }
+
+    #[tokio::test]
+    async fn a_rewrite_miss_must_invalidate_if_the_snapshot_has_changed() {
+        let world = published().await;
+        let rewrite = UpdateOptions {
+            skip_invalidation: true,
+            force_rewrite_html: true,
+            ..Default::default()
+        };
+        world.update_with("site", rewrite.clone()).await.unwrap();
+        assert!(world.state().tokens.is_empty());
+        world.forget_events();
+        // A SubFS can change without changing the root record CID.
+        world.publish(&[html("index.html", "new")]);
+        world.update_with("site", rewrite).await.unwrap();
+        assert!(world.position("publish Updating") < world.position("put"));
+        assert!(world.position("commit") < world.position("publish Update"));
+    }
+}
+
 mod bodies {
     use super::*;
 
