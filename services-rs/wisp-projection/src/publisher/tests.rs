@@ -1,6 +1,10 @@
 use std::env;
 
-use redis::AsyncCommands;
+use redis::{AsyncCommands, ConnectionAddr};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, copy},
+    net::{TcpListener, TcpStream},
+};
 
 use super::*;
 
@@ -144,6 +148,43 @@ impl TestRedis {
         Publisher::with_options(Some(self.client.clone()), options(self.name.clone()))
     }
 
+    /// A client whose connections open, and whose answers arrive, only after `delay`.
+    async fn distant(&self, delay: Duration) -> redis::Client {
+        let mut info = self.client.get_connection_info().clone();
+        let ConnectionAddr::Tcp(host, port) = info.addr else {
+            panic!("the test Redis must be plain TCP");
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let near = listener.local_addr().unwrap();
+        info.addr = ConnectionAddr::Tcp(near.ip().to_string(), near.port());
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let far = (host.clone(), port);
+                tokio::spawn(async move {
+                    sleep(delay).await;
+                    let (mut answers, mut commands) =
+                        TcpStream::connect(far).await.unwrap().into_split();
+                    let (mut from, mut to) = client.into_split();
+                    let forward = copy(&mut from, &mut commands);
+                    let backward = async {
+                        let mut buffer = vec![0; 4096];
+                        while let Ok(read @ 1..) = answers.read(&mut buffer).await {
+                            sleep(delay).await;
+                            if to.write_all(&buffer[..read]).await.is_err() {
+                                break;
+                            }
+                        }
+                    };
+                    tokio::select! {
+                        _ = forward => {}
+                        () = backward => {}
+                    }
+                });
+            }
+        });
+        redis::Client::open(info).unwrap()
+    }
+
     async fn entries(&mut self) -> Vec<Entry> {
         let mut range = redis::cmd("XRANGE");
         range.arg(&self.name).arg("-").arg("+");
@@ -259,5 +300,43 @@ async fn a_connection_cut_while_idle_costs_no_invalidation() {
             .is_err()
     );
     assert_eq!(redis.entries().await.len(), 2);
+    redis.finish().await;
+}
+
+#[tokio::test]
+async fn progress_gives_up_on_an_unreachable_redis_before_a_publish_would() {
+    let unreachable = redis::Client::open("redis://127.0.0.1:1").unwrap();
+    let options = PublishOptions {
+        command_timeout: Duration::from_secs(5),
+        ..options("unused".into())
+    };
+    let publisher = Publisher::with_options(Some(unreachable), options);
+    let started = Instant::now();
+    let superseded = Deployment::Superseded;
+    publisher.progress("did", "site", "cid", superseded).await;
+    assert!(started.elapsed() < Duration::from_secs(4));
+}
+
+#[tokio::test]
+async fn progress_reaches_a_distant_redis_over_a_new_connection() {
+    let Some(mut redis) = TestRedis::new().await else {
+        return;
+    };
+    let client = redis.distant(Duration::from_millis(100)).await;
+    let options = PublishOptions {
+        command_timeout: Duration::from_secs(5),
+        ..options(redis.name.clone())
+    };
+    let publisher = Publisher::with_options(Some(client), options);
+    let rejected = Deployment::Rejected {
+        reason: "siteTooLarge",
+    };
+    publisher.progress("did", "site", "cid", rejected).await;
+
+    let key = format!("{}:deploy:v1:record:did/site/cid", redis.name);
+    let record: Option<String> = redis.connection.get(&key).await.unwrap();
+    let record = record.expect("the report was given up");
+    assert!(record.contains(r#""reason":"siteTooLarge""#), "{record}");
+    let () = redis.connection.del(&key).await.unwrap();
     redis.finish().await;
 }

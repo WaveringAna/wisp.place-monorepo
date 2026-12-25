@@ -23,6 +23,8 @@ const DEFAULT_STREAM_MAX_LEN: usize = 10_000;
 /// Haproxy cuts Redis connections that are silent for 180 s.
 const KEEPALIVE: Duration = Duration::from_secs(60);
 const RECONNECT_DELAY: Duration = Duration::from_millis(50);
+/// Enough to reconnect from another continent. The last report is sent under the site lock.
+const PROGRESS_LIMIT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -245,7 +247,7 @@ impl Publisher {
         Ok(stream_id)
     }
 
-    /// A status outage must not hold up the site's actual invalidation.
+    /// Losing a report only leaves its reader without news, so it gets less time than a publish.
     pub async fn progress(&self, did: &str, rkey: &str, cid: &str, state: Deployment<'_>) {
         let Some(inner) = &self.0 else { return };
         if inner.closed.is_cancelled() {
@@ -260,9 +262,13 @@ impl Publisher {
             .arg(1)
             .arg(key)
             .arg(serde_json::json!(state).to_string());
-        let result = timeout(Duration::from_millis(200), inner.redis.run::<i64>(&cmd)).await;
-        if !matches!(result, Ok(Ok(1))) {
-            tracing::debug!(did, rkey, "Could not report deployment progress");
+        let redis = Connection {
+            limit: inner.redis.limit.min(PROGRESS_LIMIT),
+            ..inner.redis.clone()
+        };
+        if let Err(error) = redis.run::<i64>(&cmd).await {
+            let error = format!("{error:#}");
+            tracing::debug!(did, rkey, error, "Could not report deployment progress");
         }
     }
 
