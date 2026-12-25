@@ -288,8 +288,19 @@ pub async fn until_settled(
 pub async fn run(args: WaitArgs) -> Result<()> {
     let ManifestUri { uri, did } = args.uri;
     let manifest = Written { uri, cid: args.cid };
-    let (agent, service, _) = xrpc::authenticate_for_xrpc(Some(&did), &args.xrpc).await?;
-    match until_settled(&agent, &service, &manifest).await? {
+    let followed = async {
+        let (agent, service, _) = xrpc::authenticate_for_xrpc(Some(&did), &args.xrpc).await?;
+        until_settled(&agent, &service, &manifest).await
+    };
+    let outcome = match followed.await {
+        Ok(outcome) => outcome,
+        // Failing to sign in or to ask says nothing about the deploy.
+        Err(error) => {
+            wispplace_ui::warning(format!("Could not follow this deploy: {error:#}"));
+            wispplace_ui::exit(EXIT_UNCONFIRMED)
+        }
+    };
+    match outcome {
         Outcome::Settled(answer) => {
             if args.xrpc.json {
                 xrpc::json(&answer)?;

@@ -185,9 +185,11 @@ wispctl deploy alice.test --path ./dist --site blog --wait
 
 On a terminal, the display follows file progress and lists servers that have not acknowledged the
 change. `wait --json` writes the last snapshot to stdout if one was available. For automation, use
-`deploy --wait` to do both steps in one command. Both waits stop after two minutes. Exit 0 means live,
-1 means a rejection, supersession or command error, and 2 means the write succeeded but readiness is
-unconfirmed. You can check again without uploading. Progress expires after an hour.
+`deploy --wait` to do both steps with one sign-in; `wispctl wait` signs in again, and a PDS can limit
+how often you do that. Both waits stop after two minutes. Exit 0 means live. Exit 1 means the deploy was
+rejected or replaced by a newer one, or that `deploy` itself failed. Exit 2 means the deploy was written
+but could not be confirmed, also when signing in or asking fails. You can check again without uploading.
+Progress expires after an hour.
 
 Only public site manifests have this progress record. If an older sign-in lacks permission to check
 it, sign in again after the host updates its permission sets.

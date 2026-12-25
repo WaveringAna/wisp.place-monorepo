@@ -562,7 +562,9 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
         wait::command(&written_manifest, service, db.as_deref())
     ));
     if one_off_password {
-        wispplace_ui::info("It reads the app password from WISPCTL_APP_PASSWORD.");
+        wispplace_ui::info(
+            "It reads the app password from WISPCTL_APP_PASSWORD and signs in again. In CI, `deploy --wait` signs in once.",
+        );
     }
     if args.wait {
         wispplace_ui::exit(wait::EXIT_UNCONFIRMED);

@@ -204,8 +204,8 @@ A deploy is done when the PDS has the manifest; the service then copies the file
   for up to 5 seconds. Calls start at least 1 second apart, are given up after 15, and stop after 120 overall.
   Connection failures, 408, 429 and 5xx (except 501) are retried after a jittered 1 to 10 second pause; any
   other refusal ends the wait. An answer about another URI or CID is an error.
-- Only `live` succeeds. `wait` exits 0 for it, 1 when the deploy was rejected or superseded or the service
-  refused the query, and 2 when two minutes pass without an answer: unconfirmed, not failed.
+- Only `live` succeeds. `wait` exits 0 for it, 1 when the deploy was rejected or superseded, and 2 when it
+  cannot tell: two minutes pass, signing in fails or the service refuses the query. Unconfirmed, not failed.
 - `deploy --wait` (off by default, not on `preview deploy`) waits after printing its results. `rejected` and
   `superseded` exit 1. Unconfirmed, or a service that cannot follow deploys, is a warning with the `wait`
   command and exit 2. The record is written, but only a confirmed live deploy exits 0.
