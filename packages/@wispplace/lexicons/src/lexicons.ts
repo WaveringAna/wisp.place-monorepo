@@ -1792,6 +1792,114 @@ export const schemaDict = {
       },
     },
   },
+  PlaceWispV2SiteAwaitRecord: {
+    lexicon: 1,
+    id: 'place.wisp.v2.site.awaitRecord',
+    defs: {
+      main: {
+        type: 'query',
+        description:
+          'Read deployment progress for one public site revision. With after, wait up to five seconds for the snapshot to change. An unchanged result is not a failure.',
+        parameters: {
+          type: 'params',
+          required: ['uri', 'cid'],
+          properties: {
+            uri: {
+              type: 'string',
+              format: 'at-uri',
+              description:
+                "The caller's place.wisp.fs record URI, with a DID authority.",
+            },
+            cid: {
+              type: 'string',
+              format: 'cid',
+              description: 'Manifest CID returned by the PDS write.',
+            },
+            after: {
+              type: 'integer',
+              minimum: 0,
+              description:
+                'Revision from the previous response. Omit for an immediate snapshot.',
+            },
+          },
+        },
+        output: {
+          encoding: 'application/json',
+          schema: {
+            type: 'object',
+            required: ['uri', 'cid', 'status', 'revision'],
+            properties: {
+              uri: {
+                type: 'string',
+                format: 'at-uri',
+                description:
+                  "The caller's place.wisp.fs record URI, with a DID authority.",
+              },
+              cid: {
+                type: 'string',
+                format: 'cid',
+                description: 'Manifest CID returned by the PDS write.',
+              },
+              status: {
+                type: 'string',
+                knownValues: [
+                  'waiting',
+                  'processing',
+                  'propagating',
+                  'live',
+                  'rejected',
+                  'superseded',
+                ],
+                description:
+                  'Only live confirms that all configured edges applied the update.',
+              },
+              revision: {
+                type: 'integer',
+                minimum: 0,
+                description: 'Opaque change cursor for this URI and CID.',
+              },
+              filesCompleted: {
+                type: 'integer',
+                minimum: 0,
+              },
+              filesTotal: {
+                type: 'integer',
+                minimum: 0,
+              },
+              pendingEdges: {
+                type: 'array',
+                maxLength: 32,
+                items: {
+                  type: 'string',
+                  maxLength: 32,
+                },
+              },
+              reason: {
+                type: 'string',
+                maxLength: 64,
+                description:
+                  'Stable reason for rejection, without upstream error text.',
+              },
+            },
+          },
+        },
+        errors: [
+          {
+            name: 'AuthenticationRequired',
+          },
+          {
+            name: 'InvalidRequest',
+          },
+          {
+            name: 'Overloaded',
+          },
+          {
+            name: 'Unavailable',
+          },
+        ],
+      },
+    },
+  },
   PlaceWispV2SiteDelete: {
     lexicon: 1,
     id: 'place.wisp.v2.site.delete',
@@ -2824,6 +2932,7 @@ export const ids = {
   PlaceWispV2SecretList: 'place.wisp.v2.secret.list',
   PlaceWispV2SecretRotate: 'place.wisp.v2.secret.rotate',
   PlaceWispSettings: 'place.wisp.settings',
+  PlaceWispV2SiteAwaitRecord: 'place.wisp.v2.site.awaitRecord',
   PlaceWispV2SiteDelete: 'place.wisp.v2.site.delete',
   PlaceWispV2SiteGetDomains: 'place.wisp.v2.site.getDomains',
   PlaceWispV2SiteGetList: 'place.wisp.v2.site.getList',

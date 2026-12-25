@@ -120,6 +120,7 @@ export const deps = (overrides: Partial<XrpcRouteDeps> = {}): XrpcRouteDeps => (
 	},
 	syncSitesFromPublicRepo: unexpected('syncSitesFromPublicRepo'),
 	connectSiteFenceReader: async () => null,
+	deployProgress: { read: unexpected('deployProgress.read') },
 	...overrides,
 })
 

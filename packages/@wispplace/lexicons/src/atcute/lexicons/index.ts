@@ -23,6 +23,7 @@ export * as PlaceWispV2SecretCreate from "./types/place/wisp/v2/secret/create.js
 export * as PlaceWispV2SecretDelete from "./types/place/wisp/v2/secret/delete.js";
 export * as PlaceWispV2SecretList from "./types/place/wisp/v2/secret/list.js";
 export * as PlaceWispV2SecretRotate from "./types/place/wisp/v2/secret/rotate.js";
+export * as PlaceWispV2SiteAwaitRecord from "./types/place/wisp/v2/site/awaitRecord.js";
 export * as PlaceWispV2SiteDelete from "./types/place/wisp/v2/site/delete.js";
 export * as PlaceWispV2SiteGetDomains from "./types/place/wisp/v2/site/getDomains.js";
 export * as PlaceWispV2SiteGetList from "./types/place/wisp/v2/site/getList.js";

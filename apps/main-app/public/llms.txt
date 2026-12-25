@@ -575,6 +575,13 @@ the server accepts canonical nsids plus some aliases:
 
 ### site xrpcs
 
+`place.wisp.v2.site.awaitRecord` query, auth required:
+
+- params: `{ uri, cid, after? }` from the caller's public manifest write. pass the last revision as `after` for a bounded wait.
+- output: `{ uri, cid, status, revision, filesCompleted?, filesTotal?, pendingEdges?, reason? }`
+- stop on `live`, `superseded` or `rejected`. `waiting`, `processing` and `propagating` are not final.
+- errors: `AuthenticationRequired`, `InvalidRequest`, `Overloaded`, `Unavailable`
+
 `place.wisp.v2.site.getList` query, auth required:
 
 - output: `{ sites: SiteSummary[] }`

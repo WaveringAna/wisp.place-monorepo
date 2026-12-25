@@ -340,10 +340,41 @@ wisp subdomain, the `address` each site answers at. Without one, sites are serve
 
 `pinned` is false while the site follows the account's default subdomain. `recordCid` is the CID of
 the `place.wisp.fs` record the host built the site from; compare it with the record you just wrote
-to tell when a deploy has landed. `needsAttention` is `true` when the host gave up fetching some of
+to see when the listing has changed. Use `site.awaitRecord` to check the edges. `needsAttention` is `true` when the host gave up fetching some of
 the site's files; it answers 503 for them until the site is deployed again.
 
 **Errors:** `AuthenticationRequired`
+
+---
+
+### `place.wisp.v2.site.awaitRecord` (authenticated query)
+
+Pass the `uri` and `cid` returned by the PDS write. The URI must name a `place.wisp.fs` record
+under the caller's DID. The query does not start a deploy. It returns a snapshot immediately.
+On subsequent calls, pass the last `revision` as `after` to wait up to five seconds for a change.
+A repeated snapshot is normal. Use a bounded overall deadline and back off on `Overloaded` (429)
+or `Unavailable` (503).
+
+```json
+{
+  "uri": "at://did:plc:untyra7qun43gbecoft5cglc/place.wisp.fs/blog",
+  "cid": "bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku",
+  "status": "propagating",
+  "revision": 115083772151105,
+  "filesCompleted": 4,
+  "filesTotal": 4,
+  "pendingEdges": ["west"]
+}
+```
+
+`waiting` means there is no recent snapshot. `processing` may include counts of files, including
+reused files. `propagating` may name edges that still owe an acknowledgement. Stop on `live`,
+`rejected` (optional `reason` code) or `superseded`. Only `live` confirms both a current, stored
+manifest on the primary and a successful cache invalidation on every configured edge. It does not
+test DNS, certificates or the freshness of a read replica. Snapshots expire after an hour. An
+unconfirmed result does not undo the PDS write. Private uploads and deletes are not supported.
+
+**Errors:** `AuthenticationRequired`, `InvalidRequest`, `Overloaded`, `Unavailable`
 
 ---
 

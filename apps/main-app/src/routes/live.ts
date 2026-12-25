@@ -5,13 +5,14 @@
  */
 
 import { createPinnedIdentityFetcher, isIdentityLoopbackDevelopmentAllowed } from '@wispplace/atproto-utils'
-import { BASE_HOST } from '@wispplace/constants'
+import { BASE_HOST, DEFAULT_CACHE_INVALIDATION_STREAM } from '@wispplace/constants'
 import { publishAddressesCacheInvalidation } from '../lib/cache-invalidation'
 import { createDashboardAssertions } from '../lib/dashboard-assertion'
 import { joseAssertionKeyset } from '../lib/dashboard-assertion-keys'
 import { dashboardAssertionEndpoint, dashboardClientId, dashboardOrigin } from '../lib/dashboard-config'
 import { createDashboardSessionKeyStore } from '../lib/dashboard-session-keys'
 import * as database from '../lib/db'
+import { createDeployProgress, createDeployStateReader, resolveDeployEdges } from '../lib/deploy-progress'
 import { verifyCustomDomain } from '../lib/dns-verify'
 import { logger } from '../lib/logger'
 import { getCurrentKeys } from '../lib/oauth-client'
@@ -82,6 +83,14 @@ export const xrpcRoutes = () =>
 		transfers: createTransfers({ sql: database.db, verifyCustomDomain }),
 		syncSitesFromPublicRepo,
 		connectSiteFenceReader: getConnectedRedisClient,
+		deployProgress: createDeployProgress(
+			createDeployStateReader({
+				connectRedis: getConnectedRedisClient,
+				isSiteRecordCurrent: database.isSiteRecordCurrent,
+				stream: Bun.env.WISP_CACHE_INVALIDATION_STREAM || DEFAULT_CACHE_INVALIDATION_STREAM,
+				edges: resolveDeployEdges(Bun.env.WISP_DEPLOY_EDGES),
+			}),
+		),
 	})
 
 /** The dashboard's client assertion backend; nothing answers there where the client is public. */

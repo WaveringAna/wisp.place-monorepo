@@ -464,6 +464,16 @@ export const hasCachedSite = async (did: string, rkey: string): Promise<boolean>
 	return rows.length > 0
 }
 
+/** Whether the site is now exactly this version, with all of its files stored. Reads the primary. */
+export const isSiteRecordCurrent = async (did: string, rkey: string, cid: string): Promise<boolean> => {
+	const rows = await db`
+		SELECT 1 FROM site_cache
+		WHERE did = ${did} AND rkey = ${rkey} AND record_cid = ${cid} AND cold_synced AND absent_since IS NULL
+		LIMIT 1
+	`
+	return rows.length > 0
+}
+
 export const waitForSiteCache = async (did: string, rkey: string): Promise<boolean> =>
 	waitForSiteCacheProjection(() => hasCachedSite(did, rkey))
 

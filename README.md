@@ -72,6 +72,7 @@ LOCAL_DEV=true
 - `place.wisp.v2.domain.delete` (procedure / POST)
 - `place.wisp.v2.domain.getList` (query / GET)
 - `place.wisp.v2.domain.getStatus` (query / GET)
+- `place.wisp.v2.site.awaitRecord` (query / GET, owner only)
 - `place.wisp.v2.site.getList` (query / GET)
 - `place.wisp.v2.site.delete` (procedure / POST)
 

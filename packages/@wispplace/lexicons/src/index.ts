@@ -31,6 +31,7 @@ import * as PlaceWispV2SecretCreate from './types/place/wisp/v2/secret/create.js
 import * as PlaceWispV2SecretDelete from './types/place/wisp/v2/secret/delete.js'
 import * as PlaceWispV2SecretList from './types/place/wisp/v2/secret/list.js'
 import * as PlaceWispV2SecretRotate from './types/place/wisp/v2/secret/rotate.js'
+import * as PlaceWispV2SiteAwaitRecord from './types/place/wisp/v2/site/awaitRecord.js'
 import * as PlaceWispV2SiteDelete from './types/place/wisp/v2/site/delete.js'
 import * as PlaceWispV2SiteGetDomains from './types/place/wisp/v2/site/getDomains.js'
 import * as PlaceWispV2SiteGetList from './types/place/wisp/v2/site/getList.js'
@@ -387,6 +388,18 @@ export class PlaceWispV2SiteNS {
 
   constructor(server: Server) {
     this._server = server
+  }
+
+  awaitRecord<A extends Auth = void>(
+    cfg: MethodConfigOrHandler<
+      A,
+      PlaceWispV2SiteAwaitRecord.QueryParams,
+      PlaceWispV2SiteAwaitRecord.HandlerInput,
+      PlaceWispV2SiteAwaitRecord.HandlerOutput
+    >,
+  ) {
+    const nsid = 'place.wisp.v2.site.awaitRecord' // @ts-ignore
+    return this._server.xrpc.method(nsid, cfg)
   }
 
   delete<A extends Auth = void>(

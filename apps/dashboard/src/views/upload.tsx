@@ -10,6 +10,7 @@ import { useDomains } from '../data/domains'
 import { keys } from '../data/query'
 import { expectSiteChange, useSites } from '../data/sites'
 import { deployErrorText, deployPublic, limitProblem, pdsRefusedSize, uploadPrivate } from '../engines/deploy'
+import { followRollout, type Rollout } from '../engines/rollout'
 import { formatBytes, formatLimit, plural } from '../format'
 import { addressSuffix, defaultClaim, labelOf, siteAddressUnder, type WispDomain } from '../model/domains'
 import { defaultSiteAddress, isPreviewSite, type PublicSite, type SiteAddress, siteAddress } from '../model/sites'
@@ -17,7 +18,14 @@ import { useConfig, useScope, useServices } from '../services'
 import { notify } from '../store'
 import { Button, cx, Input, Section, Segmented } from '../ui'
 import { uploadRoot } from '../upload/paths'
-import { idleUpload, RECENT_FILES, type UploadOutcome, type UploadState, uploadReducer } from '../upload/progress'
+import {
+	idleUpload,
+	RECENT_FILES,
+	rolloutText,
+	type UploadOutcome,
+	type UploadState,
+	uploadReducer,
+} from '../upload/progress'
 import { type ActingAs, useActingAs } from './acting-as'
 
 type Mode = 'update' | 'create' | 'private'
@@ -110,6 +118,7 @@ type Run = (
  */
 export function UploadView() {
 	const { accounts } = useScope()
+	const { clients } = useServices()
 	const acting = useActingAs()
 	const statuses = useAccountStatuses(accounts)
 	const [mode, setMode] = useState<Mode>('update')
@@ -124,6 +133,20 @@ export function UploadView() {
 		window.addEventListener('beforeunload', warn)
 		return () => window.removeEventListener('beforeunload', warn)
 	}, [state.running])
+
+	// Asked as the account that deployed, whoever the form acts as by now. The next upload, or leaving, ends it.
+	const manifest = state.outcome?.manifest
+	useEffect(() => {
+		if (!manifest) return
+		const controller = new AbortController()
+		void followRollout({
+			clients: clients(manifest.did),
+			manifest,
+			signal: controller.signal,
+			onChange: (rollout) => dispatch({ type: 'rollout', manifest, rollout }),
+		})
+		return () => controller.abort()
+	}, [manifest, clients])
 
 	const run: Run = async (title, work) => {
 		const controller = new AbortController()
@@ -262,6 +285,7 @@ function UploadForm({ actor, acting, limits, mode: chosenMode, onMode, busy, run
 				skipped: result.skipped,
 				skippedCount: result.skippedCount,
 				destination: target.text,
+				manifest: { did: actor.did, uri: result.uri, cid: result.cid },
 				...(result.pinFailure ? { warning: `it is not at ${pin} yet: ${result.pinFailure}` } : {}),
 			}
 		})
@@ -608,6 +632,7 @@ function UploadLog({ state }: { state: UploadState }) {
 			</div>
 			{state.running && <ProgressLines state={state} />}
 			{state.outcome && <OutcomeLines outcome={state.outcome} />}
+			{state.rollout && <RolloutLine rollout={state.rollout} />}
 			{state.error && <div className="fail">✗ {state.error}</div>}
 			{state.pdsSizeLimit && (
 				<div className="warn">
@@ -644,7 +669,7 @@ function OutcomeLines({ outcome }: { outcome: UploadOutcome }) {
 	return (
 		<>
 			<div className={outcome.warning ? 'warn' : 'good'}>
-				{outcome.warning ? '!' : '✓'} done · {plural(outcome.fileCount, 'file')}
+				{outcome.warning ? '!' : '✓'} {outcome.manifest ? 'uploaded' : 'done'} · {plural(outcome.fileCount, 'file')}
 				{outcome.reusedCount > 0 && ` · ${outcome.reusedCount} unchanged`}
 				{destination && (
 					<>
@@ -663,5 +688,25 @@ function OutcomeLines({ outcome }: { outcome: UploadOutcome }) {
 			))}
 			{skippedCount > SHOWN_SKIPPED && <div className="dim pl-4">…and {skippedCount - SHOWN_SKIPPED} more skipped</div>}
 		</>
+	)
+}
+
+const rolloutTone = {
+	waiting: ['dim', '◇'],
+	processing: ['dim', '◇'],
+	propagating: ['dim', '◇'],
+	live: ['good', '✓'],
+	superseded: ['warn', '!'],
+	unconfirmed: ['warn', '!'],
+	rejected: ['fail', '✗'],
+} as const
+
+/** What wisp is doing with the uploaded deploy. The upload has already succeeded, and no line here takes that back. */
+function RolloutLine({ rollout }: { rollout: Rollout }) {
+	const [tone, glyph] = rolloutTone[rollout.status]
+	return (
+		<div>
+			<span className={tone}>{glyph}</span> {rolloutText(rollout)}
+		</div>
 	)
 }

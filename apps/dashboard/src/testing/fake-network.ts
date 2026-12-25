@@ -35,6 +35,7 @@ const notFound = (message: string): never => {
 }
 
 interface StoredRecord {
+	writtenAt?: number
 	cid: string
 	value: Record<string, unknown>
 }
@@ -140,6 +141,8 @@ export interface FakeNetworkOptions {
 	latency?: number | readonly [number, number]
 	/** How long wisp takes to list a manifest written to a PDS, as the firehose would. 0 lists it at once. */
 	listingDelay?: number
+	/** How long wisp takes to put a manifest written to a PDS live on every edge. 0 is at once. */
+	rolloutTime?: number
 	/** Most wisp subdomains an account that is not a supporter may hold. */
 	freeSubdomains?: number
 	/** The largest blob a PDS takes, in bytes; a larger one is refused the way a PDS refuses it. */
@@ -149,6 +152,8 @@ export interface FakeNetworkOptions {
 
 const FS = 'place.wisp.fs'
 const SUBFS = 'place.wisp.subfs'
+/** The stages a rollout goes through before it is live. */
+const ROLLOUT_STEPS = 6
 const OFFER_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000
 
 const sha256 = async (bytes: Uint8Array) =>
@@ -277,6 +282,23 @@ export function createFakeNetwork(seeds: readonly FakeAccountSeed[], options: Fa
 		else list()
 	}
 
+	/** How far a manifest is on its way to being served, by how long ago it was written. */
+	const rolloutOf = (did: Did, rkey: string, cid: string) => {
+		const record = collection(did, FS).get(rkey)
+		if (record?.cid !== cid) return { status: 'superseded', revision: ROLLOUT_STEPS + 1 }
+		const { rolloutTime = 0 } = options
+		const elapsed = now() - (record.writtenAt ?? 0)
+		const step = elapsed >= rolloutTime ? ROLLOUT_STEPS : Math.floor((elapsed / rolloutTime) * ROLLOUT_STEPS)
+		const filesTotal = Number(record.value.fileCount ?? 0)
+		if (step === 0) return { status: 'waiting', revision: step }
+		if (step < ROLLOUT_STEPS - 1) {
+			const filesCompleted = Math.floor((filesTotal * step) / (ROLLOUT_STEPS - 1))
+			return { status: 'processing', revision: step, filesCompleted, filesTotal }
+		}
+		if (step < ROLLOUT_STEPS) return { status: 'propagating', revision: step, pendingEdges: ['fra'] }
+		return { status: 'live', revision: step, filesCompleted: filesTotal, filesTotal, pendingEdges: [] }
+	}
+
 	// ── The account's own server ─────────────────────────────────────────────
 
 	type Method = (did: Did, params: URLSearchParams, body: any) => unknown
@@ -328,7 +350,7 @@ export function createFakeNetwork(seeds: readonly FakeAccountSeed[], options: Fa
 				throw new FakeXrpcError(400, 'InvalidSwap', `Record was at ${existing?.cid ?? 'null'}`)
 			}
 			const cid = nextCid()
-			records.set(body.rkey, { cid, value: body.record })
+			records.set(body.rkey, { cid, value: body.record, writtenAt: now() })
 			if (body.collection === FS) observeSite(did, body.rkey, cid)
 			return { uri: `at://${did}/${body.collection}/${body.rkey}`, cid }
 		},
@@ -462,6 +484,18 @@ export function createFakeNetwork(seeds: readonly FakeAccountSeed[], options: Fa
 					wispSubdomains: subdomainLimit(did) ?? undefined,
 				},
 			}
+		},
+		'place.wisp.v2.site.awaitRecord': async (did, params) => {
+			const uri = params.get('uri') ?? ''
+			const cid = params.get('cid') ?? ''
+			const rkey = uri.split('/').pop() ?? ''
+			if (uri !== `at://${did}/${FS}/${rkey}`) {
+				throw new FakeXrpcError(400, 'InvalidRequest', 'that is not a site of this account')
+			}
+			const first = rolloutOf(did, rkey, cid)
+			if (first.revision !== Number(params.get('after') ?? -1)) return { uri, cid, ...first }
+			await new Promise((resolve) => setTimeout(resolve, Math.min((options.rolloutTime ?? 0) / ROLLOUT_STEPS, 5000)))
+			return { uri, cid, ...rolloutOf(did, rkey, cid) }
 		},
 		'place.wisp.v2.site.sync': (did) => ({ found: collection(did, FS).size, queued: 0 }),
 		'place.wisp.v2.site.delete': (did, _, body) => {

@@ -21,6 +21,7 @@ import {
 	PlaceWispV2SecretDelete,
 	PlaceWispV2SecretList,
 	PlaceWispV2SecretRotate,
+	PlaceWispV2SiteAwaitRecord,
 	PlaceWispV2SiteDelete,
 	PlaceWispV2SiteGetDomains,
 	PlaceWispV2SiteGetList,
@@ -33,6 +34,7 @@ import { Elysia } from 'elysia'
 import { accountLimits } from '../lib/account-limits'
 import { publishDomainCacheInvalidation } from '../lib/cache-invalidation'
 import type * as database from '../lib/db'
+import { type DeployProgress, DeployProgressError } from '../lib/deploy-progress'
 import { verifyCustomDomain } from '../lib/dns-verify'
 import { extractWispHandle, isValidHandle, normalizeDomain, toDomain, validateCustomDomain } from '../lib/domain-utils'
 import type { BackfillResult } from '../lib/pds-backfill'
@@ -322,6 +324,8 @@ export type XrpcRouteDeps = Pick<
 	syncSitesFromPublicRepo: (did: string) => Promise<BackfillResult>
 	/** The Redis fences behind site.getList's needsAttention. */
 	connectSiteFenceReader: () => Promise<SiteFenceReader | null>
+	/** Progress of the caller's own deploys, behind site.awaitRecord. */
+	deployProgress: DeployProgress
 }
 
 /**
@@ -341,6 +345,7 @@ export const createXrpcRoutes = (deps: XrpcRouteDeps) => {
 		deleteWebhookSecret,
 		deleteWispDomain,
 		connectSiteFenceReader,
+		deployProgress,
 		eventualRead,
 		getCustomDomainInfo,
 		getDomainsBySite,
@@ -1010,6 +1015,33 @@ export const createXrpcRoutes = (deps: XrpcRouteDeps) => {
 					throw new XRPCError({ status: 502, error: 'UpstreamFailure', message: err.message })
 				}
 				throw err
+			}
+		},
+	})
+
+	methods.addQuery(PlaceWispV2SiteAwaitRecord, {
+		async handler({ params, request, signal }) {
+			const { did } = callerOf(request)
+			const { uri, cid, after } = params
+			// The router has checked the URI's syntax; only a fragment can still follow the record key.
+			const ownSites = `at://${did}/place.wisp.fs/`
+			const rkey = uri.startsWith(ownSites) ? uri.slice(ownSites.length) : ''
+			if (!rkey || rkey.includes('#')) invalidRequest('uri must name one of your own place.wisp.fs records')
+			// The lexicon's minimum; the generated validator does not carry it.
+			if (after !== undefined && (!Number.isSafeInteger(after) || after < 0)) invalidRequest('invalid revision')
+
+			try {
+				const progress = await deployProgress.read({ did, rkey, cid }, { after, signal })
+				return json({ uri, cid, ...progress }, { headers: { 'cache-control': 'no-store' } })
+			} catch (err) {
+				if (!(err instanceof DeployProgressError)) throw err
+				const overloaded = err.kind === 'overloaded'
+				throw new XRPCError({
+					status: overloaded ? 429 : 503,
+					error: overloaded ? 'Overloaded' : 'Unavailable',
+					message: err.message,
+					headers: { 'retry-after': '1' },
+				})
 			}
 		},
 	})

@@ -3,6 +3,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import type { DeployProgress, SiteCodec } from '@wispplace/site-records'
 import type { UploadLimits } from '../data/account'
 import { deployErrorText, deployPublic, limitProblem, pdsRefusedSize, uploadPrivate } from './deploy'
+import { followRollout, type Rollout } from './rollout'
 import { ANA, createWorld } from './test-world'
 
 const MB = 1024 * 1024
@@ -105,6 +106,27 @@ describe('deploying from the browser', () => {
 		const result = await deployPublic({ clients: world.ana, codec, siteName: 'soon', files: [], limits: LIMITS })
 		expect(result.fileCount).toBe(0)
 		expect(paths(world, 'soon')).toEqual([])
+	})
+
+	test('hands on the written record, which can be followed until a newer deploy replaces it', async () => {
+		const world = createWorld()
+		const deploy = () => deployPublic({ clients: world.ana, codec, siteName: 'zine', files: zine(), limits: LIMITS })
+		const follow = async ({ uri, cid }: { uri: string; cid: string }) => {
+			const seen: Rollout[] = []
+			await followRollout({
+				clients: world.ana,
+				manifest: { did: ANA, uri, cid },
+				signal: new AbortController().signal,
+				onChange: (rollout) => seen.push(rollout),
+			})
+			return seen
+		}
+		const first = await deploy()
+		expect(first.uri).toBe(`at://${ANA}/place.wisp.fs/zine`)
+		expect(await follow(first)).toEqual([{ status: 'live' }])
+		const second = await deploy()
+		expect(await follow(first)).toEqual([{ status: 'superseded' }])
+		expect(await follow(second)).toEqual([{ status: 'live' }])
 	})
 
 	test('puts a new site under the chosen subdomain', async () => {

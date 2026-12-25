@@ -64,6 +64,8 @@ export interface PublicDeploy {
 
 export interface PublicDeployResult {
 	rkey: string
+	/** The manifest record's address, as the PDS answered it. */
+	uri: string
 	/** The manifest record's CID, which is how the site list recognises this deploy. */
 	cid: string
 	fileCount: number
@@ -100,6 +102,7 @@ export async function deployPublic(request: PublicDeploy): Promise<PublicDeployR
 
 	const result: PublicDeployResult = {
 		rkey: siteName,
+		uri: written.uri,
 		cid: written.cid,
 		fileCount: written.fileCount,
 		uploadedCount: written.uploadedCount,

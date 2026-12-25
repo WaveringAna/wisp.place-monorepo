@@ -1,4 +1,6 @@
 import type { DeployProgress } from '@wispplace/site-records'
+import type { Rollout, WrittenManifest } from '../engines/rollout'
+import { plural } from '../format'
 
 export type FileStatus = 'uploading' | 'uploaded' | 'reused'
 
@@ -14,6 +16,8 @@ export interface UploadOutcome {
 	destination: string | null
 	/** Something that went wrong after the upload itself succeeded. */
 	warning?: string
+	/** The record a public deploy wrote, which wisp then has to put live. A private upload has none. */
+	manifest?: WrittenManifest
 }
 
 export interface UploadState {
@@ -26,6 +30,8 @@ export interface UploadState {
 	/** Files finished so far, uploaded or unchanged. */
 	done: number
 	outcome: UploadOutcome | null
+	/** How far wisp is with putting the finished deploy live; null when there is nothing to put live. */
+	rollout: Rollout | null
 	error: string | null
 	/** The PDS refused a file for its size, which the person can only fix with whoever runs it. */
 	pdsSizeLimit: boolean
@@ -35,6 +41,7 @@ export type UploadEvent =
 	| { type: 'start'; title: string; status: string }
 	| { type: 'progress'; progress: DeployProgress }
 	| { type: 'done'; outcome: UploadOutcome }
+	| { type: 'rollout'; manifest: WrittenManifest; rollout: Rollout }
 	| { type: 'fail'; error: string; pdsSizeLimit: boolean }
 
 export const RECENT_FILES = 8
@@ -46,6 +53,7 @@ export const idleUpload: UploadState = {
 	recent: [],
 	done: 0,
 	outcome: null,
+	rollout: null,
 	error: null,
 	pdsSizeLimit: false,
 }
@@ -82,8 +90,50 @@ export function uploadReducer(state: UploadState, event: UploadEvent): UploadSta
 			}
 		}
 		case 'done':
-			return { ...state, running: false, outcome: event.outcome }
+			return {
+				...state,
+				running: false,
+				outcome: event.outcome,
+				rollout: event.outcome.manifest ? { status: 'waiting' } : null,
+			}
+		case 'rollout': {
+			// News of a deploy the log has moved on from, perhaps another account's, is not about this one.
+			const shown = state.outcome?.manifest
+			if (shown?.uri !== event.manifest.uri || shown.cid !== event.manifest.cid) return state
+			return { ...state, rollout: event.rollout }
+		}
 		case 'fail':
 			return { ...state, running: false, error: event.error, pdsSizeLimit: event.pdsSizeLimit }
+	}
+}
+
+/** Where a deploy has got to, as the log's last line. */
+export function rolloutText(rollout: Rollout): string {
+	switch (rollout.status) {
+		case 'waiting':
+			return 'waiting for wisp to pick it up…'
+		case 'processing':
+			return rollout.filesTotal
+				? `wisp is fetching the files, ${rollout.filesCompleted ?? 0}/${rollout.filesTotal}…`
+				: 'wisp is fetching the files…'
+		case 'propagating':
+			return rollout.edgesLeft
+				? `going live, ${plural(rollout.edgesLeft, 'server')} to go…`
+				: 'going live on every server…'
+		case 'live':
+			return 'live everywhere'
+		case 'superseded':
+			return 'a newer deploy of this site replaced this one'
+		case 'rejected': {
+			const reason = rollout.reason
+				?.replaceAll(/([a-z])([A-Z])/g, '$1 $2')
+				.replaceAll(/[_-]/g, ' ')
+				.toLowerCase()
+			return `wisp could not put it live${reason ? `: ${reason}` : ''}`
+		}
+		case 'unconfirmed':
+			return rollout.why === 'timeout'
+				? 'not confirmed live yet. it is saved on your pds, and wisp may still be working on it'
+				: 'could not check whether it is live. it is saved on your pds'
 	}
 }

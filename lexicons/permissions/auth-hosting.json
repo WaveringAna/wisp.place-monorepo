@@ -29,6 +29,7 @@
             "place.wisp.v2.privateSite.listShares",
             "place.wisp.v2.privateSite.open",
             "place.wisp.v2.privateSite.revokeShare",
+            "place.wisp.v2.site.awaitRecord",
             "place.wisp.v2.site.delete",
             "place.wisp.v2.site.getDomains",
             "place.wisp.v2.site.getList",

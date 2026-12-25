@@ -118,6 +118,7 @@ async function build(scene: Scene) {
 		latency: scene === 'slow' ? [1500, 4000] : [80, 260],
 		// The firehose takes a moment to tell wisp about a write; the dashboard has to look right meanwhile.
 		listingDelay: 2500,
+		rolloutTime: 9000,
 	})
 	const { state } = network
 	const now = Date.now()
