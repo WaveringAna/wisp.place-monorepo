@@ -598,15 +598,8 @@ impl<B: Backend> Engine<B> {
         let stale = match result {
             Ok(stale) => stale,
             Err(error) => {
-                if !skip && (is_terminal(&error) || is_blob_integrity(&error)) {
-                    let reason = if is_terminal(&error) {
-                        "siteTooLarge"
-                    } else {
-                        "invalidBlob"
-                    };
-                    backend
-                        .progress(did, rkey, &record_cid, Deployment::Rejected { reason })
-                        .await;
+                if !skip {
+                    self.report_failure(id, &record_cid, &error, res).await;
                 }
                 return Err(error);
             }
@@ -681,6 +674,36 @@ impl<B: Backend> Engine<B> {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+    }
+
+    /// Say why this version will never be live, if that is what the failure means.
+    async fn report_failure(
+        &self,
+        id: &SiteId,
+        record_cid: &str,
+        error: &anyhow::Error,
+        res: &Resources,
+    ) {
+        let state = if is_terminal(error) {
+            Deployment::Rejected {
+                reason: "siteTooLarge",
+            }
+        } else if is_blob_integrity(error) {
+            // A PDS drops the blobs of a record that was replaced or deleted, so
+            // a missing one is only the owner's mistake while the record stands.
+            match self.current(id, res).await {
+                Ok(Some(current)) if current.cid == record_cid => Deployment::Rejected {
+                    reason: "invalidBlob",
+                },
+                Ok(_) => Deployment::Superseded,
+                Err(_) => return,
+            }
+        } else {
+            return;
+        };
+        self.backend()
+            .progress(&id.did, &id.rkey, record_cid, state)
+            .await;
     }
 
     async fn mark_updating(&self, site: &mut Site<'_>) {

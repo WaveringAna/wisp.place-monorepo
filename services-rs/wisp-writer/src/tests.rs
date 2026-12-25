@@ -42,6 +42,8 @@ type Object = (Bytes, HashMap<String, String>);
 struct State {
     /// The PDS: current records by site or subject, and blobs by CID.
     site: Option<Value>,
+    /// The site record's CID once another version replaced it.
+    replaced_by: Option<&'static str>,
     gateway_not_found: bool,
     subfs: HashMap<String, Value>,
     settings: Option<Result<Value, LookupError>>,
@@ -113,7 +115,7 @@ impl Backend for Memory {
         Ok(match state.site.clone() {
             Some(record) => Lookup::Present {
                 record: FsRecord::parse(record)?,
-                cid: RECORD_CID.into(),
+                cid: state.replaced_by.unwrap_or(RECORD_CID).into(),
                 pds: pds_of(did),
             },
             None => Lookup::Absent {
@@ -1146,6 +1148,46 @@ mod failures {
             assert_eq!(world.count("publish Update"), 1);
             let tokens = world.state().tokens.clone();
             assert!(tokens[0].is_some() && tokens[0] == tokens[1]);
+        }
+    }
+
+    #[tokio::test]
+    async fn blobs_gone_with_their_record_are_not_a_rejection() {
+        type Change = fn(&mut State);
+        let change_record: [(Change, &str); 3] = [
+            (|state| state.replaced_by = Some("newer"), "superseded"),
+            (|state| state.site = None, "superseded"),
+            // Not knowing whether the record stands is no reason to blame its blobs.
+            (
+                |state| {
+                    state.site = None;
+                    state.gateway_not_found = true;
+                },
+                "processing",
+            ),
+        ];
+        for (change_record, expected) in change_record {
+            let world = World::new();
+            let page = html("index.html", "<p>");
+            world.publish(std::slice::from_ref(&page));
+            let hold = Arc::new(Notify::new());
+            *world.memory().hold.lock().unwrap() = Some(hold.clone());
+            let replace = async {
+                while world.memory().active.load(Ordering::SeqCst) == 0 {
+                    tokio::task::yield_now().await;
+                }
+                change_record(&mut world.state());
+                world.state().blobs.remove(&page.cid());
+                *world.memory().hold.lock().unwrap() = None;
+                hold.notify_one();
+            };
+            let (result, ()) = tokio::join!(world.update("site"), replace);
+            assert!(matches!(
+                cause(&result.unwrap_err()),
+                BlobError::Integrity(_)
+            ));
+            let (cid, status) = world.state().progress.last().unwrap().clone();
+            assert_eq!((&*cid, &status["status"]), (RECORD_CID, &json!(expected)));
         }
     }
 
