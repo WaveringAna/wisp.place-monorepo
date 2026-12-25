@@ -1,4 +1,5 @@
 import type { PlaceWispV2SiteAwaitRecord } from '@wispplace/lexicons/atcute'
+import { SessionExpiredError } from '../accounts/types'
 import { type AccountClients, ok } from '../api/clients'
 import { errorName, errorStatus } from '../api/errors'
 
@@ -19,7 +20,7 @@ export type Rollout =
 	| { status: 'live' | 'superseded' }
 	| { status: 'rejected'; reason?: string }
 	/** Nobody can say: wisp was still at it when we stopped asking, or it could not be asked. Not a failure. */
-	| { status: 'unconfirmed'; why: 'timeout' | 'unavailable' }
+	| { status: 'unconfirmed'; why: 'timeout' | 'unavailable' | 'signIn' }
 
 /** How long to follow, in milliseconds. */
 export interface RolloutTiming {
@@ -80,6 +81,10 @@ const isPassing = (error: unknown): boolean => {
 	if (status === null) return error instanceof TypeError || error instanceof RequestTimeout
 	return status === 408 || status === 429 || (status >= 500 && status !== 501)
 }
+
+/** The sign-in ended, or dates from before wisp's permissions covered this question. */
+const needsSignIn = (error: unknown): boolean =>
+	error instanceof SessionExpiredError || errorStatus(error) === 401 || errorStatus(error) === 403
 
 class RequestTimeout extends Error {}
 
@@ -144,7 +149,9 @@ export async function followRollout(request: FollowRollout): Promise<void> {
 			after = answer.revision
 			failures = 0
 		} catch (error) {
-			if (!isPassing(error)) return report({ status: 'unconfirmed', why: 'unavailable' })
+			if (!isPassing(error)) {
+				return report({ status: 'unconfirmed', why: needsSignIn(error) ? 'signIn' : 'unavailable' })
+			}
 			const pause = Math.min(timing.backoff * 2 ** failures, timing.maxBackoff)
 			failures += 1
 			await sleep(Math.min(pause, left()), signal)

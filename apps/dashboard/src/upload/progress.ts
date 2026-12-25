@@ -132,8 +132,13 @@ export function rolloutText(rollout: Rollout): string {
 			return `wisp could not put it live${reason ? `: ${reason}` : ''}`
 		}
 		case 'unconfirmed':
-			return rollout.why === 'timeout'
-				? 'not confirmed live yet. it is saved on your pds, and wisp may still be working on it'
-				: 'could not check whether it is live. it is saved on your pds'
+			switch (rollout.why) {
+				case 'timeout':
+					return 'not confirmed live yet. it is saved on your pds, and wisp may still be working on it'
+				case 'signIn':
+					return 'saved on your pds. sign in again to see here when a deploy is live'
+				case 'unavailable':
+					return 'could not check whether it is live. it is saved on your pds'
+			}
 	}
 }

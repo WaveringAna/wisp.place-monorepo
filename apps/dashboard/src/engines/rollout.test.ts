@@ -97,14 +97,14 @@ describe('following a deploy until it is live', () => {
 	})
 
 	test('does not repeat a request that was refused, such as by a sign-in from before this existed', async () => {
-		for (const reply of [
-			refusal(403, 'ScopeMissing'),
-			refusal(401, 'AuthenticationRequired'),
-			refusal(400, 'InvalidRequest'),
-			refusal(501, 'MethodNotImplemented'),
-		]) {
+		for (const [reply, why] of [
+			[refusal(403, 'InsufficientScope'), 'signIn'],
+			[refusal(401, 'AuthenticationRequired'), 'signIn'],
+			[refusal(400, 'InvalidRequest'), 'unavailable'],
+			[refusal(501, 'MethodNotImplemented'), 'unavailable'],
+		] as const) {
 			const wisp = scripted(ANA, reply)
-			expect(await follow(wisp)).toEqual([{ status: 'unconfirmed', why: 'unavailable' }])
+			expect(await follow(wisp)).toEqual([{ status: 'unconfirmed', why }])
 			expect(wisp.asked).toHaveLength(1)
 		}
 	})
@@ -152,10 +152,10 @@ describe('giving up', () => {
 describe('on the account that deployed', () => {
 	test("each account's deploy is followed through its own connection", async () => {
 		const ana = scripted(ANA, { status: 'processing' }, { status: 'live' })
-		const neko = scripted(NEKO, refusal(403, 'ScopeMissing'))
+		const neko = scripted(NEKO, refusal(403, 'InsufficientScope'))
 		const [anas, nekos] = await Promise.all([follow(ana), follow(neko)])
 		expect(anas.at(-1)).toEqual({ status: 'live' })
-		expect(nekos).toEqual([{ status: 'unconfirmed', why: 'unavailable' }])
+		expect(nekos).toEqual([{ status: 'unconfirmed', why: 'signIn' }])
 		expect(ana.asked.every((params) => params.get('uri')?.includes(ANA))).toBe(true)
 		expect(neko.asked.every((params) => params.get('uri')?.includes(NEKO))).toBe(true)
 	})
@@ -164,7 +164,7 @@ describe('on the account that deployed', () => {
 		const world = createWorld()
 		world.network.revoke(ANA)
 		expect(await follow({ clients: world.ana, manifest: manifestOf(ANA) })).toEqual([
-			{ status: 'unconfirmed', why: 'unavailable' },
+			{ status: 'unconfirmed', why: 'signIn' },
 		])
 	})
 })

@@ -102,5 +102,6 @@ describe('after the upload', () => {
 		expect(rolloutText({ status: 'propagating', edgesLeft: 1 })).toContain('1 server to go')
 		expect(rolloutText({ status: 'rejected', reason: 'too_many_files' })).toContain('too many files')
 		expect(rolloutText({ status: 'unconfirmed', why: 'timeout' })).toStartWith('not confirmed live yet')
+		expect(rolloutText({ status: 'unconfirmed', why: 'signIn' })).toContain('sign in again')
 	})
 })
