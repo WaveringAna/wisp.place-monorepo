@@ -10,6 +10,7 @@ pub mod private;
 pub mod pull;
 pub mod serve;
 pub mod site;
+pub mod wait;
 
 use anyhow::Result;
 
@@ -19,6 +20,7 @@ pub async fn run(cli: Cli) -> Result<()> {
     match cli.command {
         None => deploy::run(cli.deploy).await,
         Some(Command::Deploy(args)) => deploy::run(args).await,
+        Some(Command::Wait(args)) => wait::run(args).await,
         Some(Command::Pull(args)) => pull::run(args).await,
         Some(Command::Serve(args)) => serve::run(args).await,
         Some(Command::List(args)) => list::run(args).await,

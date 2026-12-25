@@ -16,6 +16,12 @@ const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "�
 /// In-flight rows a progress element shows before summarising the rest.
 const MAX_VISIBLE_ITEMS: usize = 4;
 
+/// The widest a bar gets.
+const BAR_CELLS: usize = 32;
+
+/// How much of a bar of unknown length is lit.
+const SWEEP_CELLS: usize = 6;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelStatus {
     /// Healthy and waiting for events: a slowly breathing dot.
@@ -59,9 +65,29 @@ pub(crate) struct ProgressState {
     pub direction: Direction,
 }
 
+/// Where one stage of a [`Step`] list stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepState {
+    Done,
+    Active,
+    Pending,
+}
+
+/// One row of a steps element.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub state: StepState,
+    pub label: String,
+    /// Finished and total items. An active step without one shows a sweeping bar.
+    pub count: Option<(u64, u64)>,
+    /// The muted line under an active step; empty for none.
+    pub detail: String,
+}
+
 pub(crate) enum Node {
     Spinner(String),
     Progress(ProgressState),
+    Steps(Vec<Step>),
     Panel {
         status: PanelStatus,
         lines: Vec<Line<'static>>,
@@ -88,6 +114,7 @@ impl Node {
     pub(crate) fn animated(&self) -> bool {
         match self {
             Self::Spinner(_) | Self::Progress(_) => true,
+            Self::Steps(steps) => steps.iter().any(|step| step.state == StepState::Active),
             Self::Panel { status, .. } => matches!(status, PanelStatus::Live | PanelStatus::Busy),
             Self::Prompt(_) => false,
         }
@@ -103,6 +130,10 @@ impl Node {
                 ])]
             }
             Self::Progress(state) => render_progress(state, width, tick),
+            Self::Steps(steps) => steps
+                .iter()
+                .flat_map(|step| render_step(step, width, tick))
+                .collect(),
             Self::Panel { status, lines } => render_panel(*status, lines, tick),
             Self::Prompt(prompt) => prompt.render(),
         }
@@ -172,11 +203,65 @@ fn bar(fraction: f64, cells: usize) -> Vec<Span<'static>> {
     if half {
         spans.push(Span::styled("╸", accent_style()));
     }
-    spans.push(Span::styled(
-        "━".repeat(rest),
-        muted_style().add_modifier(Modifier::DIM),
-    ));
+    spans.push(empty_track(rest));
     spans
+}
+
+fn empty_track(cells: usize) -> Span<'static> {
+    Span::styled("━".repeat(cells), muted_style().add_modifier(Modifier::DIM))
+}
+
+/// A bar for work of unknown size: a short run of accent cells that crosses the
+/// muted track from left to right, leaves it, and comes round again.
+fn sweep(tick: u64, cells: usize) -> Vec<Span<'static>> {
+    let head = tick as usize % (cells + SWEEP_CELLS);
+    let start = head.saturating_sub(SWEEP_CELLS).min(cells);
+    let end = head.min(cells);
+    vec![
+        empty_track(start),
+        Span::styled("━".repeat(end - start), accent_style()),
+        empty_track(cells - end),
+    ]
+}
+
+/// `⠹ label  ━━━━━━╸━━━━━  5/10`, without the bar where there is no room for it.
+fn work_line(label: &str, count: Option<(u64, u64)>, width: u16, tick: u64) -> Line<'static> {
+    let counter = count.map(|(done, total)| format!("  {done}/{total}"));
+    let counter_width = counter.as_ref().map_or(0, |counter| counter.width());
+    // "⠹ " + label + "  " + bar + counter
+    let fixed = 2 + label.width() + 2 + counter_width;
+    let cells = (width as usize).saturating_sub(fixed).min(BAR_CELLS);
+
+    let mut spans = vec![
+        spinner_frame(tick),
+        Span::raw(" "),
+        s::bold(label.to_owned()),
+    ];
+    if cells >= 8 {
+        spans.push(Span::raw("  "));
+        spans.extend(match count {
+            Some((_, 0)) => bar(0.0, cells),
+            Some((done, total)) => bar(done as f64 / total as f64, cells),
+            None => sweep(tick, cells),
+        });
+    }
+    spans.extend(counter.map(Span::raw));
+    Line::from(spans)
+}
+
+fn render_step(step: &Step, width: u16, tick: u64) -> Vec<Line<'static>> {
+    let still = |glyph| Line::from(vec![glyph, Span::raw(" "), s::muted(step.label.clone())]);
+    match step.state {
+        StepState::Done => vec![still(s::ok("✓"))],
+        StepState::Pending => vec![still(s::muted("○"))],
+        StepState::Active => {
+            let detail = (!step.detail.is_empty())
+                .then(|| Line::from(vec![Span::raw("  "), s::muted(step.detail.clone())]));
+            std::iter::once(work_line(&step.label, step.count, width, tick))
+                .chain(detail)
+                .collect()
+        }
+    }
 }
 
 /// Shorten `text` to `max` display columns, keeping its end (the file name is
@@ -202,31 +287,10 @@ pub(crate) fn truncate_start(text: &str, max: usize) -> String {
 }
 
 fn render_progress(state: &ProgressState, width: u16, tick: u64) -> Vec<Line<'static>> {
-    let width = width as usize;
-    let counter = format!("{}/{}", state.done, state.total);
-    // "⠹ " + label + "  " + bar + "  " + counter
-    let fixed = 2 + state.label.width() + 2 + 2 + counter.width();
-    let cells = width.saturating_sub(fixed).clamp(0, 32);
-    let fraction = if state.total == 0 {
-        0.0
-    } else {
-        state.done as f64 / state.total as f64
-    };
+    let count = Some((state.done, state.total));
+    let mut lines = vec![work_line(&state.label, count, width, tick)];
 
-    let mut head = vec![
-        spinner_frame(tick),
-        Span::raw(" "),
-        s::bold(state.label.clone()),
-    ];
-    if cells >= 8 {
-        head.push(Span::raw("  "));
-        head.extend(bar(fraction, cells));
-    }
-    head.push(Span::raw("  "));
-    head.push(Span::raw(counter));
-    let mut lines = vec![Line::from(head)];
-
-    let name_room = width.saturating_sub(4);
+    let name_room = (width as usize).saturating_sub(4);
     for item in state.items.iter().take(MAX_VISIBLE_ITEMS) {
         let detail_width = item.detail.width();
         let name_width = name_room.saturating_sub(detail_width + 2).min(48);
@@ -288,6 +352,48 @@ mod tests {
         assert!(out[0].contains("Uploading") && out[0].ends_with("5/10"));
         assert_eq!(out.len(), 1 + MAX_VISIBLE_ITEMS + 1);
         assert_eq!(out[5], "  +2 more in flight · 3 uploaded · 2 reused");
+    }
+
+    #[test]
+    fn steps_show_a_bar_and_detail_only_while_active() {
+        let step = |state, count| Step {
+            state,
+            label: "Copying files".into(),
+            count,
+            detail: "reconnecting".into(),
+        };
+        let steps = Node::Steps(vec![
+            step(StepState::Done, None),
+            step(StepState::Active, Some((5, 10))),
+            step(StepState::Pending, None),
+        ]);
+        assert!(steps.animated());
+        let out = text(&steps.render(60, 0));
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[0], "✓ Copying files");
+        assert!(out[1].starts_with("⠋ Copying files  ━") && out[1].ends_with("━  5/10"));
+        assert_eq!(out[2], "  reconnecting");
+        assert_eq!(out[3], "○ Copying files");
+
+        // Too narrow for a bar, the words still fit.
+        let narrow = text(&render_step(&step(StepState::Active, Some((5, 10))), 24, 0));
+        assert_eq!(narrow[0], "⠋ Copying files  5/10");
+        assert!(!Node::Steps(vec![step(StepState::Done, None)]).animated());
+    }
+
+    #[test]
+    fn sweep_crosses_the_track_without_changing_its_length() {
+        let lit = |tick| {
+            let spans = sweep(tick, 10);
+            let widths: Vec<_> = spans.iter().map(Span::width).collect();
+            assert_eq!(widths.iter().sum::<usize>(), 10);
+            (widths[0], widths[1])
+        };
+        assert_eq!(lit(0), (0, 0));
+        assert_eq!(lit(3), (0, 3));
+        assert_eq!(lit(8), (2, 6));
+        assert_eq!(lit(14), (8, 2));
+        assert_eq!(lit(16), lit(0));
     }
 
     #[test]

@@ -1,10 +1,14 @@
 //! Deployment orchestrates repository effects around the pure tree/split planner.
 
-use crate::deploy::{repo, repo::SiteRepo, upload};
+use crate::deploy::{
+    repo,
+    repo::{SiteRepo, Written},
+    upload,
+};
 use crate::{
     auth::{self, AuthOptions},
     cli::DeployArgs,
-    commands::address,
+    commands::{address, wait},
     prompts,
     xrpc::{self, bind_auth_status, items},
 };
@@ -237,6 +241,9 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
         bail!("At most {MAX_HEADERS} --header values are allowed");
     }
     let service = xrpc::parse_service_did(args.service.as_deref())?;
+    // What following this deploy later takes, before the arguments are used up.
+    let db = args.db.db.clone();
+    let one_off_password = args.password.is_some();
     let mut spinner = wispplace_ui::spinner("Authenticating...");
     let authenticated = auth::authenticate(
         args.handle.as_deref(),
@@ -431,8 +438,10 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
     // Every subfs record any attempt wrote, so a retried attempt's leftovers
     // are cleaned up with the old site's.
     let mut written = BTreeSet::new();
-    let writes = match put_manifest(&agent, &did, &site, &uploads, &mut written).await {
-        Ok(writes) => writes,
+    let (written_manifest, writes) = match put_manifest(&agent, &did, &site, &uploads, &mut written)
+        .await
+    {
+        Ok(written) => written,
         Err(error) if repo::http_status(&error) == Some(500) => {
             wispplace_ui::warning(
                 "[Deploy] Manifest put failed with 500, retrying with base64 encoding for text files...",
@@ -505,10 +514,7 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
     if let Some(url) = preview_url {
         wispplace_ui::out(labelled("Preview URL", s::link(url)));
     }
-    wispplace_ui::out(labelled(
-        "URI",
-        s::muted(format!("at://{did}/place.wisp.fs/{site}")),
-    ));
+    wispplace_ui::out(labelled("URI", s::muted(written_manifest.uri.clone())));
     if let Some(url) = deploy_url(reported.as_deref(), held, &site) {
         wispplace_ui::out(labelled("URL", s::link(url)));
     } else {
@@ -526,22 +532,52 @@ pub async fn run(mut args: DeployArgs) -> Result<()> {
             ));
         }
     }
+    let receipt = if args.wait {
+        "Manifest written to the PDS."
+    } else {
+        "Deployed successfully!"
+    };
     if prompted {
-        wispplace_ui::outro("Deployed successfully!");
+        wispplace_ui::outro(receipt);
     } else {
         wispplace_ui::blank();
-        wispplace_ui::success("Deployed successfully!");
+        wispplace_ui::success(receipt);
+    }
+    if args.wait {
+        match wait::until_settled(&agent, &service, &written_manifest).await {
+            Ok(wait::Outcome::Settled(answer)) => return wait::verdict(&answer),
+            Ok(wait::Outcome::Unconfirmed { last, trouble }) => {
+                wispplace_ui::warning(wait::unconfirmed(last.as_ref(), trouble.as_ref()));
+            }
+            Err(error) => {
+                wispplace_ui::warning(format!("Could not follow this deploy: {error:#}"));
+            }
+        }
+    }
+    wispplace_ui::info("To see when it is live on every server, run:");
+    // On a line of its own, and unwrapped, so it can be copied whole.
+    let service = args.service.is_some().then_some(service.as_str());
+    wispplace_ui::note(format!(
+        "  {}",
+        wait::command(&written_manifest, service, db.as_deref())
+    ));
+    if one_off_password {
+        wispplace_ui::info("It reads the app password from WISPCTL_APP_PASSWORD.");
+    }
+    if args.wait {
+        wispplace_ui::exit(wait::EXIT_UNCONFIRMED);
     }
     Ok(())
 }
 
+/// Write the manifest and its subfs records: the manifest as written, and the keys it uses.
 async fn put_manifest(
     repo: &impl SiteRepo,
     did: &str,
     site: &str,
     uploads: &[(String, UploadResult)],
     written: &mut BTreeSet<String>,
-) -> Result<BTreeSet<String>> {
+) -> Result<(Written, BTreeSet<String>)> {
     let root = build_tree(uploads);
     // Millisecond precision, like JavaScript's toISOString in the old CLI.
     let created_at: Datetime = chrono::Utc::now()
@@ -576,9 +612,10 @@ async fn put_manifest(
     if let Some(spinner) = splitting {
         spinner.succeed(format!("Created {} subfs records", keys.len()));
     }
-    repo.put(site, manifest(site, &plan.directory, &created_at))
+    let manifest = repo
+        .put(site, manifest(site, &plan.directory, &created_at))
         .await?;
-    Ok(keys)
+    Ok((manifest, keys))
 }
 
 fn split_message(message: wispplace_core::split::SplitMessage) -> String {

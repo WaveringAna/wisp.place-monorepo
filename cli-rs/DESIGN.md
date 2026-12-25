@@ -191,6 +191,30 @@ shared host; `site_host` mirrors the service's rule.
 cd packages/@wispplace/constants && bun -e "import { buildWispScopes, WISP_CLI_PERMISSION_SETS, wispCliRequiredCapabilities, describeCapability } from '@wispplace/constants'; process.stdout.write(JSON.stringify({ ...buildWispScopes(WISP_CLI_PERMISSION_SETS), cliRequired: wispCliRequiredCapabilities().map(describeCapability) }) + '\n')" > ../../../cli-rs/crates/wispplace-core/src/scopes.fixture.json
 ```
 
+### Following a deploy
+
+A deploy is done when the PDS has the manifest; the service then copies the files and tells its servers.
+`wispctl wait <at-uri> <cid>` follows that for one exact manifest through `place.wisp.v2.site.awaitRecord`.
+
+- `deploy` does not wait. It ends by printing the `wait` command for the URI and CID `putRecord` returned,
+  on stderr and unwrapped on its own line, so stdout stays as it was. The URI's DID names the account.
+  `--service` is added when the deploy was given one (flag or `WISPCTL_SERVICE`), `--db` as an absolute path
+  when it was given one. A password is never printed: after `--password`, a line names `WISPCTL_APP_PASSWORD`.
+- The first call takes the current snapshot; each later one passes `after=<revision>` and the service holds it
+  for up to 5 seconds. Calls start at least 1 second apart, are given up after 15, and stop after 120 overall.
+  Connection failures, 408, 429 and 5xx (except 501) are retried after a jittered 1 to 10 second pause; any
+  other refusal ends the wait. An answer about another URI or CID is an error.
+- Only `live` succeeds. `wait` exits 0 for it, 1 when the deploy was rejected or superseded or the service
+  refused the query, and 2 when two minutes pass without an answer: unconfirmed, not failed.
+- `deploy --wait` (off by default, not on `preview deploy`) waits after printing its results. `rejected` and
+  `superseded` exit 1. Unconfirmed, or a service that cannot follow deploys, is a warning with the `wait`
+  command and exit 2. The record is written, but only a confirmed live deploy exits 0.
+- On a terminal the three stages show as steps, with a bar for counted files and a sweeping one otherwise,
+  and collapse into `✓ Live on every server`. Plain output prints only the last line. `wait --json` prints the
+  service's last snapshot on stdout, or nothing if there never was one.
+- The method belongs in `WISP_CLI_OPTIONAL_LXMS`: older sessions still deploy, and only following asks them
+  to log in again.
+
 ### Pull-request previews
 
 `wispctl preview enable` and `disable` (2.0.3+) write and delete the `place.wisp.v2.wh`

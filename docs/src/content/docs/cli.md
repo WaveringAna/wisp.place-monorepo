@@ -167,9 +167,30 @@ wispctl deploy your-handle.bsky.social \
   --site my-site
 ```
 
-The deploy ends with the site's `URL:` line. Once you hold a wisp subdomain, the site is at
+The deploy prints the site's `URL:` line. Once you hold a wisp subdomain, the site is at
 `https://my-site--alice.sites.wisp.place/`. Without one, it is at
 `https://sites.wisp.place/your-handle/my-site`.
+
+### Check when a deploy is live
+
+A normal deploy returns after writing to your PDS. Copy the `wispctl wait` command it prints to follow
+that exact version, even from another directory. It includes both the record URI and the CID. Use the
+same account. If you deployed with an app password, set `WISPCTL_APP_PASSWORD` again.
+
+```bash
+wispctl wait <at-uri> <cid>
+wispctl wait <at-uri> <cid> --json
+wispctl deploy alice.test --path ./dist --site blog --wait
+```
+
+On a terminal, the display follows file progress and lists servers that have not acknowledged the
+change. `wait --json` writes the last snapshot to stdout if one was available. For automation, use
+`deploy --wait` to do both steps in one command. Both waits stop after two minutes. Exit 0 means live,
+1 means a rejection, supersession or command error, and 2 means the write succeeded but readiness is
+unconfirmed. You can check again without uploading. Progress expires after an hour.
+
+Only public site manifests have this progress record. If an older sign-in lacks permission to check
+it, sign in again after the host updates its permission sets.
 
 ### Site Addresses
 
@@ -398,6 +419,7 @@ Options:
       --password <password>  App password for headless authentication (or set WISPCTL_APP_PASSWORD)
       --db <path>            Account database path [default: ~/.config/wispctl/state.sqlite]
       --subdomain <label|domain>  Your wisp subdomain the site lives under
+      --wait                 Wait up to two minutes for every configured server
   -y, --yes                  Skip confirmation prompts
   -q, --quiet                Suppress progress output (or set WISPCTL_NO_PROGRESS=1)
   -h, --help                 Print help

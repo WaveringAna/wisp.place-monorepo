@@ -13,6 +13,13 @@ use jacquard::{
 use serde::{Serialize, de::DeserializeOwned};
 use std::time::Duration;
 
+/// The record a write left, as the PDS reported it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    pub uri: String,
+    pub cid: String,
+}
+
 /// What deploy needs from a repository. Records are addressed by collection
 /// type; writes always go to the authenticated account's repo.
 pub trait SiteRepo {
@@ -22,7 +29,11 @@ pub trait SiteRepo {
         R: Collection + From<CollectionOutput<R>>,
         CollectionOutput<R>: DeserializeOwned,
         CollectionErr<R>: Send + Sync + 'static;
-    async fn put<R: Collection + Serialize + Clone>(&self, rkey: &str, record: R) -> Result<()>;
+    async fn put<R: Collection + Serialize + Clone>(
+        &self,
+        rkey: &str,
+        record: R,
+    ) -> Result<Written>;
     async fn delete<R: Collection + Serialize>(&self, rkey: &str) -> Result<()>;
     async fn upload(&self, bytes: bytes::Bytes) -> Result<BlobRef>;
     async fn list_sites(&self, did: &str) -> Result<Vec<String>>;
@@ -46,11 +57,18 @@ impl<A: AgentSession + IdentityResolver> SiteRepo for Agent<A> {
         Ok(R::from(output))
     }
 
-    async fn put<R: Collection + Serialize + Clone>(&self, rkey: &str, record: R) -> Result<()> {
+    async fn put<R: Collection + Serialize + Clone>(
+        &self,
+        rkey: &str,
+        record: R,
+    ) -> Result<Written> {
         let rkey = record_key(rkey)?;
         retry_transport(|| async {
-            self.put_record::<R>(rkey.clone(), record.clone()).await?;
-            Ok(())
+            let output = self.put_record::<R>(rkey.clone(), record.clone()).await?;
+            Ok(Written {
+                uri: output.uri.as_str().to_owned(),
+                cid: output.cid.as_str().to_owned(),
+            })
         })
         .await
     }
@@ -131,7 +149,7 @@ where
 }
 
 /// Whether `error` failed below HTTP: no response arrived at all.
-fn is_transport(error: &anyhow::Error) -> bool {
+pub fn is_transport(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause
             .downcast_ref::<jacquard::error::ClientError>()

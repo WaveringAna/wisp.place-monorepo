@@ -3,7 +3,7 @@
 use std::thread::sleep;
 use std::time::Duration;
 
-use wispplace_ui::{Choice, Direction, Line, PanelStatus, TextPrompt, s};
+use wispplace_ui::{Choice, Direction, Line, PanelStatus, Step, StepState, TextPrompt, s};
 
 fn pause(ms: u64) {
     sleep(Duration::from_millis(ms));
@@ -127,11 +127,46 @@ fn serve() {
     pause(1500);
 }
 
+fn wait() {
+    let stage = |active: usize, count: Option<(u64, u64)>, detail: &str| {
+        [
+            "Finding the deploy",
+            "Copying files",
+            "Reaching every server",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(index, label)| Step {
+            state: match index.cmp(&active) {
+                std::cmp::Ordering::Less => StepState::Done,
+                std::cmp::Ordering::Equal => StepState::Active,
+                std::cmp::Ordering::Greater => StepState::Pending,
+            },
+            label: (*label).to_owned(),
+            count: count.filter(|_| index == active),
+            detail: detail.to_owned(),
+        })
+        .collect()
+    };
+    let steps = wispplace_ui::steps(stage(0, None, ""));
+    pause(2500);
+    for done in (0..=120).step_by(8) {
+        steps.set(stage(1, Some((done, 120)), ""));
+        pause(150);
+    }
+    steps.set(stage(2, None, "waiting for ams1, sin1"));
+    pause(1800);
+    steps.set(stage(2, None, "waiting for sin1"));
+    pause(1200);
+    steps.succeed("Live on every server");
+}
+
 fn main() {
     let _guard = wispplace_ui::init(wispplace_ui::Options::default());
     match std::env::args().nth(1).as_deref() {
         Some("menus") => menus(),
         Some("serve") => serve(),
+        Some("wait") => wait(),
         _ => deploy(),
     }
 }

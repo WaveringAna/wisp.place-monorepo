@@ -55,23 +55,12 @@ pub async fn set(
     }
     xrpc::call::<site::set_address::SetAddress>(agent, service, input)
         .await
-        .map_err(|error| relogin(error, "Changing the site address"))
+        .map_err(|error| xrpc::relogin(error, "Changing the site address"))
 }
 
 /// Make `domain` the account default.
 pub async fn set_default(agent: &WispAgent, service: &str, domain: &str) -> Result<Value> {
     xrpc::call::<domain::set_default::SetDefault>(agent, service, json!({"domain": domain}))
         .await
-        .map_err(|error| relogin(error, "Changing the default address"))
-}
-
-/// Sessions minted before the address methods existed were never granted them.
-fn relogin(error: anyhow::Error, action: &str) -> anyhow::Error {
-    if xrpc::is_permission_error(&error) {
-        anyhow::anyhow!(
-            "{action} was refused; run `wispctl login <handle>` again, or use an app password"
-        )
-    } else {
-        error
-    }
+        .map_err(|error| xrpc::relogin(error, "Changing the default address"))
 }

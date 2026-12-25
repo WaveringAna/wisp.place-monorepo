@@ -163,13 +163,24 @@ impl std::error::Error for Refused {}
 
 /// Whether a call was refused for want of a grant, as a session minted before
 /// a method existed is refused it.
-pub fn is_permission_error(error: &anyhow::Error) -> bool {
+fn is_permission_error(error: &anyhow::Error) -> bool {
     let denied = |status: u16| matches!(status, 401 | 403);
     error.chain().any(|cause| {
         cause.downcast_ref::<Refused>().is_some_and(|refused| {
             denied(refused.status) || refused.message.to_ascii_lowercase().contains("scope")
         })
     }) || crate::deploy::repo::http_status(error).is_some_and(denied)
+}
+
+/// Sessions minted before a method existed were never granted it.
+pub fn relogin(error: anyhow::Error, action: &str) -> anyhow::Error {
+    if is_permission_error(&error) {
+        anyhow::anyhow!(
+            "{action} was refused; run `wispctl login <handle>` again, or use an app password"
+        )
+    } else {
+        error
+    }
 }
 
 pub fn json(data: &Value) -> Result<()> {

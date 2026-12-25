@@ -4,6 +4,7 @@
 // Any manual changes will be overwritten on the next regeneration.
 
 //! Generated bindings for the `place.wisp.v2.site` Lexicon namespace/module.
+pub mod await_record;
 pub mod delete;
 pub mod get_domains;
 pub mod get_list;

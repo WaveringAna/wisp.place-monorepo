@@ -37,6 +37,8 @@ pub struct Cli {
 pub enum Command {
     /// Deploy a static site to wisp.place
     Deploy(DeployArgs),
+    /// Wait until a deploy is live on every wisp server
+    Wait(WaitArgs),
     /// Download a site from wisp.place to a local directory
     Pull(PullArgs),
     /// Serve a site locally with live updates from firehose
@@ -247,9 +249,24 @@ pub struct DeployArgs {
     /// Service DID to proxy through
     #[arg(long, env = "WISPCTL_SERVICE", value_name = "did:...")]
     pub service: Option<String>,
+    /// Wait up to two minutes for the deploy to be live on every wisp server
+    #[arg(long)]
+    pub wait: bool,
     /// Set by `preview deploy`: take the preview claim from this repo's preview webhook.
     #[arg(skip)]
     pub preview_hook: Option<crate::commands::preview::HookRef>,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct WaitArgs {
+    /// URI of the deployed site record, at://<did>/place.wisp.fs/<site>
+    #[arg(value_name = "at-uri", value_parser = crate::commands::wait::parse_manifest_uri)]
+    pub uri: crate::commands::wait::ManifestUri,
+    /// CID of that record, which names this deploy and no later one
+    #[arg(value_parser = crate::commands::wait::parse_cid)]
+    pub cid: String,
+    #[command(flatten)]
+    pub xrpc: XrpcOptions,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -658,6 +675,36 @@ mod tests {
                 .chain(["--sha", "abcdef0", "--site", "blog"]);
             let error = Cli::try_parse_from(args).unwrap_err();
             assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+    }
+
+    #[test]
+    fn deploy_waits_only_when_asked() {
+        assert!(!parse(&["alice.test", "--site", "blog"]).deploy.wait);
+        assert!(
+            parse(&["alice.test", "--site", "blog", "--wait"])
+                .deploy
+                .wait
+        );
+    }
+
+    #[test]
+    fn wait_checks_its_arguments_before_anything_runs() {
+        let uri = "at://did:plc:untyra7qun43gbecoft5cglc/place.wisp.fs/blog";
+        let cid = "bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku";
+        let cli = parse(&["wait", uri, cid, "--json"]);
+        assert!(matches!(cli.command, Some(Command::Wait(args)) if args.xrpc.json));
+        for args in [
+            vec!["wait"],
+            vec!["wait", uri],
+            vec!["wait", cid, uri],
+            vec!["wait", uri, "bafy"],
+        ] {
+            assert!(
+                Cli::try_parse_from(std::iter::once("wispctl").chain(args.iter().copied()))
+                    .is_err(),
+                "{args:?}"
+            );
         }
     }
 

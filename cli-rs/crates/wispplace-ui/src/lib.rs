@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub use ratatui::text::{Line, Span};
 pub use theme::{ColorSupport, Palette, palette, s};
 
-pub use live::{Direction, PanelStatus};
+pub use live::{Direction, PanelStatus, Step, StepState};
 pub use prompt::{Choice, PromptError, TextPrompt};
 
 use live::Node;
@@ -359,6 +359,43 @@ impl Progress {
 }
 
 impl Drop for Progress {
+    fn drop(&mut self) {
+        if !self.done {
+            rt().remove(self.id, Vec::new());
+        }
+    }
+}
+
+/// Work that moves through known stages, some of them of unknown length:
+///
+/// ```text
+/// ✓ Finding the deploy
+/// ⠹ Copying files  ━━━━━━━━━━━━━━━╸━━━━━━━━━━━━  212/412
+/// ○ Reaching every server
+/// ```
+pub struct Steps {
+    id: u64,
+    done: bool,
+}
+
+pub fn steps(steps: Vec<Step>) -> Steps {
+    let id = next_id();
+    rt().upsert(id, Node::Steps(steps));
+    Steps { id, done: false }
+}
+
+impl Steps {
+    pub fn set(&self, steps: Vec<Step>) {
+        rt().upsert(self.id, Node::Steps(steps));
+    }
+
+    pub fn succeed(mut self, message: impl Into<String>) {
+        self.done = true;
+        rt().remove(self.id, vec![glyph_line(s::ok("✓"), message.into())]);
+    }
+}
+
+impl Drop for Steps {
     fn drop(&mut self) {
         if !self.done {
             rt().remove(self.id, Vec::new());
