@@ -35,9 +35,9 @@ use `EVAL` for the expiring records and acknowledgement sets under `<stream>:dep
 acknowledges a successful purge on durable replay. Losing an acknowledgement, for example on a hard
 restart, can leave a deploy unconfirmed even after it is serving. These records expire after one hour.
 
-Roll out the worker and all edges before enabling the query on main-app. Publish the updated
-`place.wisp.authHosting` and `place.wisp.authFullAccess` permission sets before distributing clients.
-Old sessions can still deploy but may need a new sign-in to check progress.
+Publish the updated `place.wisp.authHosting` and `place.wisp.authFullAccess` permission sets first, then
+roll out the worker and all edges, then main-app. The dashboard asks people whose sign-in lacks the query
+to sign in again, which only helps once the sets are published. Old sessions can still deploy meanwhile.
 
 ## Data paths
 
