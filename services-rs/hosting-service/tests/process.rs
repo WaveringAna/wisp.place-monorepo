@@ -409,6 +409,7 @@ async fn serves_sites_and_follows_their_changes() {
         .env("DATABASE_URL", &services.database_url)
         .env("REDIS_URL", &services.redis_url)
         .env("WISP_CACHE_INVALIDATION_STREAM", &services.stream)
+        .env("WISP_EDGE_ID", "edge-1")
         .env("WISP_LABELER_DID", LABELER);
     let hosting = start(command);
     let healthy = || hosting.get("x", "/health").starts_with("HTTP/1.1 200");
@@ -444,6 +445,29 @@ async fn serves_sites_and_follows_their_changes() {
     wait_for("the remap", Duration::from_secs(3), || {
         home("alice.wisp.place").contains("<h1>blog</h1>")
     });
+
+    let token = "0b9f2c4e-6a1d-4c3b-8e5f-7a9d0c1b2e3f";
+    let update = [
+        ("action", "update"),
+        ("did", ALICE),
+        ("rkey", "shop"),
+        ("token", token),
+    ];
+    services.announce(&update).await;
+    let acks = format!("{}:deploy:v1:ack:{token}", services.stream);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let edges: Vec<String> = redis::cmd("SMEMBERS")
+            .arg(&acks)
+            .query_async(&mut services.redis)
+            .await
+            .unwrap();
+        if edges == ["edge-1"] {
+            break;
+        }
+        assert!(Instant::now() < deadline, "acknowledged by {edges:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     let mut relay = TcpStream::connect(("127.0.0.1", hosting.port)).unwrap();
     let dial = format!(
@@ -485,6 +509,7 @@ async fn serves_sites_and_follows_their_changes() {
     assert!(visits.contains(r#""rkey":"blog""#), "{visits}");
     let _: i64 = redis::cmd("DEL")
         .arg(&services.stream)
+        .arg(&acks)
         .query_async(&mut services.redis)
         .await
         .unwrap();

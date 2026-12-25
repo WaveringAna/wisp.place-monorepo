@@ -71,13 +71,16 @@ fn edge() -> Edge {
     let db = sqlx::postgres::PgPoolOptions::new()
         .connect_lazy("postgres://unused@localhost/unused")
         .unwrap();
-    let env = Env::from([("WISP_CACHE_INVALIDATION_BLOCK_MS".into(), "50".into())]);
+    let env = Env::from([
+        ("WISP_CACHE_INVALIDATION_BLOCK_MS".into(), "50".into()),
+        ("WISP_EDGE_ID".into(), "edge-1".into()),
+    ]);
     let config = Config {
         read_timeout: Duration::from_millis(500),
         ping_interval: Duration::from_millis(40),
         ping_timeout: Duration::from_millis(100),
         replay_retry: Duration::from_millis(20),
-        ..Config::from_env(&env)
+        ..Config::from_env(&env).unwrap()
     };
     let invalidator = Invalidator::new(
         config,
@@ -224,6 +227,80 @@ async fn a_panicking_listener_holds_back_nothing() {
     assert_eq!(edge.cursor(), StreamId(1, 0));
 }
 
+const TOKEN: &str = "0b9f2c4e-6a1d-4c3b-8e5f-7a9d0c1b2e3f";
+
+fn deploy(action: Action, token: &str, id: StreamId) -> Message {
+    let event = Event::Site {
+        action,
+        did: D.into(),
+        rkey: "s".into(),
+        token: Some(token.into()),
+    };
+    Message {
+        event,
+        stream_id: Some(id),
+    }
+}
+
+/// The IDs of entries added to the stream one after another, just now.
+fn recent_ids<const N: usize>() -> [StreamId; N] {
+    let now = now_ms() as u64;
+    std::array::from_fn(|n| StreamId(now, n as u64))
+}
+
+impl Edge {
+    fn acks(&self) -> &Acks {
+        self.invalidator.acks.as_ref().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn only_a_replayed_update_is_acknowledged() {
+    let edge = edge();
+    let [live, updating, settings, deleted, updated] = recent_ids();
+    let update = deploy(Action::Update, TOKEN, live);
+    edge.live(update).await.unwrap();
+    for (action, id) in [
+        (Action::Updating, updating),
+        (Action::Settings, settings),
+        (Action::Delete, deleted),
+    ] {
+        edge.replay(deploy(action, TOKEN, id)).await.unwrap();
+    }
+    assert!(edge.acks().tokens().is_empty());
+    let update = deploy(Action::Update, TOKEN, updated);
+    edge.replay(update.clone()).await.unwrap();
+    edge.replay(update).await.unwrap();
+    assert_eq!(edge.acks().tokens(), [TOKEN]);
+}
+
+#[tokio::test]
+async fn a_failed_purge_is_acknowledged_only_once_it_succeeds() {
+    let edge = edge();
+    let [id] = recent_ids();
+    let update = deploy(Action::Update, TOKEN, id);
+    edge.tiers.failing_purges.store(1, Ordering::SeqCst);
+    assert!(edge.replay(update.clone()).await.is_err());
+    assert!(edge.acks().tokens().is_empty());
+    edge.replay(update).await.unwrap();
+    assert_eq!(edge.acks().tokens(), [TOKEN]);
+}
+
+#[tokio::test]
+async fn an_update_already_being_replaced_is_not_acknowledged() {
+    let edge = edge();
+    let next = "1b9f2c4e-6a1d-4c3b-8e5f-7a9d0c1b2e3f";
+    let [first, started, finished] = recent_ids();
+    let updating = deploy(Action::Updating, next, started);
+    edge.live(updating).await.unwrap();
+    let update = deploy(Action::Update, TOKEN, first);
+    edge.replay(update).await.unwrap();
+    assert!(edge.is_updating("s") && edge.acks().tokens().is_empty());
+    let update = deploy(Action::Update, next, finished);
+    edge.replay(update).await.unwrap();
+    assert_eq!(edge.acks().tokens(), [next]);
+}
+
 #[test]
 fn reads_the_oldest_entry_from_stream_info() {
     let text = |s: &str| Value::BulkString(s.as_bytes().to_vec());
@@ -266,6 +343,9 @@ struct FakeRedis {
     subscriptions: AtomicUsize,
     /// Drop every replay connection once.
     cut_reads: AtomicUsize,
+    /// The key and edge of each acknowledgement.
+    acks: Mutex<Vec<[String; 2]>>,
+    refuse_acks: AtomicBool,
 }
 
 fn bulk(text: &str) -> String {
@@ -365,6 +445,12 @@ impl FakeRedis {
                             found.concat()
                         )
                     }
+                }
+                "EVAL" if self.refuse_acks.load(Ordering::SeqCst) => "-READONLY no\r\n".into(),
+                "EVAL" => {
+                    let ack = [command[3].clone(), command[4].clone()];
+                    self.acks.lock().unwrap().push(ack);
+                    ":1\r\n".into()
                 }
                 _ => "+OK\r\n".into(),
             };
@@ -540,6 +626,26 @@ async fn replay_retries_a_failed_purge_and_a_cut_connection() {
     running.stop().await;
 }
 
+#[tokio::test]
+async fn refused_acknowledgements_hold_back_nothing_and_are_written_at_shutdown() {
+    let redis = FakeRedis::default();
+    redis.refuse_acks.store(true, Ordering::SeqCst);
+    redis.add(1, "update", "a");
+    let edge = edge();
+    let [id] = recent_ids();
+    edge.acks().push(TOKEN, id);
+    let running = run(edge, redis).await;
+    until("replayed", || running.edge.cursor() == StreamId(1, 0)).await;
+    until("healthy", || running.is_healthy()).await;
+    assert_eq!(running.edge.acks().tokens(), [TOKEN]);
+    running.redis.refuse_acks.store(false, Ordering::SeqCst);
+    let redis = running.redis.clone();
+    let edge = running.stop().await;
+    assert!(edge.acks().tokens().is_empty());
+    let key = format!("{DEFAULT_STREAM}:deploy:v1:ack:{TOKEN}");
+    assert_eq!(*redis.acks.lock().unwrap(), [[key, "edge-1".into()]]);
+}
+
 /// Panics the first time a site changes.
 #[derive(Default)]
 struct Faulty(AtomicBool);
@@ -608,6 +714,7 @@ fn the_read_timeout_always_outlasts_the_block() {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
         )
+        .unwrap()
     };
     let default = config(&[]);
     assert_eq!(default.block, Duration::from_secs(5));

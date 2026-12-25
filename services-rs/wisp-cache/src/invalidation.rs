@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use wisp_runtime::Env;
 
+use crate::acks::{Acks, edge_id_from_env};
 use crate::cursor::Cursor;
 use crate::env::{leading_positive, non_empty};
 use crate::message::{Action, CHANNEL, DEFAULT_STREAM, Event, Message, StreamId};
@@ -27,7 +28,7 @@ use crate::tiers::Tiers;
 use crate::updating::UpdatingSites;
 use crate::{EdgeHooks, Invalidated};
 
-const TARGET: &str = "cache-invalidation";
+pub(crate) const TARGET: &str = "cache-invalidation";
 /// Live events waiting to be applied. Past this they are dropped: replay delivers them anyway.
 const MAX_LIVE_BACKLOG: usize = 10_000;
 
@@ -44,10 +45,12 @@ pub(crate) struct Config {
     ping_timeout: Duration,
     replay_retry: Duration,
     max_reconnect_delay: Duration,
+    /// Names this edge when it acknowledges a deploy. None sends no acknowledgements.
+    edge_id: Option<String>,
 }
 
 impl Config {
-    pub fn from_env(env: &Env) -> Self {
+    pub fn from_env(env: &Env) -> anyhow::Result<Self> {
         let ms = |name, fallback| leading_positive(env, name, fallback);
         let block = ms("WISP_CACHE_INVALIDATION_BLOCK_MS", 5000);
         let grace = ms("WISP_CACHE_INVALIDATION_BLOCKING_GRACE_MS", 1000);
@@ -55,7 +58,7 @@ impl Config {
             "WISP_CACHE_INVALIDATION_SOCKET_TIMEOUT_MS",
             block.saturating_add(grace).saturating_add(10_000),
         );
-        Self {
+        Ok(Self {
             stream: non_empty(env, "WISP_CACHE_INVALIDATION_STREAM")
                 .unwrap_or(DEFAULT_STREAM)
                 .to_owned(),
@@ -69,7 +72,8 @@ impl Config {
             ping_timeout: Duration::from_secs(30),
             replay_retry: Duration::from_secs(1),
             max_reconnect_delay: Duration::from_secs(2),
-        }
+            edge_id: edge_id_from_env(env)?,
+        })
     }
 }
 
@@ -101,7 +105,7 @@ pub enum ReplayState {
     Degraded,
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     let elapsed = SystemTime::now().duration_since(UNIX_EPOCH);
     elapsed.map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
@@ -135,6 +139,7 @@ pub(crate) struct Invalidator {
     pub hooks: Arc<dyn EdgeHooks>,
     pub invalidated: RwLock<Vec<Arc<dyn Invalidated>>>,
     pub updated: RwLock<Vec<UpdateListener>>,
+    acks: Option<Acks>,
     health: Mutex<InvalidationHealth>,
     /// Held while one event is applied, so live and replayed events never interleave.
     applying: tokio::sync::Mutex<()>,
@@ -151,6 +156,10 @@ impl Invalidator {
         hooks: Arc<dyn EdgeHooks>,
     ) -> Self {
         Self {
+            acks: config
+                .edge_id
+                .clone()
+                .map(|id| Acks::new(id, &config.stream)),
             config,
             tiers,
             sites,
@@ -238,8 +247,28 @@ impl Invalidator {
         }
         if let Some(id) = replayed {
             self.cursor.advance(id);
+            self.acknowledge(&message.event, id);
         }
         Ok(())
+    }
+
+    /// Report an applied update as served here, unless a newer one is already replacing it.
+    fn acknowledge(&self, event: &Event, id: StreamId) {
+        if let (
+            Some(acks),
+            Event::Site {
+                action: Action::Update,
+                did,
+                rkey,
+                token: Some(token),
+            },
+        ) = (&self.acks, event)
+            && !did.is_empty()
+            && !rkey.is_empty()
+            && !self.updating.contains(did, rkey)
+        {
+            acks.push(token, id);
+        }
     }
 
     async fn apply_site(
@@ -351,6 +380,9 @@ impl Invalidator {
         if self.cursor.position().established {
             self.cursor.persist().await;
         }
+        if let Some(acks) = &self.acks {
+            acks.flush(&client).await;
+        }
         self.disconnected(ReplayState::Stopped);
     }
 
@@ -362,11 +394,17 @@ impl Invalidator {
         health.replay_state = state;
     }
 
-    /// The subscriber, replay and cursor writer, until cancelled.
+    /// The subscriber, replay, cursor writer and deploy acknowledgements, until cancelled.
     async fn run_connections(&self, client: &redis::Client, cancel: &CancellationToken) {
         self.health_mut().replay_state = ReplayState::Starting;
         let (live, queued) = mpsc::channel(MAX_LIVE_BACKLOG);
+        let acknowledge = async {
+            if let Some(acks) = &self.acks {
+                cancel.run_until_cancelled(acks.run(client)).await;
+            }
+        };
         tokio::join!(
+            acknowledge,
             cancel.run_until_cancelled(self.cursor.persist_changes()),
             self.subscribe(client, live, cancel),
             self.apply_live(queued),

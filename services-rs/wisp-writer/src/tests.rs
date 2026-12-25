@@ -62,6 +62,7 @@ struct State {
     events: Vec<String>,
     fetched: Vec<(String, String)>,
     tokens: Vec<Option<String>>,
+    progress: Vec<(String, Value)>,
     saved_settings: Vec<(String, SiteSettings)>,
 }
 
@@ -323,6 +324,10 @@ impl Backend for Memory {
     async fn delete_settings(&self, _did: &str, _rkey: &str) -> Result<()> {
         self.log("delete-settings");
         Ok(())
+    }
+
+    async fn progress(&self, _: &str, _: &str, cid: &str, state: wisp_projection::Deployment<'_>) {
+        self.state().progress.push((cid.to_owned(), json!(state)));
     }
 
     async fn publish(&self, _did: &str, _rkey: &str, action: Action, token: Option<&str>) {
@@ -634,6 +639,10 @@ mod republish {
         assert_eq!(state.tokens.len(), 2);
         assert!(state.tokens[0].is_some());
         assert_eq!(state.tokens[0], state.tokens[1]);
+        let (cid, status) = state.progress.last().unwrap();
+        assert_eq!(cid, RECORD_CID);
+        assert_eq!(status["status"], "propagating");
+        assert_eq!(status["token"], state.tokens[0].as_deref().unwrap());
     }
 
     #[tokio::test]
@@ -1127,6 +1136,11 @@ mod failures {
             assert_eq!(world.fetched().len(), 2);
             assert!(world.keys("put").is_empty() && world.keys("delete").is_empty());
             assert_eq!(world.mapping("site"), before);
+            let (_, status) = world.state().progress.last().unwrap().clone();
+            assert_eq!(
+                status,
+                json!({"status": "rejected", "reason": "invalidBlob"})
+            );
             // The old version stays intact, so hosting may serve it again.
             assert_eq!(world.count("publish Updating"), 1);
             assert_eq!(world.count("publish Update"), 1);

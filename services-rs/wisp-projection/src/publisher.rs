@@ -86,6 +86,42 @@ fn integer(env: &Env, name: &str, minimum: u64, maximum: u64) -> Option<u64> {
         .filter(|value| (minimum..=maximum).contains(value))
 }
 
+/// Owner-visible state for one exact manifest. Only the app, after checking
+/// the edge receipts and the primary database, can call it live.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Deployment<'a> {
+    Processing {
+        files_completed: usize,
+        files_total: usize,
+    },
+    Propagating {
+        files_completed: usize,
+        files_total: usize,
+        token: &'a str,
+    },
+    Rejected {
+        reason: &'static str,
+    },
+    Superseded,
+}
+
+// Redis supplies the clock even across leader changes. Two transitions in
+// one millisecond must still wake a client waiting on the first revision.
+const SNAPSHOT: &str = r#"
+local now = redis.call('TIME')
+local ms = now[1] * 1000 + math.floor(now[2] / 1000)
+local old = redis.call('GET', KEYS[1])
+local value = cjson.decode(ARGV[1])
+value.revision = old and math.max(ms, cjson.decode(old).revision + 1) or ms
+redis.call('SET', KEYS[1], cjson.encode(value), 'EX', 3600)
+return 1
+"#;
+
 /// Publishes cache invalidations over one lazily opened connection shared by all clones.
 #[derive(Clone)]
 pub struct Publisher(Option<Arc<Inner>>);
@@ -207,6 +243,27 @@ impl Publisher {
             action.as_str()
         );
         Ok(stream_id)
+    }
+
+    /// A status outage must not hold up the site's actual invalidation.
+    pub async fn progress(&self, did: &str, rkey: &str, cid: &str, state: Deployment<'_>) {
+        let Some(inner) = &self.0 else { return };
+        if inner.closed.is_cancelled() {
+            return;
+        }
+        let key = format!(
+            "{}:deploy:v1:record:{did}/{rkey}/{cid}",
+            inner.options.stream
+        );
+        let mut cmd = redis::cmd("EVAL");
+        cmd.arg(SNAPSHOT)
+            .arg(1)
+            .arg(key)
+            .arg(serde_json::json!(state).to_string());
+        let result = timeout(Duration::from_millis(200), inner.redis.run::<i64>(&cmd)).await;
+        if !matches!(result, Ok(Ok(1))) {
+            tracing::debug!(did, rkey, "Could not report deployment progress");
+        }
     }
 
     /// Refuse further publishes and let the connection go.

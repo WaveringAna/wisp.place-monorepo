@@ -92,6 +92,7 @@ services:
       OAUTH_HANDLE_RESOLVER_URL: http://127.0.0.1:3300/xrpc/com.atproto.identity.resolveHandle
       OAUTH_PLC_DIRECTORY_URL: http://127.0.0.1:2582
       OAUTH_ALLOW_HTTP: "true"
+      WISP_DEPLOY_EDGES: local
       WISP_CACHE_INVALIDATION_STREAM: wisp:e2e:cache-invalidate-stream
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8000/api/health >/dev/null"]
@@ -249,6 +250,7 @@ services:
       AWS_SECRET_ACCESS_KEY: minioadmin
       WISP_CACHE_INVALIDATION_STREAM: wisp:e2e:cache-invalidate-stream
       WISP_REVALIDATE_STREAM: wisp:e2e:revalidate
+      WISP_EDGE_ID: local
       WISP_CACHE_INVALIDATION_CURSOR_FILE: /cache/cache-invalidation.lastid
     volumes:
       - e2e_hosting_cache:/cache

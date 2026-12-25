@@ -2,7 +2,11 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     future::Future,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -13,7 +17,7 @@ use serde_json::json;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 use wisp_at::{BlobSource, FsRecord, Lookup, Pds, Resources, Settings};
-use wisp_projection::{Action, SiteCache, SiteSettings};
+use wisp_projection::{Action, Deployment, SiteCache, SiteSettings};
 use wispplace_core::{
     cas::{FileMap, parse_cas_key},
     constants::{DELETED_SITE_RECORD_CID, MAX_FILE_COUNT, MAX_SITE_SIZE, MAX_SITE_SIZE_SUPPORTER},
@@ -138,6 +142,7 @@ struct Site<'a> {
     /// Pairs the closing invalidation with the `updating` marker.
     token: Option<String>,
     budget: SizeBudget,
+    completed: AtomicUsize,
 }
 
 /// PDS endpoints of the repositories one site draws blobs from.
@@ -502,9 +507,40 @@ impl<B: Backend> Engine<B> {
             "Processing site {did}/{rkey}"
         );
         let admission = repair.map_or(Admission::Update, Admission::Repair);
-        let Some(admitted) = self.admit(id, current, admission, res).await? else {
-            ensure!(repair.is_none(), "Site failed repair admission");
-            return Ok(());
+        let admitted = match self.admit(id, current, admission, res).await {
+            Ok(Some(site)) => site,
+            Ok(None) => {
+                backend
+                    .progress(
+                        did,
+                        rkey,
+                        &record_cid,
+                        Deployment::Rejected {
+                            reason: "siteTooLarge",
+                        },
+                    )
+                    .await;
+                ensure!(repair.is_none(), "Site failed repair admission");
+                return Ok(());
+            }
+            Err(error) => {
+                if error
+                    .downcast_ref::<ExpansionError>()
+                    .is_some_and(|e| e.code() != "FETCH_FAILED")
+                {
+                    backend
+                        .progress(
+                            did,
+                            rkey,
+                            &record_cid,
+                            Deployment::Rejected {
+                                reason: "invalidManifest",
+                            },
+                        )
+                        .await;
+                }
+                return Err(error);
+            }
         };
 
         let ledger = backend.site_cache(did, rkey).await?;
@@ -541,6 +577,7 @@ impl<B: Backend> Engine<B> {
             strict: repair.is_some(),
             token: None,
             budget: SizeBudget::new(admitted.size_limit),
+            completed: AtomicUsize::new(0),
         };
         let force = Force {
             download: force_download || unsynced,
@@ -549,7 +586,31 @@ impl<B: Backend> Engine<B> {
         if !skip && !defer {
             self.mark_updating(&mut site).await;
         }
-        let stale = self.store_files(&site, ledger, force).await?;
+        let previous = ledger
+            .as_ref()
+            .map(|old| old.record_cid.clone())
+            .filter(|cid| cid != &record_cid && cid != DELETED_SITE_RECORD_CID);
+        let storing = self.store_files(&site, ledger, force);
+        let result = tokio::select! {
+            result = storing => result,
+            () = self.report_progress(&site), if !skip => unreachable!(),
+        };
+        let stale = match result {
+            Ok(stale) => stale,
+            Err(error) => {
+                if !skip && (is_terminal(&error) || is_blob_integrity(&error)) {
+                    let reason = if is_terminal(&error) {
+                        "siteTooLarge"
+                    } else {
+                        "invalidBlob"
+                    };
+                    backend
+                        .progress(did, rkey, &record_cid, Deployment::Rejected { reason })
+                        .await;
+                }
+                return Err(error);
+            }
+        };
         // Finish network reads under the site lock but outside the cutover.
         res.check()?;
         let pds = site.endpoints.get(backend, did, res).await?;
@@ -578,8 +639,48 @@ impl<B: Backend> Engine<B> {
         } else {
             self.publish_update(&site).await;
         }
+        if let Some(token) = site.token.as_deref() {
+            let total = site.files.len();
+            backend
+                .progress(
+                    did,
+                    rkey,
+                    &record_cid,
+                    Deployment::Propagating {
+                        token,
+                        files_completed: total,
+                        files_total: total,
+                    },
+                )
+                .await;
+            if let Some(previous) = previous {
+                backend
+                    .progress(did, rkey, &previous, Deployment::Superseded)
+                    .await;
+            }
+        }
         tracing::info!("Successfully cached site {did}/{rkey}");
         Ok(())
+    }
+
+    /// Sample within the write future, never spawning work that could outlive
+    /// the lock. A slow Redis cannot stall a download or queue one task per file.
+    async fn report_progress(&self, site: &Site<'_>) {
+        let mut reported = None;
+        loop {
+            let completed = site.completed.load(Ordering::Relaxed);
+            if reported != Some(completed) {
+                let state = Deployment::Processing {
+                    files_completed: completed,
+                    files_total: site.files.len(),
+                };
+                self.backend()
+                    .progress(site.did, site.rkey, site.record_cid, state)
+                    .await;
+                reported = Some(completed);
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 
     async fn mark_updating(&self, site: &mut Site<'_>) {
@@ -622,6 +723,8 @@ impl<B: Backend> Engine<B> {
         );
 
         download.extend(self.rewrite_stored(site, &reused).await?);
+        site.completed
+            .store(site.files.len() - download.len(), Ordering::Relaxed);
         self.download_all(site, &download).await?;
 
         let current: HashSet<_> = site.files.iter().map(|file| file.path.as_str()).collect();
@@ -836,7 +939,9 @@ impl<B: Backend> Engine<B> {
                         terminal.get_or_insert(error);
                     }
                     Err(error) => failures.push((*file, error)),
-                    Ok(()) => {}
+                    Ok(()) => {
+                        site.completed.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
                 terminal.is_none() && site.res.check().is_ok()
             },

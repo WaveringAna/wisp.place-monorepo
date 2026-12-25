@@ -2,6 +2,7 @@
 //! lookups, the cache-invalidation subscriber, the revalidation queue, repairs of sites the firehose never
 //! delivered, HTML prewarming and the warm mirror.
 
+mod acks;
 mod backfill;
 mod cursor;
 mod env;
@@ -111,7 +112,7 @@ impl Cache {
             let at = at.clone();
             Box::pin(async move { at.lookup_site(&did, &rkey).await })
         });
-        Ok(Self::with(rt, Arc::new(store), lookup, hooks))
+        Self::with(rt, Arc::new(store), lookup, hooks)
     }
 
     fn with(
@@ -119,14 +120,14 @@ impl Cache {
         tiers: Arc<dyn Tiers>,
         lookup: backfill::Lookup,
         hooks: Arc<dyn EdgeHooks>,
-    ) -> Self {
+    ) -> anyhow::Result<Self> {
         let env = &rt.env;
         let sites = Sites::new(rt.db.clone(), env);
         let max_updating = env::leading_positive(env, "WISP_MAX_UPDATING_SITES", 10_000);
         let updating = Arc::new(UpdatingSites::new(max_updating as usize));
         let prewarm = Prewarm::new(tiers.clone());
         let invalidator = Invalidator::new(
-            invalidation::Config::from_env(env),
+            invalidation::Config::from_env(env)?,
             Cursor::new(cursor::path_from_env(env)),
             tiers.clone(),
             sites.clone(),
@@ -134,7 +135,7 @@ impl Cache {
             prewarm.clone(),
             hooks.clone(),
         );
-        Self(Arc::new(Inner {
+        Ok(Self(Arc::new(Inner {
             sites,
             updating,
             prewarm,
@@ -148,7 +149,7 @@ impl Cache {
             redis: rt.redis_client.clone(),
             stop: CancellationToken::new(),
             tasks: Mutex::default(),
-        }))
+        })))
     }
 
     /// The site's manifest, or None when it has no cached row. A row its owner deleted is an empty manifest.

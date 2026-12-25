@@ -285,13 +285,60 @@ async function recoverFenced() {
 		redis.close()
 	}
 }
+// The deploy progress main-app reads: one record per manifest, and the edges that applied its update.
+function deployProgress(redis) {
+	const prefix = `${env.WISP_CACHE_INVALIDATION_STREAM}:deploy:v1`
+	const begun = Date.now()
+	async function expires(key) {
+		const ttl = await redis.ttl(key)
+		assert(ttl > 0 && ttl <= 3600, `${key} expires in ${ttl}`)
+	}
+	async function read(cid) {
+		const key = `${prefix}:record:${did}/${site}/${cid}`
+		const text = await redis.get(key)
+		if (text === null) return null
+		await expires(key)
+		const record = JSON.parse(text)
+		assert(Number.isSafeInteger(record.revision), text)
+		// Equal milliseconds may be bumped to keep revisions increasing.
+		assert(record.revision >= begun && record.revision <= Date.now() + 1000, text)
+		return record
+	}
+	async function reach(cid, status, check = () => true) {
+		let record
+		await until(`${status} progress for ${cid}`, async () => {
+			record = await read(cid)
+			return record?.status === status && check(record)
+		})
+		return record
+	}
+	async function propagating(cid) {
+		const record = await reach(cid, 'propagating')
+		assert.match(record.token, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+		assert.equal(record.filesCompleted, record.filesTotal)
+		return record
+	}
+	const edges = ({ token }) => redis.smembers(`${prefix}:ack:${token}`)
+	async function applied(record, edge) {
+		await until(`${edge} acknowledgement`, async () => (await edges(record)).length > 0)
+		assert.deepEqual(await edges(record), [edge])
+		await expires(`${prefix}:ack:${record.token}`)
+	}
+	return { read, reach, propagating, edges, applied }
+}
 // The new page and its copy for the shared host are stored while the new redirects are held.
-// Until the new version commits, warm and cold reads must all come from the old one.
+// Until the new version commits, warm and cold reads must all come from the old one, and its
+// progress must stay short of propagating.
 async function republish() {
+	const edge = 'edge-a'
+	const redis = new Bun.RedisClient(env.REDIS_URL)
+	const progress = deployProgress(redis)
 	start('firehose')
 	await until('relay connection', relay.connected)
 	const [first] = await relay.deploy()
 	await projected(first)
+	const initial = await progress.propagating(first)
+	assert.deepEqual(await progress.edges(initial), [], 'no edge is running yet')
 	const [other] = await relay.shared(2)
 	await until(
 		'second site',
@@ -301,8 +348,10 @@ async function republish() {
 	await db`insert into custom_domains(id,domain,did,rkey,verified) values
 		('0123456789abcdef','custom.test',${did},${site},true),
 		('0000000000000001','move.test',${did},${site},true)`
-	start('hosting')
+	start('hosting', { WISP_EDGE_ID: edge })
 	await until('hosting health', async () => (await status(3123))?.status === 'ok')
+	// The update was published before this edge started, so only replay can deliver it.
+	await progress.applied(initial, edge)
 	const custom = (route) => get(route, {}, 'custom.test')
 	const moved = async () => (await get('/', {}, 'move.test')).text()
 	const shared = (route) => get(`${path}/${route}`, {}, 'sites.wisp.test')
@@ -337,6 +386,8 @@ async function republish() {
 		assert.equal(await moved(), before[0])
 		const [next] = await relay.update(3)
 		await until('held redirects', () => waiting)
+		const partial = await progress.reach(next, 'processing', (record) => record.filesCompleted > 0)
+		assert(partial.filesCompleted < partial.filesTotal, 'the held file is not complete')
 		const copy = s3.file(`${env.S3_PREFIX}${did}/${site}/.rewritten/index.html`)
 		await until('new shared page in storage', async () => (await copy.text()) === after[1])
 		const gone = await custom('/gone.txt')
@@ -349,30 +400,36 @@ async function republish() {
 			await Bun.sleep(50)
 		}
 		await db`update custom_domains set rkey='doc.v2' where domain='move.test'`
-		const redis = new Bun.RedisClient(env.REDIS_URL)
-		try {
-			await redis.send('XADD', [
-				env.WISP_CACHE_INVALIDATION_STREAM,
-				'*',
-				'action',
-				'domain',
-				'domain',
-				'move.test',
-				'domainKind',
-				'custom',
-			])
-			await until('domain reassignment', async () => (await moved()) === page('', 2))
-		} finally {
-			redis.close()
-		}
+		await redis.send('XADD', [
+			env.WISP_CACHE_INVALIDATION_STREAM,
+			'*',
+			'action',
+			'domain',
+			'domain',
+			'move.test',
+			'domainKind',
+			'custom',
+		])
+		await until('domain reassignment', async () => (await moved()) === page('', 2))
 		assert.equal((await db`select record_cid from site_cache where rkey=${site}`)[0].record_cid, first)
+		const held = await progress.read(next)
+		assert.equal(held.status, 'processing')
+		assert.equal(held.token, undefined)
+		assert.equal((await progress.read(first)).status, 'propagating', 'the served version is not superseded yet')
 		release()
 		await projected(next)
+		const published = await progress.propagating(next)
+		assert(published.revision > held.revision)
+		assert.notEqual(published.token, initial.token)
+		await progress.applied(published, edge)
+		const superseded = await progress.reach(first, 'superseded')
+		assert(superseded.revision > initial.revision)
 		await until('new version', async () => Bun.deepEquals(await observe(), after))
 		assert.equal(await moved(), page('', 2))
-		console.log('Served the old version warm and cold until the new one committed')
+		console.log('Served the old version warm and cold until the new one committed, then acknowledged it')
 	} finally {
 		release()
+		redis.close()
 	}
 }
 async function exercise() {

@@ -6,7 +6,7 @@ use bytes::Bytes;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use wisp_at::{At, BlobSource, FsRecord, Lookup, Pds, Resources, Settings};
-use wisp_projection::{Action, Db, Publisher, SiteCache, SiteSettings};
+use wisp_projection::{Action, Db, Deployment, Publisher, SiteCache, SiteSettings};
 use wisp_store::Store;
 use wispplace_core::{cas::FileMap, subfs::SubfsSubject};
 
@@ -96,6 +96,13 @@ pub(crate) trait Backend: Send + Sync + 'static {
     ) -> impl Future<Output = Result<()>> + Send;
     fn delete_settings(&self, did: &str, rkey: &str) -> impl Future<Output = Result<()>> + Send;
 
+    fn progress(
+        &self,
+        did: &str,
+        rkey: &str,
+        cid: &str,
+        state: Deployment<'_>,
+    ) -> impl Future<Output = ()> + Send;
     fn publish(
         &self,
         did: &str,
@@ -242,6 +249,10 @@ impl Backend for Live {
 
     async fn delete_settings(&self, did: &str, rkey: &str) -> Result<()> {
         self.db.delete_site_settings_cache(did, rkey).await
+    }
+
+    async fn progress(&self, did: &str, rkey: &str, cid: &str, state: Deployment<'_>) {
+        self.publisher.progress(did, rkey, cid, state).await
     }
 
     async fn publish(&self, did: &str, rkey: &str, action: Action, token: Option<&str>) {

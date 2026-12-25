@@ -22,6 +22,23 @@ The processes read exported variables, not `.env` files. Use the existing servic
 - Keep `CACHE_DIR` writable on a real filesystem. In addition to the warm tier, private reads can use up to 1 GiB for anonymous temporary files. This lets hosting check the complete upstream response before sending any private data. If it runs out of space, the read fails closed.
 - Use `stop_grace_period: 60s` for hosting and `150s` for firehose at the default 30 s drain. These are starting margins, not hard bounds on storage shutdown. Docker's default 10 s can kill hosting during its HTTP drain. Signal the worker, not its entire process group. Exporters flush concurrently with a one-second timeout and can drop the final batch. Check DNS and TLS in the target container: signing-key lookups have a three-second deadline per attempt.
 
+## Deployment progress
+
+Set `WISP_EDGE_ID` on each hosting process. Give each a distinct name of up to 32 lowercase letters,
+digits, underscores or hyphens, starting with a letter or digit. Set `WISP_DEPLOY_EDGES` on every
+main-app instance to the same comma-separated list of all those names (1 to 32). For one edge use
+`local` for both. Missing IDs disable acknowledgements; without a configured list the query returns
+`Unavailable`. Never omit a down edge merely to make a deploy report `live`.
+
+All three services need the same Redis and `WISP_CACHE_INVALIDATION_STREAM`. The worker and edges
+use `EVAL` for the expiring records and acknowledgement sets under `<stream>:deploy:v1:`. The edge
+acknowledges a successful purge on durable replay. Losing an acknowledgement, for example on a hard
+restart, can leave a deploy unconfirmed even after it is serving. These records expire after one hour.
+
+Roll out the worker and all edges before enabling the query on main-app. Publish the updated
+`place.wisp.authHosting` and `place.wisp.authFullAccess` permission sets before distributing clients.
+Old sessions can still deploy but may need a new sign-in to check progress.
+
 ## Data paths
 
 `wisp-relay` admits bounded WebSocket frames, verifies CAR blocks, signatures and repository proofs with Jacquard, and schedules work in site order. `wisp-at` resolves identities and issues typed Jacquard requests over a client that checks resolved addresses before connecting. `wisp-writer` fetches the authoritative record under the site lock. It shares the download limit across sites and budgets large downloads and decoded copies separately. These budgets do not cap process RSS. `wisp-projection` changes the manifest and object references in one transaction. `wisp-repair` owns durable retries, quarantine, absence checks and garbage collection.
