@@ -292,6 +292,7 @@ impl<B: Backend> Engine<B> {
     /// leaves it standing for the retry.
     async fn remove_site(&self, id: &SiteId, res: &Resources) -> Result<()> {
         let (did, rkey, backend) = (&*id.did, &*id.rkey, self.backend());
+        res.lift_deadline()?;
         tracing::info!("Deleting site {did}/{rkey}");
         let token = Uuid::new_v4().to_string();
         backend
@@ -562,7 +563,6 @@ impl<B: Backend> Engine<B> {
         let defer = options.serve_previous
             && !skip
             && !force_download
-            && !options.force_rewrite_html
             && ledger
                 .as_ref()
                 .is_some_and(|old| can_serve_previous(old, &admitted.files));
@@ -608,7 +608,8 @@ impl<B: Backend> Engine<B> {
         res.check()?;
         let pds = site.endpoints.get(backend, did, res).await?;
         let settings = backend.settings_record(did, rkey, Some(&pds), res).await;
-        res.check()?;
+        // Everything is stored, so finishing now costs less than starting again.
+        res.lift_deadline()?;
         if defer {
             self.mark_updating(&mut site).await;
         }

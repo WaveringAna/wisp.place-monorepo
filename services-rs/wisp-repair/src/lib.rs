@@ -31,7 +31,8 @@ pub use protocol::{
 };
 pub use queue::{
     EnqueueResult, Queue, QueueOptions, SETTINGS_DELETE_FAILURE_REASON,
-    SETTINGS_UPDATE_FAILURE_REASON, SITE_DELETE_TOMBSTONE_REASON,
+    SETTINGS_UPDATE_FAILURE_REASON, SITE_CREATE_FAILURE_REASON, SITE_DELETE_TOMBSTONE_REASON,
+    SITE_UPDATE_FAILURE_REASON,
 };
 pub use repair::{RepairOptions, parse_repair_args, repair_site_main};
 pub use worker::{StopResult, Worker, WorkerState};

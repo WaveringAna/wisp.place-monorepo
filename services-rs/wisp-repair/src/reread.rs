@@ -15,7 +15,10 @@ use crate::conn::{Redis, eval};
 use crate::policy::{Class, classify, error_kind};
 use crate::protocol::new_token;
 use crate::quarantine::{SCHEDULE_MS, STATE_KEY};
-use crate::queue::{QueueOptions, SITE_DELETE_TOMBSTONE_REASON};
+use crate::queue::{
+    QueueOptions, SITE_CREATE_FAILURE_REASON, SITE_DELETE_TOMBSTONE_REASON,
+    SITE_UPDATE_FAILURE_REASON,
+};
 use crate::repair::{fence_keys, is_exact_site};
 use crate::worker::JobContext;
 use crate::{now_ms, pause};
@@ -98,9 +101,7 @@ pub(crate) fn keys(options: &QueueOptions) -> [String; 2] {
 pub(crate) fn site_event(reason: &str) -> bool {
     matches!(
         reason,
-        SITE_DELETE_TOMBSTONE_REASON
-            | "firehose-processing-failed:create"
-            | "firehose-processing-failed:update"
+        SITE_DELETE_TOMBSTONE_REASON | SITE_CREATE_FAILURE_REASON | SITE_UPDATE_FAILURE_REASON
     )
 }
 

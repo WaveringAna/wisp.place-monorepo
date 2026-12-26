@@ -65,6 +65,7 @@ async fn a_storage_miss_downloads_everything_and_is_acknowledged() {
         assert_eq!(options.force_download, download, "{reason}");
         assert_eq!(options.force_rewrite_html, rewrite, "{reason}");
         assert_eq!(options.skip_invalidation, rewrite, "{reason}");
+        assert_eq!(options.serve_previous, !download, "{reason}");
         // Filesystem repair has no aggregate deadline or transfer cap.
         let resources = options.resources.unwrap();
         assert!(resources.deadline().is_none() && resources.remaining().is_none());
@@ -312,8 +313,17 @@ async fn a_fence_drops_covered_work_but_not_newer_events_or_settings() {
         let message = h.pending(&fields).await;
         h.processor().process(&message, 1).await.unwrap();
         assert_eq!(h.work.count("update"), updates, "{version}");
+        // Applying a newer event clears the fence, as it does without the detour.
+        assert_eq!(h.fence(DID, "site").await.is_none(), updates == 1);
         h.assert_completed().await;
     }
+    let version = h.redis.get(&site_version_key(DID, "site")).await.unwrap();
+    assert_eq!(version.as_deref(), Some("3cccccccccccc"));
+
+    h.redis
+        .set(&quarantine_key(DID, "site"), "3dddddddddddd", None)
+        .await
+        .unwrap();
     let settings = h
         .pending(&site_fields("site", SETTINGS_UPDATE_FAILURE_REASON))
         .await;

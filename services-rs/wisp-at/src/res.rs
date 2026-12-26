@@ -2,7 +2,7 @@
 use std::{
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -24,11 +24,17 @@ pub enum Aborted {
     Cancelled,
 }
 
+const ARMED: u8 = 0;
+const EXPIRED: u8 = 1;
+const LIFTED: u8 = 2;
+
 struct Shared {
     /// Cancelled on deadline, on an exceeded budget and with the parent.
     token: CancellationToken,
     reason: OnceLock<Aborted>,
     deadline: Option<Instant>,
+    /// Whether the deadline expired or was lifted, whichever came first.
+    clock: AtomicU8,
     budget: Option<u64>,
     consumed: AtomicU64,
 }
@@ -38,6 +44,21 @@ impl Shared {
         let reason = self.reason.get_or_init(|| reason).clone();
         self.token.cancel();
         reason
+    }
+
+    /// Leave `ARMED` for `next`, unless the deadline was already decided otherwise.
+    fn decide(&self, next: u8) -> bool {
+        let decided = self
+            .clock
+            .compare_exchange(ARMED, next, Ordering::AcqRel, Ordering::Acquire);
+        decided.is_ok() || decided == Err(next)
+    }
+
+    fn expire(&self) -> Result<(), Aborted> {
+        if self.decide(EXPIRED) {
+            return Err(self.abort(Aborted::Deadline));
+        }
+        Ok(())
     }
 }
 
@@ -73,6 +94,7 @@ impl Resources {
             token: token.clone(),
             reason: OnceLock::new(),
             deadline: deadline.map(|after| Instant::now() + after),
+            clock: AtomicU8::new(ARMED),
             budget,
             consumed: AtomicU64::new(0),
         });
@@ -81,7 +103,7 @@ impl Resources {
             let timer = tokio::spawn(async move {
                 tokio::time::sleep_until(at).await;
                 if let Some(shared) = shared.upgrade() {
-                    shared.abort(Aborted::Deadline);
+                    let _ = shared.expire();
                 }
             });
             Arc::new(TaskGuard(timer.abort_handle()))
@@ -102,9 +124,19 @@ impl Resources {
             return Err(Aborted::Cancelled);
         }
         match self.shared.deadline {
-            Some(at) if Instant::now() >= at => Err(self.shared.abort(Aborted::Deadline)),
+            Some(at) if Instant::now() >= at => self.shared.expire(),
             _ => Ok(()),
         }
+    }
+
+    /// Finish without a deadline, for every handle that shares it. Fails if the
+    /// work was stopped first. Budget and cancellation still apply.
+    pub fn lift_deadline(&self) -> Result<(), Aborted> {
+        self.check()?;
+        if self.shared.decide(LIFTED) {
+            return Ok(());
+        }
+        Err(self.shared.abort(Aborted::Deadline))
     }
 
     /// Charge transferred bytes before accepting them. Exceeding the budget
@@ -177,6 +209,25 @@ impl Resources {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lifted_deadline_never_expires_but_an_expired_one_stays() {
+        let late = Duration::from_secs(6);
+        let stop = CancellationToken::new();
+        let res = Resources::new(Some(Duration::from_secs(5)), None, Some(&stop));
+        let bound = res.with_cancel(&CancellationToken::new());
+        bound.lift_deadline().unwrap();
+        tokio::time::sleep(late).await;
+        assert_eq!((res.check(), bound.check()), (Ok(()), Ok(())));
+        assert!(!res.token().is_cancelled());
+        stop.cancel();
+        assert_eq!(res.check(), Err(Aborted::Cancelled));
+
+        let res = Resources::new(Some(Duration::from_secs(5)), None, None);
+        tokio::time::sleep(late).await;
+        assert_eq!(res.lift_deadline(), Err(Aborted::Deadline));
+        assert_eq!(res.check(), Err(Aborted::Deadline));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn the_deadline_stops_running_and_later_work() {

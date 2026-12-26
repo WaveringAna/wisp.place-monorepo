@@ -10,11 +10,12 @@ use futures_util::{FutureExt, future::BoxFuture};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
-use wisp_at::Resources;
+use wisp_at::{Aborted, Resources};
 use wisp_relay::{Action, Commit, Handler, Outcome};
 use wisp_repair::{
     EnqueueResult, Queue, SETTINGS_DELETE_FAILURE_REASON, SETTINGS_UPDATE_FAILURE_REASON,
-    SITE_DELETE_TOMBSTONE_REASON, WorkerConfig,
+    SITE_CREATE_FAILURE_REASON, SITE_DELETE_TOMBSTONE_REASON, SITE_UPDATE_FAILURE_REASON,
+    WorkerConfig,
 };
 use wisp_writer::{UpdateOptions, Writer};
 use wispplace_core::constants::{FS_COLLECTION, SETTINGS_COLLECTION};
@@ -24,6 +25,12 @@ use crate::error_kind;
 /// Settings records are small, so one event may not hold a site lock across two long requests.
 const MAX_SETTINGS_DEADLINE: Duration = Duration::from_secs(30);
 const MAX_SETTINGS_TRANSFER_BYTES: u64 = 1024 * 1024;
+
+/// How long one event may work on a site before the revalidation stream takes over.
+///
+/// The relay's cursor waits for the oldest unfinished event. The whole network's events pile up
+/// behind it, and once they fill the bounded queue nobody's sites are published.
+const SITE_DEADLINE: Duration = Duration::from_secs(15);
 
 const CAPACITY_RETRY_BASE: Duration = Duration::from_millis(250);
 const CAPACITY_RETRY_MAX: Duration = Duration::from_secs(5);
@@ -132,8 +139,8 @@ impl<S: Sites> Events<S> {
 fn recovery_reason(commit: &Commit) -> Option<&'static str> {
     match (commit.collection.as_str(), commit.action) {
         (FS_COLLECTION, Action::Delete) => Some(SITE_DELETE_TOMBSTONE_REASON),
-        (FS_COLLECTION, Action::Create) => Some("firehose-processing-failed:create"),
-        (FS_COLLECTION, Action::Update) => Some("firehose-processing-failed:update"),
+        (FS_COLLECTION, Action::Create) => Some(SITE_CREATE_FAILURE_REASON),
+        (FS_COLLECTION, Action::Update) => Some(SITE_UPDATE_FAILURE_REASON),
         (SETTINGS_COLLECTION, Action::Delete) => Some(SETTINGS_DELETE_FAILURE_REASON),
         (SETTINGS_COLLECTION, _) => Some(SETTINGS_UPDATE_FAILURE_REASON),
         _ => None,
@@ -141,7 +148,6 @@ fn recovery_reason(commit: &Commit) -> Option<&'static str> {
 }
 
 impl<S: Sites> Handler for Events<S> {
-    /// Resources are created here, at dispatch, so time spent queued counts against a deadline.
     fn handle(
         &self,
         commit: Commit,
@@ -165,10 +171,9 @@ impl<S: Sites> Handler for Events<S> {
                 event = commit.action.as_str(),
                 "[place.wisp.fs] Received event"
             );
-            // A large valid publication must not fail on an aggregate deadline or budget.
-            let resources = Resources::new(None, None, Some(&lifecycle));
-            return process_site(sites, commit, reason, resources, lifecycle).boxed();
+            return process_site(sites, commit, reason, lifecycle).boxed();
         }
+        // Created here, at dispatch, so time spent queued counts against the deadline.
         let resources = Resources::new(
             Some(self.settings_deadline),
             Some(self.settings_transfer_bytes),
@@ -184,11 +189,13 @@ async fn process_site<S: Sites>(
     sites: S,
     commit: Commit,
     recovery: &'static str,
-    resources: Resources,
     lifecycle: CancellationToken,
 ) -> Result<Outcome> {
     let Commit { did, rkey, rev, .. } = &commit;
     let event = commit.action.as_str();
+    // Created when the work starts, so a burst of events is not handed over untried. A large valid
+    // publication is not cut short for good: revalidation reuses what is stored and has no deadline.
+    let resources = Resources::new(Some(SITE_DEADLINE), None, Some(&lifecycle));
     debug!(did, rkey, event, "[place.wisp.fs] Processing event");
     let applied = async {
         resources.check()?;
@@ -207,13 +214,20 @@ async fn process_site<S: Sites>(
     let outcome = match applied.await {
         Ok(()) => Outcome::Done,
         Err(error) => {
-            error!(
-                did,
-                rkey,
-                event,
-                errorKind = %error_kind(&error),
-                "[place.wisp.fs] Error handling event"
-            );
+            if resources.check() == Err(Aborted::Deadline) {
+                info!(
+                    did,
+                    rkey, event, "[place.wisp.fs] Site is slow; revalidation takes over"
+                );
+            } else {
+                error!(
+                    did,
+                    rkey,
+                    event,
+                    errorKind = %error_kind(&error),
+                    "[place.wisp.fs] Error handling event"
+                );
+            }
             require_revalidation(&sites, &commit, recovery, rev, &lifecycle).await?
         }
     };
@@ -301,6 +315,8 @@ mod tests {
     struct State {
         calls: Vec<String>,
         fail_updates: bool,
+        /// How long an update downloads before its cutover, which takes as long again.
+        update_takes: Duration,
         reconciliation_fails: bool,
         /// Answers for successive enqueues; then always `Enqueued`.
         enqueues: Vec<EnqueueResult>,
@@ -327,8 +343,12 @@ mod tests {
     }
 
     impl Sites for Fake {
-        async fn update_site(&self, commit: &Commit, _: &Resources) -> Result<()> {
+        async fn update_site(&self, commit: &Commit, resources: &Resources) -> Result<()> {
             self.record(format!("update {}", commit.rkey));
+            let takes = self.0.lock().unwrap().update_takes;
+            resources.run(sleep(takes)).await?;
+            resources.lift_deadline()?;
+            resources.run(sleep(takes)).await?;
             self.result()
         }
 
@@ -462,6 +482,33 @@ mod tests {
         let update = commit(FS_COLLECTION, Action::Update);
         let outcome = handle(&fake, update, CancellationToken::new());
         assert_eq!(outcome.await.unwrap(), Outcome::DurableHandoff);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_site_is_handed_over_unless_its_cutover_began() {
+        let handed_over = [
+            "update site",
+            "enqueue firehose-processing-failed:update [3mzzzzzzzzzzz]",
+        ];
+        for (seconds, elapsed, expected) in [
+            (14, 28, ["update site", "reconciled 3mzzzzzzzzzzz"]),
+            (600, 15, handed_over),
+        ] {
+            let fake = Fake::with(State {
+                update_takes: Duration::from_secs(seconds),
+                ..State::default()
+            });
+            let worker = WorkerConfig::from_env(&wisp_runtime::Env::new());
+            let update = commit(FS_COLLECTION, Action::Update);
+            let handling =
+                Events::new(fake.clone(), &worker).handle(update, CancellationToken::new());
+            // Waiting for a free slot does not count.
+            sleep(Duration::from_secs(60)).await;
+            let begun = Instant::now();
+            handling.await.unwrap();
+            assert_eq!(begun.elapsed(), Duration::from_secs(elapsed));
+            assert_eq!(fake.calls(), expected);
+        }
     }
 
     #[tokio::test]

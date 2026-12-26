@@ -70,6 +70,8 @@ pub struct UpdateOptions {
     pub skip_invalidation: bool,
     /// The caller's deadline and transfer budget. Work stops when it aborts,
     /// but a storage or database write that has begun is allowed to settle.
+    /// The deadline ends at the cutover: files stored before it are reused by
+    /// the next attempt, while a cutover cut short would fetch them all again.
     pub resources: Option<Resources>,
     /// Implies `force_download` and a strict, never skipped, publication.
     pub verified_repair: Option<VerifiedRepairRequest>,

@@ -76,6 +76,7 @@ struct Memory {
     hold: Mutex<Option<Arc<Notify>>>,
     /// When set, the supporter lookup never answers.
     quota_hangs: std::sync::atomic::AtomicBool,
+    commit_takes: Mutex<Duration>,
     active: AtomicUsize,
     peak: AtomicUsize,
 }
@@ -275,6 +276,8 @@ impl Backend for Memory {
         cids: &FileMap,
         objects: &FileMap,
     ) -> Result<()> {
+        let takes = *self.commit_takes.lock().unwrap();
+        tokio::time::sleep(takes).await;
         let mut state = self.state();
         state.events.push("commit".into());
         state.ledger.insert(
@@ -710,6 +713,22 @@ mod republish {
         assert!(matches!(cause(&result.unwrap_err()), Aborted::Cancelled));
         assert!(world.state().tokens.is_empty());
         assert_eq!(world.mapping("site"), previous);
+    }
+
+    #[tokio::test]
+    async fn a_rewrite_miss_can_deploy_a_changed_snapshot_behind_the_previous_one() {
+        let world = published().await;
+        world.publish(&[html("index.html", "new")]);
+        let rewrite = UpdateOptions {
+            skip_invalidation: true,
+            force_rewrite_html: true,
+            ..live()
+        };
+        world.update_with("site", rewrite).await.unwrap();
+        let marker = world.position("publish Updating");
+        assert!(world.position(&format!("put {}", rewritten("site", "index.html"))) < marker);
+        assert!(marker < world.position("commit"));
+        assert!(world.position("commit") < world.position("publish Update"));
     }
 
     #[tokio::test]
@@ -1366,6 +1385,44 @@ mod failures {
         assert!(matches!(cause(&error), Aborted::Cancelled), "{error:?}");
         assert!(world.keys("put").is_empty());
         assert_eq!(world.count("commit"), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_after_the_deadline_fetches_only_what_is_missing() {
+        let world = World::new();
+        world.publish(&[
+            html("a.html", "a"),
+            html("b.html", "b"),
+            html("c.html", "c"),
+        ]);
+        let slow = Arc::new(Notify::new());
+        *world.memory().hold.lock().unwrap() = Some(slow.clone());
+        let resources = Resources::new(Some(Duration::from_secs(15)), None, None);
+        let one_arrives = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            slow.notify_one();
+        };
+        let update = world.update_with("site", with_resources(&resources));
+        let (result, ()) = tokio::join!(update, one_arrives);
+        assert!(matches!(cause(&result.unwrap_err()), Aborted::Deadline));
+        assert_eq!(world.state().fetched.len(), 1);
+        assert_eq!(world.count("commit"), 0);
+
+        *world.memory().hold.lock().unwrap() = None;
+        world.update("site").await.unwrap();
+        assert_eq!(world.state().fetched.len(), 3);
+        assert_eq!(world.count("commit"), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_deadline_during_the_cutover_does_not_cut_it_short() {
+        let world = World::new();
+        world.publish(&[html("a.html", "a")]);
+        *world.memory().commit_takes.lock().unwrap() = Duration::from_secs(60);
+        let resources = Resources::new(Some(Duration::from_secs(30)), None, None);
+        let update = world.update_with("site", with_resources(&resources));
+        update.await.unwrap();
+        assert!(world.position("commit") < world.position("publish Update"));
     }
 
     #[tokio::test]

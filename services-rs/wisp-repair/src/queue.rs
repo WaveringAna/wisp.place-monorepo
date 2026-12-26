@@ -13,6 +13,8 @@ use crate::{now_ms, reread};
 // Values of the stream's `reason` field. They must stay stable: messages stay pending in Redis
 // across deployments.
 pub const SITE_DELETE_TOMBSTONE_REASON: &str = "firehose-delete-tombstone";
+pub const SITE_CREATE_FAILURE_REASON: &str = "firehose-processing-failed:create";
+pub const SITE_UPDATE_FAILURE_REASON: &str = "firehose-processing-failed:update";
 pub const SETTINGS_UPDATE_FAILURE_REASON: &str = "firehose-settings-failed:update";
 pub const SETTINGS_DELETE_FAILURE_REASON: &str = "firehose-settings-failed:delete";
 
@@ -233,13 +235,7 @@ impl Queue {
         if !is_revision(revision) {
             return false;
         }
-        let keys = [site_version_key(did, rkey), quarantine_key(did, rkey)];
-        let command = eval(
-            RECORD_RECONCILIATION_SCRIPT,
-            &[&keys[0], &keys[1]],
-            &[revision],
-        );
-        let result = redis.run::<i64>(&command).await;
+        let result = record_reconciliation(redis, did, rkey, revision).await;
         if let Err(error) = &result {
             error!(
                 did,
@@ -252,8 +248,24 @@ impl Queue {
     }
 }
 
+/// See [`Queue::record_site_reconciliation`]. The caller checks the revision.
+pub(crate) async fn record_reconciliation(
+    redis: &Redis,
+    did: &str,
+    rkey: &str,
+    revision: &str,
+) -> Result<()> {
+    let keys = [site_version_key(did, rkey), quarantine_key(did, rkey)];
+    let command = eval(
+        RECORD_RECONCILIATION_SCRIPT,
+        &[&keys[0], &keys[1]],
+        &[revision],
+    );
+    redis.run::<i64>(&command).await.map(drop)
+}
+
 /// A repo revision is a TID: 13 characters of sortable base32.
-fn is_revision(revision: &str) -> bool {
+pub(crate) fn is_revision(revision: &str) -> bool {
     revision.len() == 13
         && revision
             .bytes()

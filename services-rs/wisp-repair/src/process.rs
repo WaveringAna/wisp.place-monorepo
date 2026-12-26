@@ -14,7 +14,7 @@ use crate::conn::{Fields, Redis, eval};
 use crate::now_ms;
 use crate::policy::{self, Class, Failure, ProcessingError, classify};
 use crate::protocol::{self, Receipt, parse_receipt, parse_request, quarantine_generation_key};
-use crate::queue::{self, QueueOptions, SITE_DELETE_TOMBSTONE_REASON};
+use crate::queue::{self, QueueOptions, SITE_DELETE_TOMBSTONE_REASON, SITE_UPDATE_FAILURE_REASON};
 use crate::work::SharedWork;
 
 /// If the reply is lost, Redis has either not run this (the entry is pending) or run both commands;
@@ -357,7 +357,7 @@ impl Processor {
                 .await?;
             resources.check()?;
             info!("[Revalidate] Completed delete tombstone {id}: {did}/{rkey}");
-            return self.complete(id, None).await;
+            return self.complete_event(message).await;
         }
         warn!(
             confirmed,
@@ -373,7 +373,22 @@ impl Processor {
             self.work.publish_update(did, rkey).await;
         }
         resources.check()?;
-        self.complete(id, None).await
+        if confirmed {
+            self.complete_event(message).await
+        } else {
+            self.complete(id, None).await
+        }
+    }
+
+    /// Acknowledge an entry that was applied. A firehose event is then as reconciled as if it had
+    /// been applied directly, so its revision clears an older fence.
+    async fn complete_event(&self, message: &Message) -> Result<()> {
+        let revision = message.source_version();
+        if crate::reread::site_event(message.reason()) && queue::is_revision(revision) {
+            queue::record_reconciliation(&self.redis, message.did(), message.rkey(), revision)
+                .await?;
+        }
+        self.complete(&message.id, None).await
     }
 
     async fn materialize(&self, site: &Site<'_>, is_tombstone: bool) -> Result<()> {
@@ -394,7 +409,9 @@ impl Processor {
             // Rewrite repairs only repopulate derived HTML. They must not flip the whole site into
             // "updating" while the original files remain serveable.
             skip_invalidation: is_rewrite,
-            serve_previous: false,
+            // The firehose hands over updates that take too long, and a reader of the old version can
+            // ask for a rewrite meanwhile. The writer refuses this unless the old one is complete.
+            serve_previous: is_rewrite || reason == SITE_UPDATE_FAILURE_REASON,
             resources: Some((*resources).clone()),
             verified_repair: repair.clone(),
             on_verified_repair_complete: repair
@@ -419,7 +436,10 @@ impl Processor {
         let completed = async {
             resources.check()?;
             info!("[Revalidate] Completed {}: {did}/{rkey}", message.id);
-            self.complete(&message.id, receipt.as_deref()).await
+            match receipt.as_deref() {
+                Some(receipt) => self.complete(&message.id, Some(receipt)).await,
+                None => self.complete_event(message).await,
+            }
         };
         match completed.await {
             Err(error) if receipt.is_some() => Err(RepairCompletedError(error.into()).into()),
