@@ -44,7 +44,9 @@ logger.info(`Labeler ${config.did} listening on ${server.hostname}:${server.port
 
 async function shutdown() {
 	moderation?.stop()
-	await server.stop()
+	// Label subscribers hold their sockets open for good, so an unforced stop never finishes.
+	await Promise.race([server.stop(), Bun.sleep(1000)])
+	await server.stop(true)
 	await sql.end({ timeout: 5 })
 	process.exit(0)
 }
