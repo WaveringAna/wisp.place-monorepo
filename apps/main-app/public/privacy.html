@@ -250,7 +250,7 @@
             <div class="meta">
                 <div><strong>Effective:</strong> February 28, 2026</div>
                 <div class="meta-divider"></div>
-                <div><strong>Last Updated:</strong> October 12, 2026</div>
+                <div><strong>Last Updated:</strong> December 29, 2026</div>
             </div>
         </div>
     </div>
@@ -267,8 +267,8 @@
                 <ul>
                     <li><span class="bullet accent">•</span><span>Your DID, site names, domains and settings</span></li>
                     <li><span class="bullet accent">•</span><span>No email address, phone number or password</span></li>
-                    <li><span class="bullet accent">•</span><span>No IP addresses or User-Agents in logs</span></li>
-                    <li><span class="bullet accent">•</span><span>Aggregate hit counts per site, nothing per visitor</span></li>
+                    <li><span class="bullet accent">•</span><span>Access logs can include your browser and the page that referred you</span></li>
+                    <li><span class="bullet accent">•</span><span>Site owners get aggregate hit counts, not individual access logs</span></li>
                 </ul>
             </div>
             <div class="card">
@@ -330,7 +330,10 @@
                 </p>
                 <h3>Logs and statistics</h3>
                 <p>
-                    We retain server logs and collect non-personally-identifying operational data (request paths, HTTP methods, status codes, and response durations) to monitor service health and diagnose issues. <strong>The wisp.place app and hosting servers do not log IP addresses, User-Agent strings, or Referer headers.</strong> The one exception is sign-in devices on pds.wisp.place, described <a href="#pds-accounts">below</a>.
+                    We use access logs to diagnose problems, measure performance and detect abuse on wisp.place and the sites we host. An entry can include the time, hostname, request path and query string, HTTP method, status code, response size, duration and request headers. These headers can include your browser or app (<code>User-Agent</code>) and the address of the page you came from (<code>Referer</code>).
+                </p>
+                <p>
+                    Our web servers use IP addresses to deliver requests and enforce rate limits. Since December 29, 2026, they remove the client and remote IP fields and common IP forwarding headers before writing access logs. Earlier entries can contain truncated addresses (IPv4 /24 or IPv6 /48). URLs and other headers may still contain personal information. The <a href="#pds-accounts">sign-in device records on pds.wisp.place</a> are separate.
                 </p>
                 <p>
                     Request counts are aggregated into periodic hit totals per site. These aggregate statistics contain no personally identifying information (no IP addresses, no geographic data, no visitor identifiers of any kind) and are made available to site owners who support the project.
@@ -397,15 +400,21 @@
                             <td>Serving sites to visitors, main application</td>
                         </tr>
                         <tr>
-                            <td>Web servers, application &amp; monitoring</td>
+                            <td>Web servers &amp; application</td>
                             <td>Oracle Cloud</td>
                             <td>Virginia, US</td>
-                            <td>Serving sites to visitors, main application, VictoriaLogs, VictoriaMetrics</td>
+                            <td>Serving sites to visitors, main application</td>
+                        </tr>
+                        <tr>
+                            <td>Monitoring</td>
+                            <td>Self-hosted by nekomimi LLC</td>
+                            <td>US</td>
+                            <td>VictoriaLogs and VictoriaMetrics</td>
                         </tr>
                         <tr>
                             <td>Object storage</td>
-                            <td>Hetzner</td>
-                            <td>Finland</td>
+                            <td>Tigris</td>
+                            <td>US, Netherlands, Singapore</td>
                             <td>Cold-tier site file cache</td>
                         </tr>
                         <tr>
@@ -437,7 +446,8 @@
 
                 <h3>What each one sees</h3>
                 <ul class="facts">
-                    <li><strong>Monitoring</strong><span>Application logs and request metrics are collected by VictoriaLogs and VictoriaMetrics on an Oracle Cloud VPS we operate. This data does not leave our infrastructure.</span></li>
+                    <li><strong>Monitoring</strong><span>We collect access logs, application logs and operational metrics on our own monitoring server in the US.</span></li>
+                    <li><strong>Tigris</strong><span>Tigris stores cached copies of site files so our servers can retrieve them without contacting the publisher’s PDS for each request.</span></li>
                     <li><strong>Bunny</strong><span>DNS queries for wisp.place domains pass through Bunny's network. See <a href="https://bunny.net/privacy" target="_blank">Bunny's privacy policy</a>.</span></li>
                     <li><strong>Purelymail</strong><span>Account emails from pds.wisp.place are sent through Purelymail, which receives your address and the message to deliver it. See <a href="https://purelymail.com/privacy" target="_blank">Purelymail's privacy policy</a>.</span></li>
                     <li><strong>Cloudflare Turnstile</strong><span>The pds.wisp.place sign-up page uses Turnstile to tell people from bots: the widget runs in your browser, and pds.wisp.place passes your IP address to Cloudflare when it checks the result. See <a href="https://www.cloudflare.com/turnstile-privacy-policy/" target="_blank">Cloudflare's Turnstile privacy addendum</a>.</span></li>
@@ -463,7 +473,7 @@
                 <ul class="facts">
                     <li><strong>Sessions</strong><span>Dashboard session records expire automatically after 30 days.</span></li>
                     <li><strong>Sites and domains</strong><span>Kept until you delete your site. When you delete your <code>place.wisp.fs</code> record from your PDS, the hosting service receives that event via the AT Protocol firehose and automatically removes the corresponding cache and database entries. For complete removal of your data from our systems, contact <a href="mailto:privacy@wisp.place">privacy@wisp.place</a> in addition to deleting your PDS records.</span></li>
-                    <li><strong>Logs and metrics</strong><span>In-memory log buffers, error traces, and metrics are rolling windows and are not persisted beyond the monitoring stack.</span></li>
+                    <li><strong>Logs and metrics</strong><span>VictoriaLogs has a rolling 30-day retention period for logs. VictoriaMetrics has a rolling 90-day retention period for metrics. Web servers also keep local log files that rotate by size.</span></li>
                     <li><strong>pds.wisp.place account</strong><span>Kept, with its email address, until you delete it from the account settings on pds.wisp.place or ask at <a href="mailto:privacy@wisp.place">privacy@wisp.place</a>. Deleting it removes your email address, credentials, linked GitHub identity, sign-in devices, and repository from the server.</span></li>
                     <li><strong>Sign-in devices</strong><span>Device records (IP address, User-Agent, last activity) are deleted with your account, and automatically after 90 days without use. A device still trusted to skip two-factor codes is kept until that trust expires, and a device another pds.wisp.place account also signs in on stays for that account.</span></li>
                     <li><strong>Beyond our servers</strong><span>Two things outlive deletion by design of the protocol: records already copied by other AT Protocol services, and your DID's history in the public PLC directory (which holds your handle and PDS address, never your email).</span></li>
@@ -520,7 +530,7 @@
                             <td>Legitimate interests (Art. 6(1)(f)): securing accounts and preventing abuse</td>
                         </tr>
                         <tr>
-                            <td>Application logs, error traces, and request metrics</td>
+                            <td>Access logs, application logs, error traces and request metrics</td>
                             <td>Legitimate interests (Art. 6(1)(f)): operating and securing the service</td>
                         </tr>
                         <tr>
@@ -574,7 +584,7 @@
                         </tr>
                         <tr>
                             <td>Internet or network activity</td>
-                            <td>Request paths, HTTP methods, status codes, response durations; for pds.wisp.place accounts, the IP address and User-Agent of devices you sign in from</td>
+                            <td>Request URLs, HTTP methods, status codes, response sizes and durations, User-Agent and Referer headers, and previously logged IP prefixes; for pds.wisp.place accounts, the IP address and User-Agent of devices you sign in from</td>
                             <td>Yes</td>
                         </tr>
                         <tr>
@@ -625,6 +635,7 @@
 
             <div class="card thick">
                 <p style="font-weight: 600; margin-bottom: 0.5rem;">Changelog</p>
+                <p style="color: var(--text-muted); margin: 0 0 0.25rem;">December 29, 2026: Corrected the description of request headers and IP prefixes in access logs. Removed IP fields from new access logs. Updated retention periods, monitoring location and object storage provider.</p>
                 <p style="color: var(--text-muted); margin: 0 0 0.25rem;">October 12, 2026 — Added accounts on pds.wisp.place (email addresses, sign-in devices and their 90-day retention, Fyra Stack, Purelymail, Cloudflare Turnstile, GitHub sign-in); named nekomimi LLC as controller</p>
                 <p style="color: var(--text-muted); margin: 0;">February 28, 2026 — Initial version published</p>
             </div>
