@@ -6,7 +6,7 @@ StartLimitIntervalSec=300
 StartLimitBurst=5
 
 [Container]
-Image=valefar.mesh.wisp.place:5000/wisp/preview-bot@sha256:d145bbafbb6cef41110fb38d152c340daab85ac69985b7fceb01aa3b1eff82ea
+Image=valefar.mesh.wisp.place:5000/wisp/preview-bot@sha256:341c4ee69c975d91033dca7d69063ae5f16235969cf237fe9bd752422c722417
 Pull=never
 ContainerName=preview-bot
 PublishPort=127.0.0.1:3004:3004
