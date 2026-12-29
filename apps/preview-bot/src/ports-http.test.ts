@@ -374,7 +374,7 @@ describe('bot comments', () => {
 
 		expect(await ports.findComment(PULL_URI)).toEqual({ rkey: 'mine', body: 'old body' })
 		expect(await ports.findComment('at://nope/x/y')).toBeNull()
-		await ports.updateComment('mine', input)
+		await ports.updateComment({ rkey: 'mine', body: 'old body' }, input)
 
 		expect(calls[0]?.op).toBe('put')
 		expect(calls[0]?.input.rkey).toBe('mine')
@@ -585,7 +585,8 @@ describe('Tangled 1.0', () => {
 	test("finds the bot's own comment in the repo account, not someone else's", async () => {
 		const comment = (rkey: string, editor: string, uri: string) => ({
 			uri: `at://${REPO}/org.tangled.feed.comment/${rkey}`,
-			value: { subject: { uri }, body: { text: `from ${editor}` }, 'x-tngl-editor': editor },
+			cid: 'bafycomment',
+			value: { subject: { uri, cid: 'bafyopening' }, body: { text: `from ${editor}` }, 'x-tngl-editor': editor },
 		})
 		const { fetch } = fakeFetch({
 			[repoRecords('org.tangled.feed.comment')]: () =>
@@ -601,10 +602,11 @@ describe('Tangled 1.0', () => {
 		expect(await build({ fetch, service: services }).findComment(TICKET_URI)).toEqual({
 			rkey: 'c',
 			body: `from ${BOT}`,
+			knot: { cid: 'bafycomment', subject: { uri: TICKET_URI, cid: 'bafyopening' } },
 		})
 	})
 
-	function writer(existingCid?: string) {
+	function writer(existingCid?: string, status = 200) {
 		const calls: {
 			serviceAuth: unknown[]
 			posts: Array<{ url: string; init: Record<string, any> }>
@@ -635,9 +637,25 @@ describe('Tangled 1.0', () => {
 		const fetch = async (url: string, init: Record<string, any> = {}) => {
 			if (init.method === 'POST') {
 				calls.posts.push({ url, init })
+				if (status !== 200) return json({ message: 'private upstream detail' }, status)
 				return json({ uri: `at://${REPO}/org.tangled.feed.comment/c1`, cid: 'bafynew', 'x-tngl-change': 'abc123' })
 			}
-			if (url.startsWith(getRecord('org.tangled.feed.comment', 'c1'))) return json({ cid: existingCid, value: {} })
+			if (url.startsWith(repoRecords('org.tangled.feed.comment'))) {
+				return json({
+					records: [
+						{
+							uri: `at://${REPO}/org.tangled.feed.comment/c1`,
+							cid: existingCid,
+							value: {
+								subject: { uri: TICKET_URI, cid: 'bafyopening' },
+								body: { text: 'preview' },
+								'x-tngl-editor': BOT,
+							},
+						},
+					],
+				})
+			}
+			if (url.startsWith(getRecord('org.tangled.feed.comment', 'c1'))) return json({ cid: 'bafyconcurrent', value: {} })
 			return json({}, 404)
 		}
 		return { ports: build({ fetch, agent, service: services }), calls }
@@ -677,14 +695,34 @@ describe('Tangled 1.0', () => {
 		])
 	})
 
+	test('does not post if a listed comment has no version', async () => {
+		const { ports, calls } = writer()
+		await expect(ports.findComment(TICKET_URI)).rejects.toMatchObject({ step: 'read-comment' })
+		expect(calls.serviceAuth).toHaveLength(0)
+	})
+
+	test('a failed edit exposes its stage and status but never attests', async () => {
+		const { ports, calls } = writer('bafyold', 409)
+		const prior = await ports.findComment(TICKET_URI)
+		if (!prior) throw new Error('missing comment')
+		await expect(ports.updateComment(prior, input)).rejects.toMatchObject({ step: 'edit-comment', status: 409 })
+		expect(calls.attestations).toHaveLength(0)
+	})
+
 	test('updates a comment in place, swapping against the version it read', async () => {
 		const { ports, calls } = writer('bafyold')
 
-		await ports.updateComment('c1', input)
+		const prior = await ports.findComment(TICKET_URI)
+		if (!prior) throw new Error('missing comment')
+		await ports.updateComment(prior, input)
 
 		expect(calls.serviceAuth).toEqual([{ aud: REPO, lxm: 'com.atproto.repo.putRecord' }])
 		expect(calls.posts[0]?.url).toBe(`${KNOT}/xrpc/com.atproto.repo.putRecord`)
-		expect(JSON.parse(calls.posts[0]?.init.body)).toMatchObject({ rkey: 'c1', swapRecord: 'bafyold' })
+		expect(JSON.parse(calls.posts[0]?.init.body)).toMatchObject({
+			rkey: 'c1',
+			swapRecord: 'bafyold',
+			record: { subject: { uri: TICKET_URI, cid: 'bafyopening' } },
+		})
 		expect(calls.attestations).toHaveLength(1)
 	})
 })

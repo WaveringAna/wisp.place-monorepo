@@ -52,7 +52,7 @@ function world(overrides: Partial<Ports> = {}): World {
 			creates.push(input)
 			comments.set(input.pull.uri, { rkey: `c${creates.length}`, body: input.body })
 		},
-		updateComment: async (rkey, input) => {
+		updateComment: async ({ rkey }, input) => {
 			updates.push(input)
 			comments.set(input.pull.uri, { rkey, body: input.body })
 		},

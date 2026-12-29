@@ -1,7 +1,16 @@
 import { getDidDocument, getPdsForDid, validatePdsEndpoint } from '@wispplace/atproto-utils'
 import { safeFetch } from '@wispplace/safe-fetch'
 import type postgres from 'postgres'
-import type { CommentInput, ExistingComment, Pipeline, Ports, Pull, RepoManifest, RepoRecord } from './ports'
+import {
+	type CommentInput,
+	CommentWriteError,
+	type ExistingComment,
+	type Pipeline,
+	type Ports,
+	type Pull,
+	type RepoManifest,
+	type RepoRecord,
+} from './ports'
 
 type Fetcher = (url: string, options?: Record<string, unknown>) => Promise<Response>
 type Identity = (did: string) => Promise<string>
@@ -354,7 +363,16 @@ export function createHttpPorts(options: HttpPortsOptions): Ports {
 				value.subject?.uri === pullUri &&
 				typeof value.body?.text === 'string',
 		)
-		return mine ? { rkey: mine.uri.split('/').pop() ?? '', body: mine.value.body.text } : null
+		if (!mine) return null
+		const subjectCid = mine.value.subject.cid
+		if (!mine.cid || !mine.rkey || typeof subjectCid !== 'string' || !subjectCid) {
+			throw new CommentWriteError('read-comment')
+		}
+		return {
+			rkey: mine.rkey,
+			body: mine.value.body.text,
+			knot: { cid: mine.cid, subject: { uri: pullUri, cid: subjectCid } },
+		}
 	}
 	const writeLegacyComment = async (rkey: string | undefined, input: CommentInput) => {
 		const record = {
@@ -373,40 +391,52 @@ export function createHttpPorts(options: HttpPortsOptions): Ports {
 	 * The knot writes into the repo account for whoever holds a service-auth token minted for that
 	 * repo and method. The bot then attests the write from its own PDS, as the 1.0 web app does.
 	 */
-	const writeComment = async (repoDid: string, rkey: string | undefined, input: CommentInput) => {
+	const writeComment = async (repoDid: string, existing: ExistingComment | undefined, input: CommentInput) => {
 		const knot = await knotOf(repoDid)
 		if (!knot) throw new Error('the repo has no knot')
-		const nsid = rkey ? 'com.atproto.repo.putRecord' : 'com.atproto.repo.createRecord'
+		if (existing && (!existing.knot || existing.knot.subject.uri !== input.pull.uri)) {
+			throw new CommentWriteError('read-comment')
+		}
+		const nsid = existing ? 'com.atproto.repo.putRecord' : 'com.atproto.repo.createRecord'
 		const record = {
 			$type: COMMENT,
-			subject: { $type: 'com.atproto.repo.strongRef', ...input.pull },
+			subject: { $type: 'com.atproto.repo.strongRef', ...(existing?.knot?.subject ?? input.pull) },
 			body: { $type: 'org.tangled.markup.markdown', text: input.body },
 			createdAt: new Date().toISOString(),
 		}
-		const swapRecord = rkey ? (await knotRecord(knot, repoDid, COMMENT, rkey)).cid : undefined
-		const { data: auth } = await agent().com.atproto.server.getServiceAuth({ aud: repoDid, lxm: nsid })
-		const written = await fetchJson<Record<string, unknown>>(fetcher, `${knot}/xrpc/${nsid}`, {
-			method: 'POST',
-			headers: { authorization: `Bearer ${auth.token}`, 'content-type': 'application/json' },
-			body: JSON.stringify({ repo: repoDid, collection: COMMENT, ...(rkey ? { rkey, swapRecord } : {}), record }),
-			timeout: 10_000,
-			maxRedirects: 0,
-		})
-		if (typeof written.uri !== 'string' || typeof written.cid !== 'string') throw new Error('the knot sent no record')
-		await agent().com.atproto.repo.createRecord({
-			repo: options.bot.did,
-			collection: 'org.tangled.graph.attestation',
-			record: {
-				$type: 'org.tangled.graph.attestation',
-				subject: { uri: written.uri, cid: written.cid },
-				...(typeof written['x-tngl-change'] === 'string' ? { change: written['x-tngl-change'] } : {}),
-				createdAt: record.createdAt,
-			},
-		})
+		const edit = existing ? { rkey: existing.rkey, swapRecord: existing.knot?.cid } : {}
+		let step: CommentWriteError['step'] = 'service-auth'
+		try {
+			const { data: auth } = await agent().com.atproto.server.getServiceAuth({ aud: repoDid, lxm: nsid })
+			step = existing ? 'edit-comment' : 'create-comment'
+			const written = await fetchJson<Record<string, unknown>>(fetcher, `${knot}/xrpc/${nsid}`, {
+				method: 'POST',
+				headers: { authorization: `Bearer ${auth.token}`, 'content-type': 'application/json' },
+				body: JSON.stringify({ repo: repoDid, collection: COMMENT, ...edit, record }),
+				timeout: 10_000,
+				maxRedirects: 0,
+			})
+			if (typeof written.uri !== 'string' || typeof written.cid !== 'string') throw new Error('the knot sent no record')
+			step = 'attest'
+			await agent().com.atproto.repo.createRecord({
+				repo: options.bot.did,
+				collection: 'org.tangled.graph.attestation',
+				record: {
+					$type: 'org.tangled.graph.attestation',
+					subject: { uri: written.uri, cid: written.cid },
+					...(typeof written['x-tngl-change'] === 'string' ? { change: written['x-tngl-change'] } : {}),
+					createdAt: record.createdAt,
+				},
+			})
+		} catch (error) {
+			const status =
+				error instanceof Error && 'status' in error && typeof error.status === 'number' ? error.status : undefined
+			throw new CommentWriteError(step, status)
+		}
 	}
-	const saveComment = (rkey: string | undefined, input: CommentInput) => {
+	const saveComment = (existing: ExistingComment | undefined, input: CommentInput) => {
 		const repoDid = ticketRepo(input.pull.uri)
-		return repoDid ? writeComment(repoDid, rkey, input) : writeLegacyComment(rkey, input)
+		return repoDid ? writeComment(repoDid, existing, input) : writeLegacyComment(existing?.rkey, input)
 	}
 	return {
 		listRepoRecords,
@@ -419,6 +449,6 @@ export function createHttpPorts(options: HttpPortsOptions): Ports {
 		findPullForBranch,
 		findComment,
 		createComment: (input) => saveComment(undefined, input),
-		updateComment: (rkey, input) => saveComment(rkey, input),
+		updateComment: saveComment,
 	}
 }

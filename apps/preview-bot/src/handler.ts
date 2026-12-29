@@ -1,5 +1,5 @@
 import { type PreviewRow, parsePreviewRows, renderComment } from './comment'
-import type { Ports } from './ports'
+import { CommentWriteError, type Ports } from './ports'
 import type { RateLimiter } from './rate-limit'
 import {
 	isHookWellFormed,
@@ -140,7 +140,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				return 'created'
 			}
 			if (existing.body === body) return 'unchanged'
-			await ports.updateComment(existing.rkey, input)
+			await ports.updateComment(existing, input)
 			return 'updated'
 		})
 	}
@@ -164,7 +164,12 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			log(status, { owner: repo.owner, pull: verified.pull.uri })
 			return reply(200, { status, url: verified.url })
 		} catch (error) {
-			log('upstream-failure', { error: error instanceof Error ? error.name : 'unknown' })
+			log(
+				'upstream-failure',
+				error instanceof CommentWriteError
+					? { step: error.step, status: error.status }
+					: { error: error instanceof Error ? error.name : 'unknown' },
+			)
 			return reply(502, { error: 'upstream-failure' })
 		}
 	}

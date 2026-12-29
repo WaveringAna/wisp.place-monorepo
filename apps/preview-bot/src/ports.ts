@@ -56,6 +56,17 @@ export interface Pull {
 export interface ExistingComment {
 	rkey: string
 	body: string
+	/** On a knot, edits keep the original ticket reference and swap against the body we read. */
+	knot?: { cid: string; subject: Pick<Pull, 'uri' | 'cid'> }
+}
+
+export class CommentWriteError extends Error {
+	constructor(
+		readonly step: 'read-comment' | 'service-auth' | 'create-comment' | 'edit-comment' | 'attest',
+		readonly status?: number,
+	) {
+		super(`preview comment failed at ${step}`)
+	}
 }
 
 export interface CommentInput {
@@ -93,5 +104,5 @@ export interface Ports {
 	previewServes(url: string): Promise<boolean>
 	findComment(pullUri: string): Promise<ExistingComment | null>
 	createComment(input: CommentInput): Promise<void>
-	updateComment(rkey: string, input: CommentInput): Promise<void>
+	updateComment(existing: ExistingComment, input: CommentInput): Promise<void>
 }
