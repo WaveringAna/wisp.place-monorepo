@@ -134,7 +134,8 @@ export function usePdsSync(accounts: readonly Account[]): { checking: boolean } 
 				queryKey: keys.pdsSync(did),
 				queryFn: async () => {
 					const [listed, records] = await Promise.all([
-						client.ensureQueryData(sitesQuery(client, clients(did))),
+						// Wait for the list's shared refresh before comparing it with the PDS.
+						client.fetchQuery(sitesQuery(client, clients(did))),
 						listSiteRecords(clients(did)),
 					])
 					if (listsEverything(listed, records)) return { found: records.length, queued: 0 }

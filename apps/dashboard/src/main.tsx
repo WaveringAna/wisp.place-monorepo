@@ -6,6 +6,7 @@ import { errorText } from './api/errors'
 import { siteCodec } from './api/site-codec'
 import { App } from './app'
 import { readConfig } from './config'
+import { createBrowserQueryClient } from './data/site-cache'
 import { pageGzip } from './gzip/page'
 import { createServices } from './services'
 import { notify } from './store'
@@ -64,7 +65,10 @@ if (pathname === SIGN_IN_PATH) {
 		if (failure !== null) notify.error(`${SIGN_IN_UNFINISHED}: ${failure}`)
 		root.render(
 			<StrictMode>
-				<App services={createServices({ config, sessions, codec: siteCodec(pageGzip()) })} />
+				<App
+					queryClient={createBrowserQueryClient(sessions.accounts)}
+					services={createServices({ config, sessions, codec: siteCodec(pageGzip()) })}
+				/>
 			</StrictMode>,
 		)
 	}

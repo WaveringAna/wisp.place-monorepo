@@ -5,6 +5,7 @@ import { setScope } from './accounts/scope'
 import { siteCodec } from './api/site-codec'
 import { App } from './app'
 import type { DashboardConfig } from './config'
+import { createQueryClient } from './data/query'
 import { pageGzip } from './gzip/page'
 import { createServices } from './services'
 import { createFakeNetwork, type FakeAccountSeed, type FakeNetwork } from './testing/fake-network'
@@ -402,6 +403,7 @@ Object.assign(window, { wispDemo: network })
 createRoot(container).render(
 	<StrictMode>
 		<App
+			queryClient={createQueryClient()}
 			services={createServices({
 				config,
 				sessions: network.sessions,

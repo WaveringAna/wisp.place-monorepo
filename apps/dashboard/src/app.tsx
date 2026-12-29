@@ -1,10 +1,10 @@
-import { QueryClientProvider } from '@tanstack/react-query'
+import { type QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { canScopeTo, nextScope, type Scope, setScope } from './accounts/scope'
 import type { Account } from './accounts/types'
 import { ConfirmHost } from './confirm'
 import { useAccountStatuses } from './data/account'
-import { createQueryClient, useAction } from './data/query'
+import { useAction } from './data/query'
 import { DonateDialog } from './donate'
 import { type TabIcon, TabMark } from './icons'
 import { isTypingTarget } from './keys'
@@ -97,8 +97,7 @@ const panelFor = (tab: TabId, select: (tab: TabId) => void): ReactNode => {
 	}
 }
 
-export function App({ services }: { services: Services }) {
-	const [queryClient] = useState(createQueryClient)
+export function App({ services, queryClient }: { services: Services; queryClient: QueryClient }) {
 	return (
 		<ServicesProvider services={services}>
 			<QueryClientProvider client={queryClient}>
