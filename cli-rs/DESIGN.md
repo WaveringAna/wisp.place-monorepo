@@ -65,6 +65,10 @@ The flag is available in 2.0.2+ builds.
 
 ## Releasing
 
+Bump the version in `cli-rs/Cargo.toml` and in both lock files: `services-rs`
+depends on `wispplace-core` by path, so its `--locked` builds fail until
+`services-rs/Cargo.lock` has the new version as well.
+
 1. `scripts/build-cli-binaries.sh` builds every target into `binaries/` with
    `SHA256SUMS`, under the legacy `wisp-cli-*` names that CI pipelines curl.
 2. Copy the new checksums into `binaries/index.html`, `docs/src/content/docs/cli.md`

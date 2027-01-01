@@ -5560,7 +5560,7 @@ dependencies = [
 
 [[package]]
 name = "wispplace-core"
-version = "2.2.1"
+version = "2.3.0"
 dependencies = [
  "data-encoding",
  "ignore",
@@ -5576,14 +5576,14 @@ dependencies = [
 
 [[package]]
 name = "wispplace-gzip"
-version = "2.2.1"
+version = "2.3.0"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "wispplace-lexicons"
-version = "2.2.1"
+version = "2.3.0"
 dependencies = [
  "jacquard-common",
  "jacquard-derive",
