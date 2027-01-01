@@ -41,7 +41,7 @@ Or download a binary directly:
 
 <div class="downloads">
 
-<h2>Download v2.2.1</h2>
+<h2>Download v2.3.0</h2>
 
 <a href="https://sites.wisp.place/nekomimi.pet/wisp-cli-binaries/wisp-cli-aarch64-darwin" class="download-link" download="">
 
@@ -76,12 +76,12 @@ Or download a binary directly:
 <h3 style="margin-top: 1.5rem; margin-bottom: 0.5rem;">SHA-256 Checksums</h3>
 
 <pre style="font-size: 0.75rem; padding: 1rem;" class="language-bash" tabindex="0"><code class="language-bash">
-afcd2434aa785a755850c91160fd6a198ae793903ccf8cea90aaa80200ca3222  wisp-cli-aarch64-darwin
-84743b688123d111593f80a87ce37ad1223fdace2721b1f0d89906823d97dd23  wisp-cli-aarch64-linux
-b3c02dfee64d3c8c860ae2a282ac8c14496b4b071e9dffab518aa2977a6eb310  wisp-cli-darwin-universal
-bbda83c70e3560b07a3919cbcad745365d7132171f2ba4a5956fb1d42fe32a9c  wisp-cli-x86_64-darwin
-df336962365008746223ac4e3d9648fc4d4ef5fcc542b856a3c13d05926cd42d  wisp-cli-x86_64-linux
-f694acae90276a8df83b4c2b0b3fe2c958b8edaeab72e7b96e1362442bff2b74  wisp-cli-x86_64-windows.exe
+9794e66cc748359e287a010bd09d66fa65b3dbcaea48ee9c9d07678f749d14a3  wisp-cli-aarch64-darwin
+d04adca43b89f15d9c0ece24873bde3456f1e973c1dde659da2084ef6db3431d  wisp-cli-aarch64-linux
+15d716f682f617345bcba8d7c218ade22e3abf12478b751f6ad160d3c0391dd7  wisp-cli-darwin-universal
+98856c2cf6b9d9f458b8570533fdca19fc0e5be9e9e5f744895e8f694ae5bb6d  wisp-cli-x86_64-darwin
+f8b3ec0d4c2d0c5729b512b8c18083cbb9a74c9f6fca44d0add7df7d0965ded2  wisp-cli-x86_64-linux
+ff29cc8a469fa276553ce2f4603abfd5fb596f8dcbd2b6eac6bd674dee8f600d  wisp-cli-x86_64-windows.exe
 </code></pre>
 
 </div>
@@ -113,6 +113,8 @@ keep system and custom CA stores updated separately.
 Version 2.2.1 keeps everything it stores in one macOS keychain item, so the keychain asks once
 for a new version instead of once for every account.
 
+Version 2.3.0 adds `wispctl wait` and `deploy --wait`, which follow a deploy until every server has it.
+
 ## CI/CD Integration
 
 Deploy on every push to `main` with Tangled Spindle. Save as `.tangled/workflows/deploy.yml`:
@@ -142,7 +144,7 @@ steps:
 
   - name: deploy
     command: |
-      npx --yes wispctl@2.2.1 deploy "$WISP_HANDLE" --path "$SITE_PATH" --site "$SITE_NAME" --yes
+      npx --yes wispctl@2.3.0 deploy "$WISP_HANDLE" --path "$SITE_PATH" --site "$SITE_NAME" --yes
 ```
 
 Add an app password as the secret `WISPCTL_APP_PASSWORD` in the repository's spindle settings on Tangled.

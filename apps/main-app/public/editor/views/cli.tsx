@@ -12,27 +12,27 @@ const BINARIES = [
 	{
 		platform: 'macos · apple silicon',
 		filename: 'wisp-cli-aarch64-darwin',
-		sha256: 'afcd2434aa785a755850c91160fd6a198ae793903ccf8cea90aaa80200ca3222',
+		sha256: '9794e66cc748359e287a010bd09d66fa65b3dbcaea48ee9c9d07678f749d14a3',
 	},
 	{
 		platform: 'macos · intel',
 		filename: 'wisp-cli-x86_64-darwin',
-		sha256: 'bbda83c70e3560b07a3919cbcad745365d7132171f2ba4a5956fb1d42fe32a9c',
+		sha256: '98856c2cf6b9d9f458b8570533fdca19fc0e5be9e9e5f744895e8f694ae5bb6d',
 	},
 	{
 		platform: 'linux · arm64',
 		filename: 'wisp-cli-aarch64-linux',
-		sha256: '84743b688123d111593f80a87ce37ad1223fdace2721b1f0d89906823d97dd23',
+		sha256: 'd04adca43b89f15d9c0ece24873bde3456f1e973c1dde659da2084ef6db3431d',
 	},
 	{
 		platform: 'linux · x86_64',
 		filename: 'wisp-cli-x86_64-linux',
-		sha256: 'df336962365008746223ac4e3d9648fc4d4ef5fcc542b856a3c13d05926cd42d',
+		sha256: 'f8b3ec0d4c2d0c5729b512b8c18083cbb9a74c9f6fca44d0add7df7d0965ded2',
 	},
 	{
 		platform: 'windows · x86_64',
 		filename: 'wisp-cli-x86_64-windows.exe',
-		sha256: 'f694acae90276a8df83b4c2b0b3fe2c958b8edaeab72e7b96e1362442bff2b74',
+		sha256: 'ff29cc8a469fa276553ce2f4603abfd5fb596f8dcbd2b6eac6bd674dee8f600d',
 	},
 ] as const
 
