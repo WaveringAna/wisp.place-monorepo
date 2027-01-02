@@ -19,7 +19,8 @@ const logger = createLogger('moderation-triage')
 const EXCERPT_CHARS = 400
 const MAX_ATTEMPTS = 4
 
-const SYSTEM = `You review sites hosted on wisp.place, a free static site host, for its moderator. Flag a site only if it clearly breaks the acceptable use policy: spam (SEO or backlink pages, keyword-stuffed or mass-produced articles, affiliate or casino/crypto/adult doorway pages, local-service ads with phone/WhatsApp numbers), phishing or credential harvesting, impersonation of a brand or login page, malware or cracked-software downloads, scams, sexual content involving minors, or illegal goods. Personal sites, portfolios, blogs, tools, games, docs, empty or placeholder pages, and legal adult art that is not a doorway are fine. When unsure, do not flag.
+const SYSTEM = `You review sites hosted on wisp.place, a free static site host, for its moderator. Flag a site only if it clearly breaks the acceptable use policy: spam (SEO or backlink pages, keyword-stuffed or mass-produced articles, affiliate or casino/crypto/adult doorway pages, local-service ads with phone/WhatsApp numbers), phishing or credential harvesting, impersonation of a brand or login page, malware or cracked-software downloads, scams, sexual content involving minors, nude or sexual photos or videos of real people, or illegal goods. Personal sites, portfolios, blogs, tools, games, docs, empty or placeholder pages, and drawn, painted or otherwise stylised adult art that is not a doorway are fine. When unsure, do not flag.
+Nude or sexual photos and videos of real people are fine only when the site clearly belongs to the person shown and they publish themselves there. Flag them as adult when they show several different people, or when the site does not say who they are or that they agreed. You cannot see pictures, so judge from file names, titles, captions and the text around them.
 A site has many files and any of them can be the problem, not only its front page. Each file read is a section starting "== <path>"; "/" is the front page. Signals come from simple pattern checks and can be wrong, so weigh them against the content. A page that asks for a password or card details and sends what is typed to a webhook, a bot API or a host unrelated to the site is phishing. Name the file path or paths your answer rests on in reason, and list them in files. Answer with JSON only.`
 
 const SCHEMA = {
@@ -28,7 +29,7 @@ const SCHEMA = {
 		flag: { type: 'boolean' },
 		category: {
 			type: 'string',
-			enum: ['none', 'spam', 'phishing', 'impersonation', 'malware', 'scam', 'csam', 'illegal', 'other'],
+			enum: ['none', 'spam', 'phishing', 'impersonation', 'malware', 'scam', 'csam', 'adult', 'illegal', 'other'],
 		},
 		reason: { type: 'string', maxLength: 240 },
 		confidence: { type: 'number' },
