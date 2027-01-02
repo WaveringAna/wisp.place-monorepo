@@ -4,7 +4,7 @@ use anyhow::bail;
 use tokio_util::sync::CancellationToken;
 use wisp_cache::revalidate::{quarantine_key, site_version_key};
 
-use super::{DID, Harness, absent, env, site_fields, store_site};
+use super::{DID, FakeLookup, Harness, absent, env, site_fields, store_site};
 use crate::protocol::quarantine_generation_key;
 use crate::queue::SITE_DELETE_TOMBSTONE_REASON;
 use crate::reread::{keys, schedule, step};
@@ -272,4 +272,16 @@ async fn a_superseded_failure_delays_but_never_discards_the_new_hint() {
     assert!(at > crate::now_ms() as f64 + 50_000.0);
     assert_eq!(h.work.count("update"), 0);
     assert!(h.fence(DID, "a").await.is_some());
+}
+
+#[tokio::test]
+async fn the_fence_of_a_taken_down_site_goes_without_a_read() {
+    let Some(h) = Harness::new().await else {
+        return;
+    };
+    h.work.on_lookup("a", FakeLookup::TakenDown);
+    assert!(h.fenced_hint("a", FAILED).await);
+    assert!(h.reread_next().await);
+    assert_eq!(h.fence(DID, "a").await, None);
+    assert_eq!((h.work.count("enforce"), h.work.count("update")), (1, 0));
 }

@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use wisp_at::{Lookup, Resources};
 use wisp_cache::revalidate::QUARANTINE_KEY_PREFIX;
-use wisp_writer::{UpdateOptions, VerifiedRepairRequest};
+use wisp_writer::{UpdateOptions, VerifiedRepairRequest, is_taken_down};
 
 use crate::conn::{Redis, eval};
 use crate::policy::{Class, classify, error_kind};
@@ -154,7 +154,14 @@ async fn reread(
         Some(config.transfer_budget_bytes),
         Some(stop),
     );
-    match work.site_record(did, rkey, &resources).await? {
+    let lookup = match work.site_record(did, rkey, &resources).await {
+        // Nothing is served behind the fence, so it can go. Lifting the takedown reads the site.
+        Err(error) if is_taken_down(&error) => {
+            return work.enforce_takedown(did, rkey, resources).await;
+        }
+        lookup => lookup?,
+    };
+    match lookup {
         Lookup::Absent { confirmed: false } => anyhow::bail!("Unconfirmed site absence"),
         Lookup::Absent { confirmed: true } if !request.deleting => {
             if work.mark_absent(did, rkey).await?.is_some() {

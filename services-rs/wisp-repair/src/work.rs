@@ -4,17 +4,20 @@ use std::time::Duration;
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use tokio_util::sync::CancellationToken;
-use wisp_at::{FsRecord, Lookup, LookupError, RepoProbe, Resources};
-use wisp_projection::{AbsentSiteMark, Action, CasGcResult, CasReconcileResult};
+use wisp_at::{FsRecord, Lookup, RepoProbe, Resources};
+use wisp_projection::{
+    AbsentSiteMark, Action, CasGcResult, CasReconcileResult, MissedSite, TakenDownSites,
+};
 use wisp_writer::{UpdateOptions, VerifiedSitePreflight, Writer};
 
-pub(crate) type SiteLookup = Result<Lookup<FsRecord>, LookupError>;
+pub(crate) type SiteLookup = Result<Lookup<FsRecord>>;
 
 /// Everything the revalidation jobs do outside Redis.
 ///
 /// Mutations are always awaited to completion: cancelling their `Resources` asks them to settle,
 /// and dropping one midway could leave a site half written.
 pub(crate) trait Work: Send + Sync + 'static {
+    /// The record as its PDS has it, or an error for which [`wisp_writer::is_taken_down`] holds.
     fn site_record<'a>(
         &'a self,
         did: &'a str,
@@ -83,6 +86,29 @@ pub(crate) trait Work: Send + Sync + 'static {
     -> BoxFuture<'_, Result<CasGcResult>>;
 
     fn reconcile_cas(&self, limit: i64) -> BoxFuture<'_, Result<CasReconcileResult>>;
+
+    /// Throw away the copies of a taken-down site, unless it is on hold. Fails if it is neither.
+    fn enforce_takedown<'a>(
+        &'a self,
+        did: &'a str,
+        rkey: &'a str,
+        resources: Resources,
+    ) -> BoxFuture<'a, Result<()>>;
+
+    /// Whether the operator has allowed copies to be thrown away.
+    fn may_purge(&self) -> bool;
+
+    fn taken_down_sites(&self, limit: i64) -> BoxFuture<'_, Result<TakenDownSites>>;
+
+    /// Sites to read again because nothing forbids it any more.
+    fn lifted_sites(&self, limit: i64) -> BoxFuture<'_, Result<Vec<MissedSite>>>;
+
+    fn forget_missed<'a>(&'a self, site: &'a MissedSite) -> BoxFuture<'a, Result<()>>;
+
+    /// Whether every update that runs now claims its bodies, if it began after this was true.
+    fn claims_bodies(&self) -> BoxFuture<'_, Result<bool>>;
+
+    fn collect_purged(&self, claim_seconds: i64, limit: i64) -> BoxFuture<'_, Result<CasGcResult>>;
 }
 
 pub(crate) type SharedWork = Arc<dyn Work>;
@@ -141,7 +167,7 @@ impl Work for Writer {
         rkey: &'a str,
         resources: &'a Resources,
     ) -> BoxFuture<'a, RepoProbe> {
-        Box::pin(self.at().probe_repo(did, rkey, Some(resources)))
+        Box::pin(self.probe_repo(did, rkey, Some(resources)))
     }
 
     fn mark_absent<'a>(
@@ -179,5 +205,39 @@ impl Work for Writer {
 
     fn reconcile_cas(&self, limit: i64) -> BoxFuture<'_, Result<CasReconcileResult>> {
         Box::pin(self.db().reconcile_cas_references(limit))
+    }
+
+    fn enforce_takedown<'a>(
+        &'a self,
+        did: &'a str,
+        rkey: &'a str,
+        resources: Resources,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.enforce_takedown(did, rkey, Some(resources)))
+    }
+
+    fn may_purge(&self) -> bool {
+        self.db().may_purge()
+    }
+
+    fn taken_down_sites(&self, limit: i64) -> BoxFuture<'_, Result<TakenDownSites>> {
+        Box::pin(self.db().list_taken_down_sites(limit))
+    }
+
+    fn lifted_sites(&self, limit: i64) -> BoxFuture<'_, Result<Vec<MissedSite>>> {
+        Box::pin(self.db().list_lifted_sites(limit))
+    }
+
+    fn forget_missed<'a>(&'a self, site: &'a MissedSite) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.db().forget_missed_site(site))
+    }
+
+    fn claims_bodies(&self) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(self.db().keeps_claims())
+    }
+
+    fn collect_purged(&self, claim_seconds: i64, limit: i64) -> BoxFuture<'_, Result<CasGcResult>> {
+        let delete = move |key: String| async move { self.store().delete(&key).await };
+        Box::pin(self.db().collect_purged(delete, claim_seconds, limit))
     }
 }

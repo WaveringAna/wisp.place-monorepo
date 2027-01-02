@@ -533,3 +533,30 @@ async fn an_entry_someone_else_acknowledged_is_not_an_error() {
     // The orphan is left to the drained-stream maintenance.
     assert_eq!(h.stream_length().await, 1);
 }
+
+#[tokio::test]
+async fn an_entry_for_a_taken_down_site_is_settled_without_reading_it() {
+    let Some(h) = Harness::new().await else {
+        return;
+    };
+    h.work.on_lookup("site", FakeLookup::TakenDown);
+    for reason in ["storage-miss", FAILED, SITE_DELETE_TOMBSTONE_REASON] {
+        let message = h.pending(&site_fields("site", reason)).await;
+        h.processor().process(&message, 1).await.unwrap();
+        h.assert_completed().await;
+    }
+    assert_eq!(h.work.count("enforce"), 3);
+    assert_eq!(h.work.count("update") + h.work.count("delete"), 0);
+
+    // Lifted between the two looks, or storage failed: the entry is tried again.
+    h.work.delete_errors.lock().unwrap().push("site".into());
+    let message = h.pending(&site_fields("site", FAILED)).await;
+    h.processor().process(&message, 1).await.unwrap();
+    assert_eq!(h.pending_count().await, 1);
+
+    // A repair promised to store the site, and did not.
+    let fingerprint = "f".repeat(64);
+    let message = h.pending(&repair_fields(&fingerprint)).await;
+    h.processor().process(&message, 1).await.unwrap();
+    assert_eq!(h.dead_letter().await["errorCode"], "TAKEN_DOWN");
+}

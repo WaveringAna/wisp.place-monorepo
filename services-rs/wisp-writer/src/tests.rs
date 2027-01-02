@@ -20,7 +20,7 @@ use wisp_at::{
     Aborted, BlobError, BlobIntegrityCode, BlobIntegrityError, BlobSource, FetchError, FsRecord,
     HttpError, Lookup, LookupError, Pds, Resources, Settings, verify_blob,
 };
-use wisp_projection::{Action, SiteCache, SiteSettings};
+use wisp_projection::{Action, SiteCache, SiteSettings, Standing};
 use wispplace_core::{
     blob::compute_cid,
     cas::{FileMap, cas_key},
@@ -66,6 +66,13 @@ struct State {
     tokens: Vec<Option<String>>,
     progress: Vec<(String, Value)>,
     saved_settings: Vec<(String, SiteSettings)>,
+
+    /// What labels and holds say about a subject; `None` stands for a failed read.
+    standings: HashMap<String, Option<Standing>>,
+    /// A standing that changes while the PDS looks the record up.
+    standing_after_lookup: Option<(String, Standing)>,
+    /// Requests to any PDS.
+    requests: usize,
 }
 
 #[derive(Default)]
@@ -102,6 +109,7 @@ fn pds_of(did: &str) -> Pds {
 impl Backend for Memory {
     async fn pds(&self, did: &str, res: &Resources) -> Result<Option<Pds>> {
         res.check()?;
+        self.state().requests += 1;
         Ok(Some(pds_of(did)))
     }
 
@@ -112,7 +120,11 @@ impl Backend for Memory {
         res: &Resources,
     ) -> Result<Lookup<FsRecord>> {
         res.check()?;
-        let state = self.state();
+        let mut state = self.state();
+        state.requests += 1;
+        if let Some((subject, standing)) = state.standing_after_lookup.take() {
+            state.standings.insert(subject, Some(standing));
+        }
         Ok(match state.site.clone() {
             Some(record) => Lookup::Present {
                 record: FsRecord::parse(record)?,
@@ -133,6 +145,7 @@ impl Backend for Memory {
         res: &Resources,
     ) -> Result<Lookup<Settings>> {
         res.check()?;
+        self.state().requests += 1;
         let settings = self.state().settings.take();
         match settings {
             Some(Ok(record)) => {
@@ -157,10 +170,12 @@ impl Backend for Memory {
         res: &Resources,
     ) -> Result<Option<Value>> {
         res.check()?;
+        self.state().requests += 1;
         Ok(self.state().subfs.get(&subject.uri).cloned())
     }
 
     async fn blob(&self, source: &BlobSource, res: &Resources) -> Result<Bytes> {
+        self.state().requests += 1;
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(active, Ordering::SeqCst);
         let hold = self.hold.lock().unwrap().clone();
@@ -255,6 +270,40 @@ impl Backend for Memory {
     {
         let _held = self.lock.lock().await;
         work(cancel.map_or_else(CancellationToken::new, CancellationToken::child_token)).await
+    }
+
+    async fn standing(&self, subjects: &[String]) -> Result<Standing> {
+        let state = self.state();
+        let known = subjects.iter().filter_map(|did| state.standings.get(did));
+        let mut strictest = Standing::Clear;
+        for standing in known {
+            match standing.ok_or_else(|| anyhow!("database unavailable"))? {
+                Standing::Keep => strictest = Standing::Keep,
+                Standing::Purge if strictest == Standing::Clear => strictest = Standing::Purge,
+                _ => {}
+            }
+        }
+        Ok(strictest)
+    }
+
+    async fn save_missed(&self, _did: &str, rkey: &str) -> Result<()> {
+        self.log(format!("missed {rkey}"));
+        Ok(())
+    }
+
+    async fn has_copies(&self, did: &str, rkey: &str) -> Result<bool> {
+        Ok(self.site_cache(did, rkey).await?.is_some())
+    }
+
+    async fn save_purged(&self, did: &str, rkey: &str) -> Result<()> {
+        self.state().ledger.remove(&(did.into(), rkey.into()));
+        self.log("purged");
+        Ok(())
+    }
+
+    async fn claim_objects(&self, _did: &str, _rkey: &str, keys: &[String]) -> Result<()> {
+        self.log(format!("claim {}", keys.join(" ")));
+        Ok(())
     }
 
     async fn is_supporter(&self, _did: &str) -> Result<bool> {
@@ -1779,5 +1828,262 @@ mod repairs {
             .unwrap_err();
         assert!(matches!(cause(&error), Aborted::Deadline));
         assert!(world.fetched().is_empty());
+    }
+}
+
+mod taken_down {
+    use super::*;
+
+    const OTHER: &str = "did:plc:other";
+
+    fn site_uri() -> String {
+        format!("at://{DID}/place.wisp.fs/site")
+    }
+
+    /// A stored site whose owner has published again and was then forbidden.
+    async fn forbidden(subject: String, standing: Option<Standing>) -> World {
+        let world = World::new();
+        world.publish(&[html("index.html", "old"), file("a.css", "text/css", "a{}")]);
+        world.update("site").await.unwrap();
+        world.publish(&[html("index.html", "new")]);
+        world.state().settings = Some(Ok(json!({"cleanUrls": true})));
+        world.state().standings.insert(subject, standing);
+        world.forget_events();
+        world.state().requests = 0;
+        world
+    }
+
+    fn repair() -> UpdateOptions {
+        UpdateOptions {
+            verified_repair: Some(VerifiedRepairRequest {
+                token: "t".into(),
+                record_cid: RECORD_CID.into(),
+                manifest_fingerprint: "f".into(),
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn is_taken_down(result: Result<impl std::fmt::Debug>) {
+        let error = result.unwrap_err();
+        assert!(crate::is_taken_down(&error), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_site_or_account_is_never_fetched_and_its_copies_go() {
+        for subject in [site_uri(), DID.into()] {
+            for work in ["update", "create", "delete", "enforce"] {
+                let world = forbidden(subject.clone(), Some(Standing::Purge)).await;
+                if work == "create" {
+                    world.state().ledger.clear();
+                }
+                match work {
+                    "delete" => world.engine.delete_site(DID, "site", None).await,
+                    "enforce" => world.engine.enforce_takedown(DID, "site", None).await,
+                    _ => world.update("site").await,
+                }
+                .unwrap();
+                assert_eq!(world.state().requests, 0, "{work}");
+                assert_eq!(world.count("missed site"), 1);
+                if work == "create" {
+                    assert_eq!(world.count("purged"), 0);
+                    continue;
+                }
+                let own = format!("{DID}/site/");
+                let left = world.memory().list(&own).await.unwrap();
+                assert!(left.is_empty(), "{left:?}");
+                assert!(world.position("delete") < world.position("purged"));
+                assert!(world.position("purged") < world.position("publish Delete"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn what_must_be_kept_stays_exactly_as_it_is() {
+        for subject in [site_uri(), DID.into()] {
+            let world = forbidden(subject, Some(Standing::Keep)).await;
+            let before = world.state().objects.clone();
+            world.update("site").await.unwrap();
+            world.engine.delete_site(DID, "site", None).await.unwrap();
+            let settings = world.engine.reconcile_settings(DID, "site", None).await;
+            settings.unwrap();
+            world
+                .engine
+                .enforce_takedown(DID, "site", None)
+                .await
+                .unwrap();
+            assert_eq!(world.state().requests, 0);
+            assert_eq!(world.state().events, ["missed site"; 4]);
+            assert_eq!(world.state().objects, before);
+            assert_eq!(world.mapping("site").len(), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn settings_are_left_alone_and_repairs_refuse() {
+        for standing in [Standing::Purge, Standing::Keep] {
+            let world = forbidden(DID.into(), Some(standing)).await;
+            is_taken_down(world.update_with("site", repair()).await);
+            let resources = Resources::new(None, None, None);
+            is_taken_down(world.engine.preflight(DID, "site", &resources).await);
+            assert!(world.state().events.is_empty());
+            let settings = world.engine.reconcile_settings(DID, "site", None).await;
+            settings.unwrap();
+            assert!(world.state().saved_settings.is_empty());
+            assert_eq!(world.state().requests, 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_standing_is_an_error_to_try_again() {
+        let world = forbidden(DID.into(), None).await;
+        let resources = Resources::new(None, None, None);
+        let engine = &world.engine;
+        for result in [
+            world.update("site").await,
+            engine.delete_site(DID, "site", None).await,
+            engine.reconcile_settings(DID, "site", None).await,
+            engine.preflight(DID, "site", &resources).await.map(drop),
+            engine.require_readable(DID, "site").await,
+            engine.require_readable_account(DID).await,
+        ] {
+            let error = result.unwrap_err();
+            assert!(!crate::is_taken_down(&error), "{error:?}");
+        }
+        assert_eq!(world.state().requests, 0);
+        assert!(world.state().events.is_empty());
+    }
+
+    #[tokio::test]
+    async fn other_sites_of_the_account_go_on() {
+        let world = forbidden(site_uri(), Some(Standing::Purge)).await;
+        world.update("blog").await.unwrap();
+        assert_eq!(world.mapping("blog").len(), 1);
+        let gone = world.engine.enforce_takedown(DID, "blog", None).await;
+        assert!(gone.is_err(), "whoever asked has to read the site instead");
+    }
+
+    /// A site that mounts a SubFS record of another account.
+    fn mounting() -> World {
+        let world = World::new();
+        let shared = world.entry(&file("app.css", "text/css", "body{}"));
+        let uri = format!("at://{OTHER}/place.wisp.subfs/chunk");
+        let root = json!({"type": "directory", "entries": [shared]});
+        let record = json!({
+            "$type": "place.wisp.subfs", "createdAt": "2024-01-01T00:00:00.000Z", "root": root,
+        });
+        world.state().subfs.insert(uri.clone(), record);
+        world.state().site = Some(site_record(vec![json!({"name": "assets", "node": {
+            "$type": "place.wisp.fs#subfs", "type": "subfs", "flat": false, "subject": uri,
+        }})]));
+        world
+    }
+
+    #[tokio::test]
+    async fn another_site_cannot_draw_files_from_the_account() {
+        let world = mounting();
+        world.update("site").await.unwrap();
+        for standing in [Standing::Purge, Standing::Keep] {
+            world.state().standings.insert(OTHER.into(), Some(standing));
+            world.state().requests = 0;
+            let error = world.update_with("site", forced()).await.unwrap_err();
+            assert_eq!(cause::<ExpansionError>(&error).code(), "FETCH_FAILED");
+            // Only the site's own record.
+            assert_eq!(world.state().requests, 1);
+            assert_eq!(world.mapping("site").len(), 1);
+        }
+    }
+
+    async fn downloading(world: &World) {
+        while world.memory().active.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_takedown_stops_the_download_under_way() {
+        for (subject, refused) in [(DID, false), (OTHER, true)] {
+            let world = mounting();
+            *world.memory().hold.lock().unwrap() = Some(Arc::new(Notify::new()));
+            let take_down = async {
+                downloading(&world).await;
+                let purge = Some(Standing::Purge);
+                world.state().standings.insert(subject.into(), purge);
+            };
+            let (result, ()) = tokio::join!(world.update("site"), take_down);
+            assert_eq!(world.count("commit"), 0);
+            assert!(world.fetched().is_empty());
+            match refused {
+                true => is_taken_down(result),
+                false => {
+                    result.unwrap();
+                    assert_eq!(world.count("missed site"), 1);
+                }
+            }
+        }
+    }
+
+    /// The download ends before the next look at the standing.
+    #[tokio::test(start_paused = true)]
+    async fn a_hold_placed_during_the_last_download_keeps_the_stored_version() {
+        let world = World::new();
+        world.publish(&[file("a.css", "text/css", "old")]);
+        world.update("site").await.unwrap();
+        let before = world.mapping("site");
+        world.publish(&[file("a.css", "text/css", "new")]);
+        let release = Arc::new(Notify::new());
+        *world.memory().hold.lock().unwrap() = Some(release.clone());
+        let place_hold = async {
+            downloading(&world).await;
+            let keep = Some(Standing::Keep);
+            world.state().standings.insert(DID.into(), keep);
+            release.notify_waiters();
+        };
+        let (result, ()) = tokio::join!(world.update("site"), place_hold);
+        result.unwrap();
+        assert_eq!(world.mapping("site"), before);
+        assert_eq!(world.count("missed site"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_hold_placed_during_the_lookup_outlives_the_owners_delete() {
+        let world = World::new();
+        world.publish(&[html("index.html", "old")]);
+        world.update("site").await.unwrap();
+        world.forget_events();
+        world.state().site = None;
+        world.state().standing_after_lookup = Some((DID.into(), Standing::Keep));
+        world.engine.delete_site(DID, "site", None).await.unwrap();
+        assert_eq!(world.state().events, ["missed site"]);
+        assert_eq!(world.mapping("site").len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_takedown_stops_a_preflight_under_way() {
+        let world = mounting();
+        *world.memory().hold.lock().unwrap() = Some(Arc::new(Notify::new()));
+        let resources = Resources::new(None, None, None);
+        let take_down = async {
+            downloading(&world).await;
+            let keep = Some(Standing::Keep);
+            world.state().standings.insert(DID.into(), keep);
+        };
+        let preflight = world.engine.preflight(DID, "site", &resources);
+        let (result, ()) = tokio::join!(preflight, take_down);
+        is_taken_down(result);
+    }
+
+    #[tokio::test]
+    async fn bodies_are_claimed_before_any_is_looked_at() {
+        let world = World::new();
+        let style = file("a.css", "text/css", "a{}");
+        world.publish(std::slice::from_ref(&style));
+        world.update("one").await.unwrap();
+        assert_eq!(world.keys("claim"), [style.key()]);
+        assert!(world.position("claim") < world.position("register"));
+        world.forget_events();
+        world.update("two").await.unwrap();
+        assert_eq!(world.keys("claim"), [style.key()]);
+        assert!(world.position("claim") < world.position("touch"));
     }
 }

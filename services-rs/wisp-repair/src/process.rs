@@ -7,7 +7,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use wisp_at::{Lookup, Resources};
 use wisp_cache::revalidate::{quarantine_key, site_version_key};
-use wisp_writer::{RepairCallback, UpdateOptions, VerifiedRepairProof, VerifiedRepairRequest};
+use wisp_writer::{
+    RepairCallback, UpdateOptions, VerifiedRepairProof, VerifiedRepairRequest, is_taken_down,
+};
 
 use crate::config::WorkerConfig;
 use crate::conn::{Fields, Redis, eval};
@@ -319,12 +321,20 @@ impl Processor {
                 }
                 return self.settle_absent(site, is_tombstone, confirmed).await;
             }
+            Err(error) if site.repair.is_none() && is_taken_down(&error) => {
+                info!("[Revalidate] Not reading {did}/{rkey}: it is taken down");
+                self.work
+                    .enforce_takedown(did, rkey, (*resources).clone())
+                    .await?;
+                resources.check()?;
+                return self.complete_event(message).await;
+            }
             Err(error) => {
                 warn!(
-                    outcome = error.code(),
+                    outcome = classify(&error).code,
                     "[Revalidate] PDS lookup remains retryable for {did}/{rkey}"
                 );
-                return Err(error.into());
+                return Err(error);
             }
         }
         if backoff > 0 {

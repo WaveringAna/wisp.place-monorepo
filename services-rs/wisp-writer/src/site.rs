@@ -15,9 +15,11 @@ use chrono::Utc;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde_json::json;
 use tokio::sync::OnceCell;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use wisp_at::{BlobSource, FsRecord, Lookup, Pds, Resources, Settings};
-use wisp_projection::{Action, Deployment, SiteCache, SiteSettings};
+use wisp_projection::{Action, Deployment, SiteCache, SiteSettings, Standing};
+use wisp_runtime::takedowns::site_subject;
 use wispplace_core::{
     cas::{FileMap, parse_cas_key},
     constants::{DELETED_SITE_RECORD_CID, MAX_FILE_COUNT, MAX_SITE_SIZE, MAX_SITE_SIZE_SUPPORTER},
@@ -42,6 +44,8 @@ use crate::{
 const PROBE_CONCURRENCY: usize = 20;
 const DELETE_CONCURRENCY: usize = 50;
 const TOUCH_BATCH: usize = 1_000;
+/// How long an update that is already downloading may go on after a takedown.
+const STANDING_INTERVAL: Duration = Duration::from_secs(5);
 /// Below this many bytes a transform costs less than a thread hop.
 const INLINE_WORK_BYTES: usize = 32 * 1024;
 
@@ -78,6 +82,11 @@ impl SiteId {
             did: did.into(),
             rkey: rkey.into(),
         }
+    }
+
+    /// What a label or a hold may name to cover the site.
+    fn subjects(&self) -> Vec<String> {
+        vec![self.did.clone(), site_subject(&self.did, &self.rkey)]
     }
 }
 
@@ -167,6 +176,7 @@ impl Endpoints {
             known.entry(did.to_owned()).or_default().clone()
         };
         let resolve = async || {
+            require_clear(backend, &[did.to_owned()]).await?;
             let pds = backend.pds(did, res).await?;
             pds.ok_or_else(|| anyhow!(ExpansionError::FetchFailed))
         };
@@ -234,6 +244,11 @@ impl<B: Backend> Engine<B> {
     pub async fn update_site(&self, did: &str, rkey: &str, options: UpdateOptions) -> Result<()> {
         let resources = options.resources.clone();
         let work = async move |engine: Self, id: SiteId, res: Resources| {
+            if options.verified_repair.is_some() {
+                engine.require_clear(&id).await?;
+            } else if engine.settle_forbidden(&id, &res).await? {
+                return Ok(());
+            }
             let Some(current) = engine.current(&id, &res).await? else {
                 ensure!(
                     options.verified_repair.is_none(),
@@ -251,6 +266,66 @@ impl<B: Backend> Engine<B> {
         self.locked(did, rkey, resources, work).await
     }
 
+    /// See [`crate::Writer::enforce_takedown`].
+    pub async fn enforce_takedown(
+        &self,
+        did: &str,
+        rkey: &str,
+        resources: Option<Resources>,
+    ) -> Result<()> {
+        let work = async move |engine: Self, id: SiteId, res: Resources| {
+            let forbidden = engine.settle_forbidden(&id, &res).await?;
+            ensure!(forbidden, "Site is not taken down any more");
+            Ok(())
+        };
+        self.locked(did, rkey, resources, work).await
+    }
+
+    /// Whether the site is taken down or on hold, in which case all there is to do about it has
+    /// been done: its PDS is not asked for anything, and its copies go or stay.
+    async fn settle_forbidden(&self, id: &SiteId, res: &Resources) -> Result<bool> {
+        let backend = self.backend();
+        let standing = backend.standing(&id.subjects()).await?;
+        if standing == Standing::Clear {
+            return Ok(false);
+        }
+        backend.save_missed(&id.did, &id.rkey).await?;
+        if standing == Standing::Purge && backend.has_copies(&id.did, &id.rkey).await? {
+            self.remove_site(id, Removal::Purged, res).await?;
+        }
+        Ok(true)
+    }
+
+    async fn require_clear(&self, id: &SiteId) -> Result<()> {
+        require_clear(self.backend(), &id.subjects()).await
+    }
+
+    /// Fail unless the site's PDS may be asked about it, for reads outside this engine.
+    pub async fn require_readable(&self, did: &str, rkey: &str) -> Result<()> {
+        self.require_clear(&SiteId::new(did, rkey)).await
+    }
+
+    /// Fail unless an account's repository may be read at all.
+    pub async fn require_readable_account(&self, did: &str) -> Result<()> {
+        require_clear(self.backend(), &[did.to_owned()]).await
+    }
+
+    /// Cancel `stop` once the site, or an account it draws files from, is taken down. Never
+    /// returns: it runs beside the work that `stop` ends.
+    async fn watch_standing(&self, id: &SiteId, files: &[FileInfo], stop: &CancellationToken) {
+        let owners: BTreeSet<_> = files.iter().map(|file| &file.owner).collect();
+        let mut subjects = id.subjects();
+        subjects.extend(owners.into_iter().filter(|did| **did != id.did).cloned());
+        loop {
+            tokio::time::sleep(STANDING_INTERVAL).await;
+            // Permission was given at the start; only an answer can take it back.
+            if let Ok(Standing::Purge | Standing::Keep) = self.backend().standing(&subjects).await {
+                stop.cancel();
+                return std::future::pending().await;
+            }
+        }
+    }
+
     pub async fn delete_site(
         &self,
         did: &str,
@@ -258,10 +333,17 @@ impl<B: Backend> Engine<B> {
         resources: Option<Resources>,
     ) -> Result<()> {
         let work = async move |engine: Self, id: SiteId, res: Resources| {
+            if engine.settle_forbidden(&id, &res).await? {
+                return Ok(());
+            }
             let current = engine.current(&id, &res).await?;
             res.check()?;
             let Some(current) = current else {
-                return engine.remove_site(&id, &res).await;
+                // A hold may have been placed while the PDS answered.
+                if engine.settle_forbidden(&id, &res).await? {
+                    return Ok(());
+                }
+                return engine.remove_site(&id, Removal::Deleted, &res).await;
             };
             tracing::info!(
                 did = %id.did,
@@ -290,10 +372,11 @@ impl<B: Backend> Engine<B> {
     /// The `updating` marker goes out before the first deletion and is cleared
     /// by the matching `delete` only once files and ledger are gone. A failure
     /// leaves it standing for the retry.
-    async fn remove_site(&self, id: &SiteId, res: &Resources) -> Result<()> {
+    async fn remove_site(&self, id: &SiteId, removal: Removal, res: &Resources) -> Result<()> {
         let (did, rkey, backend) = (&*id.did, &*id.rkey, self.backend());
         res.lift_deadline()?;
-        tracing::info!("Deleting site {did}/{rkey}");
+        let (doing, done) = removal.verbs();
+        tracing::info!("{doing} site {did}/{rkey}");
         let token = Uuid::new_v4().to_string();
         backend
             .publish(did, rkey, Action::Updating, Some(&token))
@@ -306,12 +389,15 @@ impl<B: Backend> Engine<B> {
         })
         .await?;
         res.check()?;
-        backend.save_deleted(did, rkey).await?;
+        match removal {
+            Removal::Deleted => backend.save_deleted(did, rkey).await?,
+            Removal::Purged => backend.save_purged(did, rkey).await?,
+        }
         res.check()?;
         backend
             .publish(did, rkey, Action::Delete, Some(&token))
             .await;
-        tracing::info!("Deleted site {did}/{rkey} ({} files)", keys.len());
+        tracing::info!("{done} site {did}/{rkey} ({} files)", keys.len());
         Ok(())
     }
 
@@ -321,8 +407,11 @@ impl<B: Backend> Engine<B> {
         rkey: &str,
         resources: Option<Resources>,
     ) -> Result<()> {
-        let work = async move |engine: Self, SiteId { did, rkey }, res: Resources| {
-            let (did, rkey, backend) = (&*did, &*rkey, engine.backend());
+        let work = async move |engine: Self, id: SiteId, res: Resources| {
+            if engine.settle_forbidden(&id, &res).await? {
+                return Ok(());
+            }
+            let (did, rkey, backend) = (&*id.did, &*id.rkey, engine.backend());
             let lookup = backend
                 .settings_record(did, rkey, None, &res)
                 .await
@@ -382,6 +471,9 @@ impl<B: Backend> Engine<B> {
         res: &Resources,
     ) -> Result<VerifiedSitePreflight> {
         let id = SiteId::new(did, rkey);
+        self.require_clear(&id).await?;
+        let stop = CancellationToken::new();
+        let res = &res.with_cancel(&stop);
         let current = self
             .current(&id, res)
             .await?
@@ -396,7 +488,7 @@ impl<B: Backend> Engine<B> {
             .admit(&id, current, Admission::Preflight, res)
             .await?
             .context("Site failed repair admission")?;
-        try_run(
+        let downloads = try_run(
             &files,
             self.shared.config.download_concurrency,
             async |file| {
@@ -406,8 +498,13 @@ impl<B: Backend> Engine<B> {
                 let source = blob_source(file, &pds, &record_cid);
                 self.backend().blob(&source, res).await.map(drop)
             },
-        )
-        .await?;
+        );
+        let verified = tokio::select! {
+            result = downloads => result,
+            () = self.watch_standing(&id, &files, &stop) => unreachable!(),
+        };
+        ensure!(!stop.is_cancelled(), WriteError::TakenDown);
+        verified?;
         res.check()?;
         Ok(VerifiedSitePreflight {
             record_cid,
@@ -498,6 +595,8 @@ impl<B: Backend> Engine<B> {
         res: &Resources,
     ) -> Result<()> {
         let (did, rkey, backend) = (&*id.did, &*id.rkey, self.backend());
+        let stop = CancellationToken::new();
+        let stoppable = res.with_cancel(&stop);
         let record_cid = current.cid.clone();
         let repair = options.verified_repair.as_ref();
         let force_download = options.force_download || repair.is_some();
@@ -570,7 +669,7 @@ impl<B: Backend> Engine<B> {
             did,
             rkey,
             record_cid: &record_cid,
-            res,
+            res: &stoppable,
             endpoints: admitted.endpoints,
             size_limit: admitted.size_limit,
             files: admitted.files,
@@ -594,9 +693,16 @@ impl<B: Backend> Engine<B> {
         let result = tokio::select! {
             result = storing => result,
             () = self.report_progress(&site), if !skip => unreachable!(),
+            () = self.watch_standing(id, &site.files, &stop) => unreachable!(),
         };
         let stale = match result {
             Ok(stale) => stale,
+            Err(_) if stop.is_cancelled() => {
+                if self.settle_forbidden(id, res).await? {
+                    return Ok(());
+                }
+                return Err(WriteError::TakenDown.into());
+            }
             Err(error) => {
                 if !skip {
                     self.report_failure(id, &record_cid, &error, res).await;
@@ -604,8 +710,14 @@ impl<B: Backend> Engine<B> {
                 return Err(error);
             }
         };
-        // Finish network reads under the site lock but outside the cutover.
         res.check()?;
+        // Committing would release the version that a hold placed meanwhile has to keep.
+        if repair.is_some() {
+            self.require_clear(id).await?;
+        } else if self.settle_forbidden(id, res).await? {
+            return Ok(());
+        }
+        // Finish network reads under the site lock but outside the cutover.
         let pds = site.endpoints.get(backend, did, res).await?;
         let settings = backend.settings_record(did, rkey, Some(&pds), res).await;
         // Everything is stored, so finishing now costs less than starting again.
@@ -732,6 +844,19 @@ impl<B: Backend> Engine<B> {
             force.download,
             force.rewrite_html,
         );
+        // The references this site already has outlast the update.
+        let referenced: HashSet<_> = old_objects.iter().flat_map(FileMap::values).collect();
+        let keys: BTreeSet<_> = site.files.iter().map(|file| &file.key).collect();
+        let claims: Vec<_> = keys
+            .into_iter()
+            .filter(|key| !referenced.contains(key))
+            .cloned()
+            .collect();
+        if !claims.is_empty() {
+            self.backend()
+                .claim_objects(site.did, site.rkey, &claims)
+                .await?;
+        }
         let (mut download, mut reused) = if force.download {
             (site.files.iter().collect(), Vec::new())
         } else {
@@ -1187,6 +1312,22 @@ impl<B: Backend> Engine<B> {
     }
 }
 
+/// Why a site's copies are thrown away.
+#[derive(Clone, Copy)]
+enum Removal {
+    Deleted,
+    Purged,
+}
+
+impl Removal {
+    fn verbs(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Deleted => ("Deleting", "Deleted"),
+            Self::Purged => ("Purging taken-down", "Purged taken-down"),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Admission<'a> {
     Update,
@@ -1219,6 +1360,12 @@ fn all_backed_off(failures: &Failures<'_>) -> Option<i64> {
         .map(|(_, error)| backoff_until(error))
         .collect();
     until?.into_iter().max()
+}
+
+async fn require_clear<B: Backend>(backend: &B, subjects: &[String]) -> Result<()> {
+    let standing = backend.standing(subjects).await?;
+    ensure!(standing == Standing::Clear, WriteError::TakenDown);
+    Ok(())
 }
 
 fn blob_source(file: &FileInfo, pds: &Pds, record_cid: &str) -> BlobSource {

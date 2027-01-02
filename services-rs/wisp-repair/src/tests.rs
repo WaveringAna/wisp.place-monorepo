@@ -14,6 +14,7 @@ mod reread;
 mod worker;
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,9 +25,11 @@ use tokio::sync::{MutexGuard, Notify};
 use tokio_util::sync::CancellationToken;
 use wisp_at::{Aborted, FsRecord, Lookup, LookupError, Pds, RepoProbe, Resources};
 use wisp_cache::revalidate::quarantine_key;
-use wisp_projection::{AbsentSiteMark, CasGcResult, CasReconcileResult};
+use wisp_projection::{
+    AbsentSiteMark, CasGcResult, CasReconcileResult, MissedSite, TakenDownSites,
+};
 use wisp_runtime::Env;
-use wisp_writer::{UpdateOptions, VerifiedRepairProof, VerifiedSitePreflight};
+use wisp_writer::{UpdateOptions, VerifiedRepairProof, VerifiedSitePreflight, WriteError};
 
 use crate::config::WorkerConfig;
 use crate::conn::{Fields, Redis};
@@ -45,6 +48,7 @@ pub(crate) enum FakeLookup {
         confirmed: bool,
     },
     Fails(&'static str),
+    TakenDown,
     /// Settles only when told to stop.
     UntilCancelled,
     /// Ignores a stop until released.
@@ -77,6 +81,10 @@ pub(crate) struct FakeWork {
     pub preflight: Mutex<Hook<(), Result<VerifiedSitePreflight>>>,
     pub probe: Mutex<Hook<String, RepoProbe>>,
     pub last_update: Mutex<Option<UpdateOptions>>,
+    pub may_purge: AtomicBool,
+    /// Sites whose record may not be read, and which the takedown job finds.
+    pub taken_down: Mutex<Vec<(String, String)>>,
+    pub missed: Mutex<Vec<MissedSite>>,
     calls: Mutex<Vec<(&'static str, String)>>,
 }
 
@@ -117,6 +125,9 @@ impl Default for FakeWork {
             preflight: Mutex::new(Arc::new(|()| Box::pin(async { Ok(proof()) }))),
             probe: Mutex::new(Arc::new(|_| Box::pin(async { RepoProbe::Present }))),
             last_update: Mutex::default(),
+            may_purge: AtomicBool::default(),
+            taken_down: Mutex::default(),
+            missed: Mutex::default(),
             calls: Mutex::default(),
         }
     }
@@ -204,10 +215,11 @@ impl Work for FakeWork {
                     },
                 }),
                 FakeLookup::Absent { confirmed } => Ok(Lookup::Absent { confirmed }),
-                FakeLookup::Fails(code) => Err(lookup_error(code)),
+                FakeLookup::Fails(code) => Err(lookup_error(code).into()),
+                FakeLookup::TakenDown => Err(WriteError::TakenDown.into()),
                 FakeLookup::UntilCancelled => {
                     resources.token().cancelled().await;
-                    Err(lookup_error("FETCH_FAILED"))
+                    Err(lookup_error("FETCH_FAILED").into())
                 }
                 FakeLookup::Held(release) => {
                     release.notified().await;
@@ -363,6 +375,53 @@ impl Work for FakeWork {
                 ..CasReconcileResult::default()
             })
         })
+    }
+
+    fn enforce_takedown<'a>(
+        &'a self,
+        _did: &'a str,
+        rkey: &'a str,
+        _resources: Resources,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.call("enforce", rkey);
+        let errors = self.delete_errors.lock().unwrap();
+        let fails = errors.iter().any(|failing| failing == rkey);
+        Box::pin(async move {
+            if fails {
+                bail!("storage unavailable")
+            }
+            Ok(())
+        })
+    }
+
+    fn may_purge(&self) -> bool {
+        self.may_purge.load(Ordering::SeqCst)
+    }
+
+    fn taken_down_sites(&self, _limit: i64) -> BoxFuture<'_, Result<TakenDownSites>> {
+        let sites = self.taken_down.lock().unwrap().clone();
+        let waiting = sites.len() as i64;
+        Box::pin(async move { Ok(TakenDownSites { sites, waiting }) })
+    }
+
+    fn lifted_sites(&self, _limit: i64) -> BoxFuture<'_, Result<Vec<MissedSite>>> {
+        let missed = self.missed.lock().unwrap().clone();
+        Box::pin(async { Ok(missed) })
+    }
+
+    fn forget_missed<'a>(&'a self, site: &'a MissedSite) -> BoxFuture<'a, Result<()>> {
+        self.call("forget", &site.rkey);
+        self.missed.lock().unwrap().retain(|missed| missed != site);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn claims_bodies(&self) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn collect_purged(&self, _claims: i64, _limit: i64) -> BoxFuture<'_, Result<CasGcResult>> {
+        self.call("collect-purged", "");
+        Box::pin(async { Ok(CasGcResult::default()) })
     }
 }
 

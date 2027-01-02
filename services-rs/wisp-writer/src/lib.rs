@@ -4,6 +4,9 @@
 //! Every write happens under the site's advisory lock and starts by reading the
 //! current record from the PDS. Events only say that something may have changed:
 //! a delayed one must never overwrite the result of a newer one.
+//!
+//! It is also the only way to an owner's PDS: every read here first makes sure that neither the site
+//! nor its account is taken down or on hold.
 mod backend;
 mod budget;
 mod config;
@@ -19,12 +22,12 @@ use std::{sync::Arc, time::Duration};
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
-use wisp_at::{At, FsRecord, Lookup, LookupError};
+use wisp_at::{At, FsRecord, Listed, Lookup, RepoProbe};
 use wisp_projection::Db;
 use wisp_runtime::Runtime;
 use wisp_store::Store;
 
-pub use error::WriteError;
+pub use error::{WriteError, is_taken_down};
 pub use manifest::fingerprint_site_manifest;
 pub use wisp_at::Resources;
 pub use wisp_projection::{Action, Publisher};
@@ -97,7 +100,7 @@ impl Writer {
         })
     }
 
-    pub fn at(&self) -> &At {
+    fn at(&self) -> &At {
         &self.engine.backend().at
     }
 
@@ -150,13 +153,55 @@ impl Writer {
         self.engine.reconcile_settings(did, rkey, resources).await
     }
 
+    /// Apply a takedown or a hold to what is stored, without fetching anything. Fails, having done
+    /// nothing, where neither applies any more: whatever was left unread has to be read then.
+    pub async fn enforce_takedown(
+        &self,
+        did: &str,
+        rkey: &str,
+        resources: Option<Resources>,
+    ) -> Result<()> {
+        self.engine.enforce_takedown(did, rkey, resources).await
+    }
+
+    /// The site's current record. Fails with [`WriteError::TakenDown`] where it may not be read.
     pub async fn fetch_site_record_outcome(
         &self,
         did: &str,
         rkey: &str,
         resources: Option<&Resources>,
-    ) -> Result<Lookup<FsRecord>, LookupError> {
-        self.at().site_record(did, rkey, resources).await
+    ) -> Result<Lookup<FsRecord>> {
+        self.engine.require_readable(did, rkey).await?;
+        Ok(self.at().site_record(did, rkey, resources).await?)
+    }
+
+    /// Every site of the account. Fails with [`WriteError::TakenDown`] where it may not be read.
+    pub async fn list_sites(
+        &self,
+        did: &str,
+        resources: Option<&Resources>,
+    ) -> Result<Vec<Listed>> {
+        self.engine.require_readable_account(did).await?;
+        Ok(self.at().list_sites(did, resources).await?)
+    }
+
+    /// Whether the site's repo still exists. One that may not be asked about is `Unavailable`.
+    pub async fn probe_repo(
+        &self,
+        did: &str,
+        rkey: &str,
+        resources: Option<&Resources>,
+    ) -> RepoProbe {
+        match self.engine.require_readable(did, rkey).await {
+            Ok(()) => self.at().probe_repo(did, rkey, resources).await,
+            Err(error) => RepoProbe::Unavailable {
+                reason: if is_taken_down(&error) {
+                    "TAKEN_DOWN".into()
+                } else {
+                    "STANDING_UNKNOWN".into()
+                },
+            },
+        }
     }
 
     /// Read the current record and verify every blob under one deadline and one

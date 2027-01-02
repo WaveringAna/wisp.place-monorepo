@@ -6,7 +6,7 @@ use bytes::Bytes;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use wisp_at::{At, BlobSource, FsRecord, Lookup, Pds, Resources, Settings};
-use wisp_projection::{Action, Db, Deployment, Publisher, SiteCache, SiteSettings};
+use wisp_projection::{Action, Db, Deployment, Publisher, SiteCache, SiteSettings, Standing};
 use wisp_store::Store;
 use wispplace_core::{cas::FileMap, subfs::SubfsSubject};
 
@@ -69,6 +69,13 @@ pub(crate) trait Backend: Send + Sync + 'static {
         T: Send,
         F: FnOnce(CancellationToken) -> Fut + Send,
         Fut: Future<Output = Result<T>> + Send;
+    /// The strictest standing of these label subjects. An error is never permission.
+    fn standing(&self, subjects: &[String]) -> impl Future<Output = Result<Standing>> + Send;
+    /// Have the site read again once nothing forbids it.
+    fn save_missed(&self, did: &str, rkey: &str) -> impl Future<Output = Result<()>> + Send;
+    fn has_copies(&self, did: &str, rkey: &str) -> impl Future<Output = Result<bool>> + Send;
+    /// The tombstone of a taken-down site, with the list of what it replaces.
+    fn save_purged(&self, did: &str, rkey: &str) -> impl Future<Output = Result<()>> + Send;
     fn is_supporter(&self, did: &str) -> impl Future<Output = Result<bool>> + Send;
     fn site_cache(
         &self,
@@ -84,6 +91,13 @@ pub(crate) trait Backend: Send + Sync + 'static {
         objects: &FileMap,
     ) -> impl Future<Output = Result<()>> + Send;
     fn save_deleted(&self, did: &str, rkey: &str) -> impl Future<Output = Result<()>> + Send;
+    /// Keep the collector away from bodies this update is about to store or reuse.
+    fn claim_objects(
+        &self,
+        did: &str,
+        rkey: &str,
+        keys: &[String],
+    ) -> impl Future<Output = Result<()>> + Send;
     fn register_object(&self, key: &str, size: usize) -> impl Future<Output = Result<()>> + Send;
     /// Restart the collection clock of unreferenced objects; returns those that still exist.
     fn touch_objects(&self, keys: &[String]) -> impl Future<Output = Result<Vec<String>>> + Send;
@@ -201,6 +215,22 @@ impl Backend for Live {
         self.db.with_site_lock(did, rkey, cancel, work).await
     }
 
+    async fn standing(&self, subjects: &[String]) -> Result<Standing> {
+        self.db.standing(subjects).await
+    }
+
+    async fn save_missed(&self, did: &str, rkey: &str) -> Result<()> {
+        self.db.record_missed_site(did, rkey).await
+    }
+
+    async fn has_copies(&self, did: &str, rkey: &str) -> Result<bool> {
+        self.db.has_copies(did, rkey).await
+    }
+
+    async fn save_purged(&self, did: &str, rkey: &str) -> Result<()> {
+        self.db.purge_site_cache(did, rkey).await
+    }
+
     async fn is_supporter(&self, did: &str) -> Result<bool> {
         self.db.is_supporter(did).await
     }
@@ -225,6 +255,10 @@ impl Backend for Live {
 
     async fn save_deleted(&self, did: &str, rkey: &str) -> Result<()> {
         self.db.mark_site_cache_deleted(did, rkey).await
+    }
+
+    async fn claim_objects(&self, did: &str, rkey: &str, keys: &[String]) -> Result<()> {
+        self.db.claim_cas_objects(did, rkey, keys).await
     }
 
     async fn register_object(&self, key: &str, size: usize) -> Result<()> {

@@ -112,6 +112,8 @@ pub fn classify(error: &anyhow::Error) -> Failure {
             WriteError::SiteBlobBackoff { .. } | WriteError::BlobBackoff { .. } => {
                 transient("BLOB_500_BACKOFF")
             }
+            // Lifting the takedown queues the site anew.
+            WriteError::TakenDown => permanent("TAKEN_DOWN"),
         };
     }
     if is_invalid_payload(&error.to_string()) {

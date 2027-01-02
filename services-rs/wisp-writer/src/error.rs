@@ -28,6 +28,9 @@ pub enum WriteError {
     },
     #[error("Blob fetch backoff active until {}", iso(*until_ms))]
     BlobBackoff { until_ms: i64 },
+    /// Nothing may be read from the repository: it, or the site, was taken down.
+    #[error("Site is taken down")]
+    TakenDown,
 }
 
 impl WriteError {
@@ -60,6 +63,11 @@ pub(crate) fn is_terminal(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<WriteError>()
         .is_some_and(WriteError::is_terminal)
+}
+
+/// Whether a read was refused because its site or account was taken down.
+pub fn is_taken_down(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(WriteError::TakenDown))
 }
 
 pub(crate) fn backoff_until(error: &anyhow::Error) -> Option<i64> {

@@ -16,7 +16,7 @@ use url::form_urlencoded;
 use wisp_at::{At, Lookup, Opts, Resources};
 use wisp_projection::Db;
 use wisp_runtime::Env;
-use wisp_writer::{UpdateOptions, Writer};
+use wisp_writer::{UpdateOptions, Writer, is_taken_down};
 
 use crate::{config::Config, error_kind};
 
@@ -72,6 +72,7 @@ pub struct Site {
 
 #[derive(Clone)]
 pub struct LiveRepos {
+    /// For the indexer; a PDS is only ever read through the writer.
     pub at: At,
     pub db: Db,
     pub writer: Writer,
@@ -106,20 +107,28 @@ impl Repos for LiveRepos {
     }
 
     async fn site_keys(&self, did: &str, resources: &Resources) -> Result<Vec<String>> {
-        let sites = self.at.list_sites(did, Some(resources)).await?;
-        Ok(sites.into_iter().map(|site| site.rkey).collect())
+        match self.writer.list_sites(did, Some(resources)).await {
+            Ok(sites) => Ok(sites.into_iter().map(|site| site.rkey).collect()),
+            Err(error) if is_taken_down(&error) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
     }
 
     async fn record_cid(&self, site: &Site, resources: &Resources) -> Option<String> {
         let Site { did, rkey } = site;
-        match self.at.site_record(did, rkey, Some(resources)).await {
+        let lookup = self
+            .writer
+            .fetch_site_record_outcome(did, rkey, Some(resources))
+            .await;
+        match lookup {
             Ok(Lookup::Present { cid, .. }) => Some(cid),
             Ok(Lookup::Absent { .. }) => None,
+            Err(error) if is_taken_down(&error) => None,
             Err(error) => {
                 error!(
                     did = %did,
                     rkey,
-                    errorKind = error.code(),
+                    errorKind = %error_kind(&error),
                     "Failed to fetch site record"
                 );
                 None
