@@ -41,7 +41,7 @@ The schema is created automatically on first run. Main-app schema bootstrap and 
 
 Dashboard reads are read-your-writes: after a successful `POST`, `PUT`, `PATCH` or `DELETE` under `/api/`, main-app reads the primary's WAL insert position and sets a signed, HttpOnly, `SameSite=Strict` cookie scoped to `/api` (`__Secure-wisp-ryw` in production) that lives 30 seconds. A later request carrying it waits up to about 200 ms for the replica to replay that position before reading there, and otherwise reads the primary for that request. Requests without the cookie read a healthy replica directly. Signing in is checked against the session row there too, so a sign-out elsewhere reaches a node after its replay delay (bounded by `DATABASE_READ_MAX_REPLAY_LAG_MS`) on top of the existing 30-second per-node session cache; a row the replica does not have yet falls back to the primary.
 
-Create a separate login role for the read URL. Run this as the database/schema owner and choose a managed password outside this document. Grant only the presentation tables; never grant this role access to OAuth, identity, webhook, or private-site tables.
+Create a separate login role for the read URL. Run this as the database/schema owner and choose a managed password outside this document. Grant only the presentation tables; never grant this role access to OAuth, identity, webhook, private-site, or moderation tables. `moderation_reports` holds the names and contacts of people who reported a site.
 
 ```sql
 CREATE ROLE wisp_read LOGIN PASSWORD '<managed-password>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
