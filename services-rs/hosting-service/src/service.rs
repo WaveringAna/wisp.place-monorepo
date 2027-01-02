@@ -6,7 +6,7 @@ use crate::hosts::HostConfig;
 use crate::router::Router;
 use crate::server;
 use crate::subscribe::{Limits, SubscribeRepos};
-use crate::takedowns::{Takedowns, labeler_did};
+use crate::takedowns::Takedowns;
 use crate::visibility::NotFoundLog;
 use crate::visits::Visits;
 use anyhow::Context;
@@ -21,7 +21,7 @@ use wisp_at::At;
 use wisp_cache::Cache;
 use wisp_files::FileServer;
 use wisp_private::Private;
-use wisp_runtime::{Env, Runtime};
+use wisp_runtime::{Env, Runtime, takedowns::labeler_did};
 use wisp_store::Store;
 
 const SERVICE: &str = "hosting-service";

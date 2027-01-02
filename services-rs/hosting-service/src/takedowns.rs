@@ -1,6 +1,5 @@
 //! Sites and accounts the moderation labeler has taken down, and the page they answer with.
 use crate::directory::{active_takedowns, active_takedowns_on, error_code, standby_replay};
-use crate::env;
 use axum::body::Body;
 use http::{Method, Response, StatusCode, header};
 use sqlx::PgPool;
@@ -11,23 +10,13 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
-use wisp_runtime::Env;
+use wisp_runtime::{Env, takedowns::labeler_did};
 
-/// moderation.wisp.place, the labeler whose `!takedown` labels hosting obeys.
-const DEFAULT_LABELER_DID: &str = "did:plc:25fzqofm2xkx27bcaicxbyxk";
 const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 /// Retry sooner until the first successful read.
 const FIRST_LOAD_RETRY: Duration = Duration::from_secs(1);
 /// Longer than the pool waits for a connection; ends a query whose connection died silently.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
-/// The labeler to obey: `WISP_LABELER_DID`, or moderation.wisp.place; `off` disables takedowns.
-pub fn labeler_did(env: &Env) -> Option<&str> {
-    match env::value(env, "WISP_LABELER_DID").map(str::trim) {
-        Some("off") => None,
-        None | Some("") => Some(DEFAULT_LABELER_DID),
-        value => value,
-    }
-}
 
 /// Subjects of active labels: whole accounts, and sites by `at://{did}/place.wisp.fs/{rkey}`.
 #[derive(Debug, Default)]
@@ -327,21 +316,6 @@ pub fn takedown_response(method: &Method) -> Response<Body> {
 mod tests {
     use super::*;
     use futures_util::FutureExt;
-
-    #[test]
-    fn chooses_the_labeler() {
-        let labeler = |value: Option<&str>| {
-            let env: Env = value
-                .map(|value| ("WISP_LABELER_DID".to_owned(), value.to_owned()))
-                .into_iter()
-                .collect();
-            labeler_did(&env).map(str::to_owned)
-        };
-        assert_eq!(labeler(None).as_deref(), Some(DEFAULT_LABELER_DID));
-        assert_eq!(labeler(Some(" ")).as_deref(), Some(DEFAULT_LABELER_DID));
-        assert_eq!(labeler(Some("did:plc:x")).as_deref(), Some("did:plc:x"));
-        assert_eq!(labeler(Some(" off ")), None);
-    }
 
     #[test]
     fn nothing_is_known_until_a_list_loads() {

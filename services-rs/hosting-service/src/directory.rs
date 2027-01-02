@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use wisp_at::At;
 use wisp_cache::{Keep, LookupCache, retry_read};
+use wisp_runtime::takedowns::ACTIVE_TAKEDOWNS;
 
 /// A failed lookup, shared by every request that waited on it.
 pub type LookupError = Arc<anyhow::Error>;
@@ -45,14 +46,6 @@ const SITE_ADDRESSES: &str = "SELECT d.domain, d.sites_default,
     LEFT JOIN site_addresses a ON a.domain = d.domain AND a.did = d.did
     WHERE d.did = $1";
 const SUPPORTER: &str = "SELECT EXISTS (SELECT 1 FROM supporter WHERE did = $1)";
-/// Subjects whose newest `!takedown` label is neither negated nor expired. A label on one record
-/// version (a cid) takes down the whole site.
-const ACTIVE_TAKEDOWNS: &str = "SELECT uri FROM (
-        SELECT DISTINCT ON (uri) uri, neg, exp FROM labeler_labels
-        WHERE val = '!takedown' AND src = $1
-        ORDER BY uri, seq DESC
-    ) latest
-    WHERE NOT neg AND (exp IS NULL OR exp::timestamptz > now())";
 // The WAL receiver also hears from a quiet primary. A recent message alone is not enough:
 // paused replay can leave a streaming receiver arbitrarily far ahead of the label table.
 const STANDBY_REPLAY: &str = "SELECT pg_wal_lsn_diff(pg_last_wal_replay_lsn(), '0/0')::bigint

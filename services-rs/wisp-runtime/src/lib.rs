@@ -4,6 +4,8 @@ use anyhow::{Result, anyhow};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+pub mod takedowns;
+
 pub type Env = HashMap<String, String>;
 
 /// Finite values of JavaScript's Number(text) for legacy numeric settings.
