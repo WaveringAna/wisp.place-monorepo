@@ -1,4 +1,5 @@
 import type { ReportKind } from '@wispplace/database'
+import { createLogger } from '@wispplace/observability'
 import type postgres from 'postgres'
 import { findNamedSite } from './links'
 import type { ModerationStore } from './store'
@@ -27,6 +28,8 @@ type ReportRow = {
 	closed_at: Date | null
 	held: string[]
 }
+
+const logger = createLogger('moderation-reports')
 
 /** What a mail may tell, and no more. */
 export type MailableReport = {
@@ -101,6 +104,15 @@ export function createReportStore(sql: postgres.Sql, moderation: ModerationStore
 		return (await toReports(rows))[0] ?? null
 	}
 
+	async function nameSubjectsOf(row: { number: string; links: string }): Promise<void> {
+		const subjects = new Set<string>()
+		for (const link of linesOf(row.links)) {
+			const named = await findNamedSite(sql, link)
+			if (named) subjects.add(named.rkey ? siteUriOf({ did: named.did, rkey: named.rkey }) : named.did)
+		}
+		await sql`UPDATE moderation_reports SET subjects = ${[...subjects]} WHERE number = ${row.number}`
+	}
+
 	/** Whether the table of purged files, which is main-app's, is there yet. */
 	async function hasPurges(): Promise<boolean> {
 		const [row] = await sql<{ found: boolean }[]>`SELECT to_regclass('takedown_purged_files') IS NOT NULL AS found`
@@ -135,12 +147,10 @@ export function createReportStore(sql: postgres.Sql, moderation: ModerationStore
 			const rows = await sql<{ number: string; links: string }[]>`
 				SELECT number, links FROM moderation_reports WHERE subjects IS NULL ORDER BY created_at LIMIT 100`
 			for (const row of rows) {
-				const subjects = new Set<string>()
-				for (const link of linesOf(row.links)) {
-					const named = await findNamedSite(sql, link)
-					if (named) subjects.add(named.rkey ? siteUriOf({ did: named.did, rkey: named.rkey }) : named.did)
-				}
-				await sql`UPDATE moderation_reports SET subjects = ${[...subjects]} WHERE number = ${row.number}`
+				// One report that cannot be looked up must not hold up the others, or the mail.
+				await nameSubjectsOf(row).catch((error: Error) =>
+					logger.warn('Could not look up what a report names', { number: row.number, error: error.name }),
+				)
 			}
 		},
 
@@ -166,8 +176,9 @@ export function createReportStore(sql: postgres.Sql, moderation: ModerationStore
 			if (compared.size === 0) return { compared: 0, copies: [], truncated: false }
 
 			const found = await sql<{ did: string; rkey: string; path: string; cid: string }[]>`
-				SELECT did, rkey, f.path, f.cid FROM site_cache, jsonb_each_text(file_cids) AS f(path, cid)
-				WHERE f.cid = ANY(${[...compared.keys()]}) AND NOT ${reported}
+				SELECT did, rkey, f.path, f.cid FROM site_cache CROSS JOIN jsonb_each_text(file_cids) AS f(path, cid)
+				JOIN unnest(${[...compared.keys()]}::text[]) AS wanted(cid) ON wanted.cid = f.cid
+				WHERE NOT ${reported}
 				ORDER BY did, rkey, f.path LIMIT ${MAX_COPIES}`
 			const byUri = new Map<string, { path: string; same: string }[]>()
 			for (const row of found) {

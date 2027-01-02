@@ -175,7 +175,7 @@ function App() {
 			const base = latest.current.view
 			// Lifting a takedown forgets why it was there, so putting it back has to know.
 			const before = labelsOn(base, subject).find(({ val }) => isPublicReason(val) || isPrivateReason(val))
-			const why = reason ?? ((before?.val as Reason | undefined) || OTHER)
+			const why = reason ?? (before?.val as Reason | undefined) ?? OTHER
 			const id = ++opId.current
 			dispatch({ type: 'op/start', op: { id, kind: 'label', subject, val, neg, cts: new Date().toISOString() } })
 			const undo = () => sendLabel(subject, val, !neg, '', null, why)

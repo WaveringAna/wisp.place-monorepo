@@ -24,6 +24,14 @@ test('parseLink knows every address a site answers at, however it was typed', ()
 		[DID, { by: 'owner', owner: DID, rkey: null, path: '' }],
 	]
 	for (const [typed, target] of cases) expect([typed, parseLink(typed)]).toEqual([typed, target])
-	for (const typed of ['', 'the casino one', 'javascript:alert(1)', 'ftp://a.example/', 'localhost', 'https://'])
+	for (const typed of [
+		'',
+		'the casino one',
+		'javascript:alert(1)',
+		'ftp://a.example/',
+		'localhost',
+		'https://',
+		'sites.wisp.place/a%00/b',
+	])
 		expect([typed, parseLink(typed)]).toEqual([typed, null])
 })

@@ -24,7 +24,8 @@ export const LABELER_SCHEMA_STATEMENTS: readonly string[] = [
 	`CREATE INDEX IF NOT EXISTS labeler_labels_val_uri_seq ON labeler_labels (val, uri, seq DESC)`,
 	`CREATE INDEX IF NOT EXISTS labeler_labels_uri_seq ON labeler_labels (uri, seq DESC)`,
 	// Accounts and sites whose copies must be kept as they are. Labels are public and this is
-	// not: it must never reach a label, a note, a log line or a response without the admin token.
+	// not: it must never reach a label, a note, a log line or a response, except to the admin token
+	// and a signed-in moderator.
 	// The firehose service reads subject and released_at, and purges nothing without this table.
 	`CREATE TABLE IF NOT EXISTS moderation_holds (
 		id BIGSERIAL PRIMARY KEY,

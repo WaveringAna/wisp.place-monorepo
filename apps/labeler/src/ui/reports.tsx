@@ -206,7 +206,7 @@ function ReportCard(props: Shared & { report: Report; onChange: (report: Report)
 			{report.subjects.length === 0 && (
 				<p className="muted">
 					No public site matches the link.
-					{child && ' If you find it yourself, put it on hold before anything else.'}
+					{child && ' If you find the site, take it down as “sexualises a child”. That puts it on hold.'}
 				</p>
 			)}
 			{report.subjects.map((subject) => (

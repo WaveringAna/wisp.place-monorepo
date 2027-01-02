@@ -44,6 +44,8 @@ export function parseLink(text: string, baseHost = 'wisp.place'): LinkTarget | n
 	const host = url.hostname.replace(/\.$/, '')
 	if (!/^https?:$/.test(url.protocol) || !host.includes('.')) return null
 	const path = decoded(url.pathname.slice(1))
+	// Nothing is stored under it, and postgres refuses it.
+	if (path.includes('\0')) return null
 
 	const shared = `sites.${baseHost}`
 	if (host === shared) {
