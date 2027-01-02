@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Report a site - wisp.place</title>
+<meta name="robots" content="index">
+<link rel="icon" href="/favicon.ico">
+<style>
+/* Served from here, so that opening this page tells no third party. Fraunces is under the SIL Open Font License 1.1. */
+@font-face { font-family: "Fraunces"; font-weight: 400 800; font-display: swap; src: url(/fonts/fraunces-latin-ext.woff2) format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Fraunces"; font-weight: 400 800; font-display: swap; src: url(/fonts/fraunces-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+:root {
+  --paper: oklch(0.975 0.012 345); --card: oklch(0.996 0.003 345); --ink: oklch(0.26 0.031 352);
+  --soft: oklch(0.42 0.035 352); --rose: oklch(0.50 0.160 9); --edge: oklch(0.62 0.05 350);
+  --hair: oklch(0.87 0.035 348); --wash: oklch(0.945 0.024 348); --on-rose: oklch(0.99 0.006 85);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --paper: oklch(0.21 0.035 290); --card: oklch(0.255 0.035 290); --ink: oklch(0.95 0.012 330);
+  --soft: oklch(0.80 0.03 320); --rose: oklch(0.83 0.11 5); --edge: oklch(0.58 0.04 300);
+  --hair: oklch(0.34 0.04 290); --wash: oklch(0.29 0.045 292); --on-rose: oklch(0.21 0.035 290);
+  color-scheme: dark;
+} }
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1.0625rem/1.55 "Fraunces", "Iowan Old Style", Georgia, serif; font-variation-settings: "SOFT" 50; }
+a { color: var(--rose); text-underline-offset: .15em; }
+:focus-visible { outline: 2.5px solid var(--rose); outline-offset: 3px; }
+.top { max-width: 40rem; margin: 0 auto; padding: 1.5rem 1.25rem 0; }
+.top a { color: var(--soft); text-decoration: none; }
+main { max-width: 40rem; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
+h1 { margin: 0 0 .75rem; font-size: clamp(2.1rem, 6vw, 2.9rem); font-weight: 750; line-height: 1.05; letter-spacing: -.02em; font-variation-settings: "SOFT" 100; }
+p { margin: 0 0 1rem; }
+.lead { color: var(--soft); max-width: 34rem; }
+form { margin-top: 2.25rem; display: grid; gap: 2rem; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+legend, label.q { display: block; padding: 0; margin-bottom: .5rem; font-weight: 650; font-size: 1.125rem; }
+.hint { color: var(--soft); font-size: .95rem; margin: -.25rem 0 .6rem; }
+input[type=text], input[type=email], textarea { width: 100%; padding: .7rem .8rem; font: inherit; color: inherit; background: var(--card); border: 1.5px solid var(--edge); border-radius: 6px; }
+textarea { min-height: 3.4rem; resize: vertical; field-sizing: content; }
+.pick { display: grid; border: 1.5px solid var(--edge); border-radius: 8px; background: var(--card); overflow: hidden; }
+.pick label { display: grid; grid-template-columns: auto 1fr; gap: .75rem; align-items: start; padding: .8rem .9rem; cursor: pointer; }
+.pick label + label { border-top: 1px solid var(--hair); }
+.pick label:has(:checked) { background: var(--wash); }
+.pick input, .tick input { width: 1.15rem; height: 1.15rem; margin: .22rem 0 0; accent-color: var(--rose); }
+.more { display: none; gap: 1.5rem; }
+form:has([value=intimate]:checked) .for-intimate, form:has([value=child]:checked) .for-child, form:has([value=copyright]:checked) .for-copyright { display: grid; }
+form:has([value=intimate]:checked) .for-rest, form:has([value=copyright]:checked) .for-rest, form:has([value=copyright]:checked) .send { display: none; }
+.say { background: var(--wash); border-radius: 8px; padding: 1rem 1.1rem; }
+.say p:last-child { margin: 0; }
+.tick { display: grid; grid-template-columns: auto 1fr; gap: .75rem; cursor: pointer; }
+.two { display: flex; gap: 1.5rem; flex-wrap: wrap; }
+.two label { display: flex; gap: .6rem; cursor: pointer; }
+.two input { width: 1.15rem; height: 1.15rem; margin: .22rem 0 0; accent-color: var(--rose); }
+button { justify-self: start; min-height: 3rem; padding: .7rem 1.5rem; font: inherit; font-weight: 650; color: var(--on-rose); background: var(--rose); border: 0; border-radius: 8px; cursor: pointer; }
+.small { color: var(--soft); font-size: .95rem; }
+.send { display: grid; gap: 1rem; }
+button[aria-disabled=true] { opacity: .6; cursor: progress; }
+.trouble { margin: 0; padding: .8rem 1rem; border: 1.5px solid var(--rose); border-radius: 8px; }
+.trouble:empty { display: none; }
+#done:focus { outline: 0; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="top"><a href="/">wisp.place</a></div>
+<main>
+<section id="ask">
+  <h1>Report a site</h1>
+  <p class="lead">If something on wisp.place is hurting somebody, or breaks <a href="/acceptable-use">our rules</a>, tell us here. You don’t need an account.</p>
+
+  <form id="f" method="post" novalidate>
+    <div>
+      <label class="q" for="url">Where is it?</label>
+      <p class="hint" id="url-h">The link to the page. One on each line if there are more.</p>
+      <textarea id="url" name="url" required maxlength="4000" aria-describedby="url-h" placeholder="https://" autocapitalize="none" spellcheck="false"></textarea>
+    </div>
+
+    <fieldset>
+      <legend>What’s wrong with it?</legend>
+      <div class="pick">
+        <label><input type="radio" name="kind" value="intimate" required><span>A nude or sexual picture of me, or of somebody I’m speaking for, that they never agreed to</span></label>
+        <label><input type="radio" name="kind" value="child"><span>It sexualises a child</span></label>
+        <label><input type="radio" name="kind" value="scam"><span>Phishing, a scam, or malware</span></label>
+        <label><input type="radio" name="kind" value="harm"><span>Hate, threats, or somebody’s private information</span></label>
+        <label><input type="radio" name="kind" value="copyright"><span>It’s my work and I didn’t allow it</span></label>
+        <label><input type="radio" name="kind" value="other"><span>Something else</span></label>
+      </div>
+    </fieldset>
+
+    <div class="more for-intimate">
+      <div class="say">
+        <p>We’ll take it down as soon as we can, and within 48 hours at the latest. Then we’ll look for the same file anywhere else on wisp.place. This includes pictures that were faked or made with AI.</p>
+        <p>Please don’t send us the picture. The link is enough.</p>
+      </div>
+      <div>
+        <label class="q" for="which">Which picture is it?</label>
+        <p class="hint" id="which-h">Anything that helps us find the right one, like “the third photo down”.</p>
+        <textarea id="which" name="which" required maxlength="1000" aria-describedby="which-h"></textarea>
+      </div>
+      <fieldset>
+        <legend>Who’s in it?</legend>
+        <div class="two">
+          <label><input type="radio" name="who" value="me" required>I am</label>
+          <label><input type="radio" name="who" value="for">Somebody I’m allowed to speak for</label>
+        </div>
+      </fieldset>
+      <label class="tick"><input type="checkbox" name="noconsent" required><span>I honestly believe it was put there without the consent of the person in it.</span></label>
+      <div>
+        <label class="q" for="why">Is there anything that helps show that?</label>
+        <p class="hint" id="why-h">Only if you want to. You don’t have to explain yourself.</p>
+        <textarea id="why" name="why" maxlength="4000" aria-describedby="why-h"></textarea>
+      </div>
+      <div>
+        <label class="q" for="reach">How can we reach you?</label>
+        <p class="hint" id="reach-h">An email address or a phone number. We don’t give it to whoever made the site.</p>
+        <input id="reach" name="reach" type="text" required maxlength="320" autocomplete="email" aria-describedby="reach-h">
+      </div>
+      <div>
+        <label class="q" for="sign">Type your name to sign this</label>
+        <p class="hint" id="sign-h">The law asks for a signature. Typing it counts.</p>
+        <input id="sign" name="sign" type="text" required maxlength="200" autocomplete="name" aria-describedby="sign-h">
+      </div>
+    </div>
+
+    <div class="more for-child">
+      <div class="say">
+        <p>Please don’t save it or send it to anybody, including us. The link is enough.</p>
+        <p>You can also report it straight to the <a href="https://report.cybertip.org/">NCMEC CyberTipline</a>. If a child is in danger right now, call the police first.</p>
+      </div>
+    </div>
+
+    <div class="more for-copyright">
+      <div class="say"><p>Copyright needs a proper notice, so please write to <a href="mailto:legal@wisp.place">legal@wisp.place</a> with the link, what’s yours, and how to reach you.</p></div>
+    </div>
+
+    <div class="for-rest">
+      <label class="q" for="note">Anything else we should know?</label>
+      <textarea id="note" name="note" maxlength="4000"></textarea>
+    </div>
+    <div class="for-rest">
+      <label class="q" for="mail">Your email</label>
+      <p class="hint" id="mail-h">Only if you’d like an answer.</p>
+      <input id="mail" name="mail" type="email" maxlength="320" autocomplete="email" aria-describedby="mail-h">
+    </div>
+
+    <div class="send">
+      <noscript><p class="trouble">This form needs JavaScript. Please write to <a href="mailto:contact@wisp.place">contact@wisp.place</a> instead.</p></noscript>
+      <p class="trouble" id="trouble" role="alert"></p>
+      <button id="send">Send report</button>
+      <p class="small">We don’t keep your IP address with it. If you’d rather write, it’s <a href="mailto:contact@wisp.place">contact@wisp.place</a>.</p>
+    </div>
+  </form>
+</section>
+
+<section id="done" hidden tabindex="-1">
+  <h1>We’ve got it</h1>
+  <p>Your report number is <strong id="num"></strong>.</p>
+  <div id="done-intimate" hidden>
+    <p>We’ll take it down within 48 hours and tell you when it’s gone.</p>
+    <p>If it might be in other places too, <a href="https://stopncii.org/">StopNCII</a> can help get it blocked there without anybody seeing it. If you were under 18 in it, that’s <a href="https://takeitdown.ncmec.org/">Take It Down</a>.</p>
+  </div>
+  <p id="done-rest">We’ll look at it. If you left an email and we need to ask you something, we’ll write.</p>
+  <p><a href="/report">Report something else</a></p>
+</section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id)
+const form = $('f')
+// Kept for every try, so a report that was saved while its answer got lost is not saved again.
+const id = crypto.randomUUID()
+let sending = false
+
+// A question that is not shown is not asked: it is neither required nor sent, and keeps what was typed.
+function ask() {
+  for (const part of form.querySelectorAll('.for-intimate, .for-rest')) {
+    const shown = getComputedStyle(part).display !== 'none'
+    for (const field of part.querySelectorAll('input, textarea')) field.disabled = !shown
+  }
+}
+form.addEventListener('change', ask)
+addEventListener('pageshow', ask)
+
+form.addEventListener('input', () => {
+  for (const field of form.elements) field.setCustomValidity('')
+})
+
+function tell(message) {
+  const link = document.createElement('a')
+  link.href = 'mailto:contact@wisp.place'
+  link.textContent = 'contact@wisp.place'
+  $('trouble').replaceChildren(`${message} What you wrote is still here, so you can try again, or write to `, link, '.')
+}
+
+/** Puts a refusal beside its question; false when it is about none of them. */
+function point(field, message) {
+  const named = form.elements[field]
+  const first = named instanceof RadioNodeList ? named[0] : named
+  if (!first || first.disabled) return false
+  first.setCustomValidity(message)
+  first.reportValidity()
+  return true
+}
+
+async function send(report) {
+  try {
+    const response = await fetch('/report', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(report),
+      signal: AbortSignal.timeout(20_000),
+    })
+    return await response.json()
+  } catch {
+    return {}
+  }
+}
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  ask()
+  const report = { ...Object.fromEntries(new FormData(form)), id, noconsent: form.elements.noconsent.checked }
+  if (sending || report.kind === 'copyright' || !form.reportValidity()) return
+
+  sending = true
+  $('trouble').replaceChildren()
+  $('send').setAttribute('aria-disabled', 'true')
+  $('send').textContent = 'Sending…'
+  const answer = await send(report)
+  sending = false
+  $('send').removeAttribute('aria-disabled')
+  $('send').textContent = 'Send report'
+
+  if (!answer.number) {
+    const message = answer.message ?? 'We couldn’t send it.'
+    if (!point(answer.field, message)) tell(message)
+    return
+  }
+  form.reset()
+  $('num').textContent = answer.number
+  $('done-intimate').hidden = report.kind !== 'intimate'
+  $('done-rest').hidden = report.kind === 'intimate'
+  $('ask').hidden = true
+  $('done').hidden = false
+  $('done').focus()
+})
+</script>
+</body>
+</html>

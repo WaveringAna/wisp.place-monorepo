@@ -26,6 +26,7 @@ import * as privateSitesService from '../lib/private-sites-service'
 import { defaultPublicRepoFetchJson, publicSiteRecordPages } from '../lib/public-site-records'
 import { publicUploadSourceKey } from '../lib/public-upload-gate'
 import { getConnectedRedisClient } from '../lib/redis'
+import { createReportStore } from '../lib/reports'
 import { resolveServiceIdentity } from '../lib/service-did'
 import { createSiteAddresses } from '../lib/site-addresses'
 import { createTransfers } from '../lib/transfers'
@@ -34,6 +35,7 @@ import { createDashboardAssertionRoutes } from './dashboard-assertion'
 import { createDomainRoutes } from './domain'
 import { createPreviewRoutes, httpPreviewPorts } from './previews'
 import { resolvePrivateShareState } from './private-redeem'
+import { createReportRoutes } from './report'
 import { createSecretRoutes } from './secret'
 import { createSiteRoutes } from './site'
 import { createUserRoutes } from './user'
@@ -78,6 +80,11 @@ export const userRoutes = createUserRoutes({
 export const webhookRoutes = createWebhookRoutes(database)
 export const secretRoutes = createSecretRoutes(database)
 export const previewRoutes = createPreviewRoutes(httpPreviewPorts(database))
+export const reportRoutes = createReportRoutes({
+	page: () => Bun.file('./apps/main-app/public/report.html').text(),
+	save: createReportStore(database.db),
+	clientAddress: publicUploadSourceKey,
+})
 
 /** The DID and service entries this deployment publishes; did.json and service-JWT audiences both follow it. */
 export const xrpcService = resolveServiceIdentity(Bun.env)

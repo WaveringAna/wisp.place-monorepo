@@ -53,6 +53,7 @@ import {
 	dashboardAssertionRoutes,
 	domainRoutes,
 	previewRoutes,
+	reportRoutes,
 	secretRoutes,
 	siteRoutes,
 	userRoutes,
@@ -369,6 +370,7 @@ export const app = new Elysia({
 		set.headers['Content-Type'] = 'text/html; charset=utf-8'
 		return await Bun.file('./apps/main-app/public/editor/acceptable-use.html').text()
 	})
+	.use(reportRoutes)
 	.get('/privacy', async ({ set }) => {
 		set.headers['Content-Type'] = 'text/html; charset=utf-8'
 		return await Bun.file('./apps/main-app/public/privacy.html').text()
