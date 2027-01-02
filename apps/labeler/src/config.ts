@@ -1,4 +1,6 @@
-export const DEFAULT_LABEL_VALUES = ['!takedown', '!hide', 'spam', 'mass-created'] as const
+import { PUBLIC_REASONS } from './reasons'
+
+export const DEFAULT_LABEL_VALUES = ['!takedown', '!hide', ...PUBLIC_REASONS] as const
 
 export type ModerationConfig = {
 	/** The https origin the interface is served at; OAuth needs it. */

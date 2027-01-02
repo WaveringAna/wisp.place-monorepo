@@ -100,10 +100,19 @@ export interface PublishedRecord {
 	value: unknown
 }
 
+/** Where records are published: a repo, and one collection in it. */
+export interface RecordHome {
+	repo: string
+	collection: string
+}
+
+const LEXICONS: RecordHome = { repo: LEXICON_REPO_DID, collection: LEXICON_COLLECTION }
+
 export interface PlannedRecord {
+	/** The record key. */
 	nsid: string
 	action: 'create' | 'update' | 'unchanged'
-	record: ReturnType<typeof permissionSetRecord>
+	record: object
 	/** What the put must replace: the published CID, or null where nothing is published yet. */
 	swapRecord: string | null
 	diff: string[]
@@ -147,8 +156,13 @@ export const resolvePds = async (did: string, plcDirectory: string, fetch: Fetch
 }
 
 /** The published record for `nsid`, or null when there is none. */
-export const fetchPublished = async (pds: string, nsid: string, fetch: Fetch): Promise<PublishedRecord | null> => {
-	const query = new URLSearchParams({ repo: LEXICON_REPO_DID, collection: LEXICON_COLLECTION, rkey: nsid })
+export const fetchPublished = async (
+	pds: string,
+	nsid: string,
+	fetch: Fetch,
+	home = LEXICONS,
+): Promise<PublishedRecord | null> => {
+	const query = new URLSearchParams({ ...home, rkey: nsid })
 	const response = await fetch(`${pds}/xrpc/com.atproto.repo.getRecord?${query}`)
 	if (response.status === 400 || response.status === 404) {
 		const body = (await response.json().catch(() => null)) as { error?: string } | null
@@ -165,6 +179,7 @@ export const publish = async (
 	password: string,
 	plan: readonly PlannedRecord[],
 	fetch: Fetch,
+	home = LEXICONS,
 ): Promise<string[]> => {
 	const changed = plan.filter((entry) => entry.action !== 'unchanged')
 	if (changed.length === 0) return []
@@ -176,11 +191,11 @@ export const publish = async (
 		await fetch(`${pds}/xrpc/com.atproto.server.createSession`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ identifier: LEXICON_REPO_DID, password }),
+			body: JSON.stringify({ identifier: home.repo, password }),
 		}),
 		'signing in',
 	)
-	if (session.did !== LEXICON_REPO_DID) throw new Error(`signed in as ${session.did}, not ${LEXICON_REPO_DID}`)
+	if (session.did !== home.repo) throw new Error(`signed in as ${session.did}, not ${home.repo}`)
 	const written: string[] = []
 	for (const entry of changed) {
 		await json(
@@ -188,8 +203,7 @@ export const publish = async (
 				method: 'POST',
 				headers: { 'content-type': 'application/json', authorization: `Bearer ${session.accessJwt}` },
 				body: JSON.stringify({
-					repo: LEXICON_REPO_DID,
-					collection: LEXICON_COLLECTION,
+					...home,
 					rkey: entry.nsid,
 					record: entry.record,
 					swapRecord: entry.swapRecord,
