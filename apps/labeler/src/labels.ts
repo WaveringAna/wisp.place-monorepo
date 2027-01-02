@@ -66,6 +66,11 @@ export function isLabelSubject(uri: string): boolean {
 	return match !== null && DID.test(match[1] ?? '')
 }
 
+/** What the services that store sites look up: an account, or one site's record. */
+export function isHoldSubject(uri: string): boolean {
+	return DID.test(uri) || AT_URI.exec(uri)?.[2] === 'place.wisp.fs'
+}
+
 export function isCid(value: string): boolean {
 	return CID.test(value)
 }

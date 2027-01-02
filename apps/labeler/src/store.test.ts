@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
+import { TAKEDOWN_SCHEMA_STATEMENTS } from '@wispplace/database'
 import postgres from 'postgres'
 import type { SignedLabel } from './labels'
 import { createMemoryLabelStore, createPostgresLabelStore, type LabelStore, migrateLabelStore } from './store'
@@ -50,6 +51,26 @@ function contract(name: string, open: () => Promise<LabelStore>) {
 			// LIKE wildcards in a pattern are literal
 			expect(await store.current(['did:plc:%'], 0, 10)).toEqual([])
 		})
+
+		test('a hold brings a takedown that stands, once, and ends when released', async () => {
+			const store = await open()
+			const uri = 'did:plc:dddddddddddddddddddddddd'
+			const takedown = label(uri, '!takedown')
+			await store.append(label(uri, '!takedown', { exp: '2030-01-01T00:00:00.000Z' }), '')
+			const placed = await store.hold(takedown, 'first')
+			expect(placed.label).toMatchObject({ uri, val: '!takedown' })
+			expect(placed.label).not.toHaveProperty('exp')
+			expect(placed.purges).toBe(0)
+			expect((await store.hold(takedown, 'second')).label).toBeNull()
+			expect(await store.holds()).toEqual([{ subject: uri, note: 'first', createdAt: expect.any(String) }])
+			expect(await store.isHeld(uri)).toBe(true)
+			expect(await store.release(uri)).toBe(true)
+			expect(await store.release(uri)).toBe(false)
+			expect(await store.isHeld(uri)).toBe(false)
+			await store.append(label(uri, '!takedown', { neg: true }), '')
+			expect((await store.hold(takedown, '')).label).not.toBeNull()
+			expect(await store.holds()).toHaveLength(1)
+		})
 	})
 }
 
@@ -63,10 +84,23 @@ afterAll(async () => {
 
 if (sql) {
 	contract('postgres label store', async () => {
-		await sql`DROP TABLE IF EXISTS labeler_labels`
+		await sql`DROP TABLE IF EXISTS labeler_labels, moderation_holds, takedown_purges`
 		await migrateLabelStore(sql)
 		await migrateLabelStore(sql)
 		return createPostgresLabelStore(sql, SRC)
+	})
+
+	test('a hold that cannot publish its takedown is not placed, and it tells what was purged before', async () => {
+		const store = createPostgresLabelStore(sql, SRC)
+		const did = 'did:plc:eeeeeeeeeeeeeeeeeeeeeeee'
+		const broken = { ...label(did, '!takedown'), cts: null as unknown as string }
+		expect(store.hold(broken, '')).rejects.toThrow()
+		expect(await store.isHeld(did)).toBe(false)
+
+		for (const statement of TAKEDOWN_SCHEMA_STATEMENTS.slice(0, 1)) await sql.unsafe(statement)
+		await sql`INSERT INTO takedown_purges (did, rkey) VALUES (${did}, 'a'), (${did}, 'b')`
+		expect((await store.hold(label(did, '!takedown'), '')).purges).toBe(2)
+		expect((await store.hold(label(`at://${did}/place.wisp.fs/a`, '!takedown'), '')).purges).toBe(1)
 	})
 } else {
 	test.skip('postgres label store (set WISP_TEST_DATABASE_URL)', () => {})

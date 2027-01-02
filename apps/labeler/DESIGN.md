@@ -49,6 +49,8 @@ and interface a moderator works in. It replaces the `wisp-patrol` scratch page.
 - `moderation_verdicts`: one row per subject (site URI or account DID): verdict,
   note, by, at. A site's effective verdict is its own, else its account's.
 - `moderation_events`: append-only audit log.
+- `moderation_holds`: created with the label log. Private, and only reachable with the admin token; the queue
+  and its API never read it. Lifting the takedown of a held subject is refused without saying why.
 - `moderation_cursor`: the `site_cache.updated_at` high-water mark.
 - `moderation_oauth_states`, `moderation_oauth_sessions`, `moderation_logins`:
   sign-in state.

@@ -16,6 +16,25 @@ export interface LabelStore {
 	 * with seq after `cursor`, oldest first. A pattern ending in `*` matches by prefix.
 	 */
 	current(patterns: readonly string[], cursor: number, limit: number): Promise<StoredLabel[]>
+	/**
+	 * Put the label's subject on hold, in one transaction with appending the label. The label is
+	 * left out when the subject already has a takedown that does not run out.
+	 */
+	hold(takedown: SignedLabel, note: string): Promise<PlacedHold>
+	/** End a hold; false when there was none. */
+	release(subject: string): Promise<boolean>
+	isHeld(subject: string): Promise<boolean>
+	/** Every hold in force, oldest first. */
+	holds(): Promise<Hold[]>
+}
+
+/** Private: nothing that is published, logged or shown to a moderator may say that a subject is on hold. */
+export type Hold = { subject: string; note: string; createdAt: string }
+
+export type PlacedHold = {
+	label: StoredLabel | null
+	/** Purges of the subject before the hold. What they threw away is gone. */
+	purges: number
 }
 
 type LabelRow = {
@@ -60,18 +79,31 @@ export async function migrateLabelStore(sql: postgres.Sql): Promise<void> {
 	for (const statement of LABELER_SCHEMA_STATEMENTS) await sql.unsafe(statement)
 }
 
+async function insertLabel(sql: postgres.ISql, label: SignedLabel, note: string): Promise<StoredLabel> {
+	const [row] = await sql<LabelRow[]>`
+		INSERT INTO labeler_labels (src, uri, cid, val, neg, cts, exp, sig, note)
+		VALUES (${label.src}, ${label.uri}, ${label.cid ?? null}, ${label.val}, ${label.neg === true},
+			${label.cts}, ${label.exp ?? null}, ${label.sig}, ${note})
+		RETURNING seq, src, uri, cid, val, neg, cts, exp, sig
+	`
+	if (!row) throw new Error('label insert returned no row')
+	return fromRow(row)
+}
+
+/** Purges of a site or of an account's sites. The list is main-app's, and may not exist yet. */
+async function countPurges(sql: postgres.ISql, subject: string): Promise<number> {
+	const [table] = await sql<{ found: boolean }[]>`SELECT to_regclass('takedown_purges') IS NOT NULL AS found`
+	if (!table?.found) return 0
+	const [row] = await sql<{ purges: number }[]>`
+		SELECT count(*)::int AS purges FROM takedown_purges
+		WHERE ${subject} IN (did, 'at://' || did || '/place.wisp.fs/' || rkey)
+	`
+	return row?.purges ?? 0
+}
+
 export function createPostgresLabelStore(sql: postgres.Sql, src: string): LabelStore {
 	return {
-		async append(label, note) {
-			const [row] = await sql<LabelRow[]>`
-				INSERT INTO labeler_labels (src, uri, cid, val, neg, cts, exp, sig, note)
-				VALUES (${label.src}, ${label.uri}, ${label.cid ?? null}, ${label.val}, ${label.neg === true},
-					${label.cts}, ${label.exp ?? null}, ${label.sig}, ${note})
-				RETURNING seq, src, uri, cid, val, neg, cts, exp, sig
-			`
-			if (!row) throw new Error('label insert returned no row')
-			return fromRow(row)
-		},
+		append: (label, note) => insertLabel(sql, label, note),
 
 		async after(cursor, limit) {
 			const rows = await sql<LabelRow[]>`
@@ -99,6 +131,45 @@ export function createPostgresLabelStore(sql: postgres.Sql, src: string): LabelS
 			`
 			return rows.map(fromRow)
 		},
+
+		hold(takedown, note) {
+			return sql.begin(async (tx) => {
+				await tx`
+					INSERT INTO moderation_holds (subject, note) VALUES (${takedown.uri}, ${note})
+					ON CONFLICT (subject) WHERE released_at IS NULL DO NOTHING
+				`
+				const [newest] = await tx<{ neg: boolean; exp: string | null }[]>`
+					SELECT neg, exp FROM labeler_labels
+					WHERE src = ${src} AND uri = ${takedown.uri} AND val = ${takedown.val}
+					ORDER BY seq DESC LIMIT 1
+				`
+				const stands = newest !== undefined && !newest.neg && newest.exp === null
+				return {
+					label: stands ? null : await insertLabel(tx, takedown, ''),
+					purges: await countPurges(tx, takedown.uri),
+				}
+			})
+		},
+
+		async release(subject) {
+			const rows = await sql`
+				UPDATE moderation_holds SET released_at = now()
+				WHERE subject = ${subject} AND released_at IS NULL RETURNING id
+			`
+			return rows.length > 0
+		},
+
+		async isHeld(subject) {
+			const rows = await sql`SELECT 1 FROM moderation_holds WHERE subject = ${subject} AND released_at IS NULL`
+			return rows.length > 0
+		},
+
+		async holds() {
+			const rows = await sql<{ subject: string; note: string; created_at: Date }[]>`
+				SELECT subject, note, created_at FROM moderation_holds WHERE released_at IS NULL ORDER BY id
+			`
+			return rows.map((row) => ({ subject: row.subject, note: row.note, createdAt: row.created_at.toISOString() }))
+		},
 	}
 }
 
@@ -106,16 +177,18 @@ export function createPostgresLabelStore(sql: postgres.Sql, src: string): LabelS
 export function createMemoryLabelStore(): LabelStore & { notes: Map<number, string> } {
 	const log: StoredLabel[] = []
 	const notes = new Map<number, string>()
+	const held = new Map<string, Hold>()
 	const matches = (uri: string, patterns: readonly string[]) =>
 		patterns.some((p) => (p.endsWith('*') ? uri.startsWith(p.slice(0, -1)) : uri === p))
+	const append = (label: SignedLabel, note: string): StoredLabel => {
+		const stored = { ...label, seq: log.length + 1 }
+		log.push(stored)
+		notes.set(stored.seq, note)
+		return stored
+	}
 	return {
 		notes,
-		async append(label, note) {
-			const stored = { ...label, seq: log.length + 1 }
-			log.push(stored)
-			notes.set(stored.seq, note)
-			return stored
-		},
+		append: async (label, note) => append(label, note),
 		async after(cursor, limit) {
 			return log.filter((l) => l.seq > cursor).slice(0, limit)
 		},
@@ -132,5 +205,15 @@ export function createMemoryLabelStore(): LabelStore & { notes: Map<number, stri
 				.sort((a, b) => a.seq - b.seq)
 				.slice(0, limit)
 		},
+		async hold(takedown, note) {
+			const subject = takedown.uri
+			if (!held.has(subject)) held.set(subject, { subject, note, createdAt: new Date().toISOString() })
+			const [newest] = log.filter((l) => l.uri === subject && l.val === takedown.val).reverse()
+			const stands = newest !== undefined && !newest.neg && !newest.exp
+			return { label: stands ? null : append(takedown, ''), purges: 0 }
+		},
+		release: async (subject) => held.delete(subject),
+		isHeld: async (subject) => held.has(subject),
+		holds: async () => [...held.values()],
 	}
 }

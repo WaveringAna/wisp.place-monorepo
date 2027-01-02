@@ -11,12 +11,32 @@ wisp postgres database (`labeler_labels`) and publishes them:
 - `POST /admin/labels` (bearer `LABELER_ADMIN_TOKEN`): emit a label,
   `{ uri, val, neg?, cid?, exp?, note? }`. `note` is the moderator's reason and is stored, never published.
 
+- `POST /admin/holds` (same token): `{ subject, note? }` puts an account DID or a site record on hold,
+  `{ subject, release: true }` ends it. `GET /admin/holds` lists the holds in force.
+
 Subjects are account DIDs or site records (`at://<did>/place.wisp.fs/<site>`). The values it may emit are
 `LABELER_VALUES`, by default `!takedown`, `!hide`, `spam` and `mass-created`. A label is reversed by emitting
 the same one with `neg: true`.
 
 The hosting service reloads the active `!takedown` labels from the same table every 10 seconds and answers
 451 for a taken-down site, or for every site of a taken-down account (`services-rs/hosting-service/src/takedowns.rs`).
+
+The firehose service obeys the same labels: it asks a taken-down owner's PDS for nothing, and with
+`WISP_TAKEDOWN_PURGE=on` throws away what is stored (`services-rs/README.md`, "Takedowns").
+
+## Holds
+
+A hold keeps everything we have of an account or a site as it is, for material that has to be preserved. The
+subject is taken down and never fetched, and nothing deletes its copies: no purge, no deletion by the owner, no
+garbage collection.
+
+Placing one also publishes an ordinary `!takedown`, unless one without an expiry already stands. Both are one
+transaction. `purges` in the answer counts purges of the subject before the hold; what those threw away is gone.
+While the hold stands, its subject's takedown can neither be negated nor given an expiry. Releasing it leaves the
+takedown in place, and the copies are then purged like any other.
+
+Holds are in `moderation_holds` and nowhere else. They must never appear in a label, a label's note, the moderation
+interface or a log line: a public mark would accuse somebody and warn them.
 
 ## Configuration
 

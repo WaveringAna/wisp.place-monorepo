@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { LabelRequestError } from '../server'
 import type { ModeratorAuth } from './auth'
 import type { ModerationStore } from './store'
 import {
@@ -140,9 +141,13 @@ export function createModerationApi({ store, auth, emitLabel, apiToken = '' }: M
 						return fail(400, `val must be one of ${MODERATION_ACTIONS.join(', ')}`)
 					const note = typeof input.note === 'string' ? input.note.slice(0, NOTE_MAX) : ''
 					const neg = input.neg === true
-					const { seq } = await emitLabel({ uri: input.uri, val: input.val, neg, note })
+					const emitted = await emitLabel({ uri: input.uri, val: input.val, neg, note }).catch((error: unknown) => {
+						if (error instanceof LabelRequestError) return error
+						throw error
+					})
+					if (emitted instanceof LabelRequestError) return fail(409, emitted.message)
 					const moderator = who.kind === 'moderator' ? who.did : 'unknown'
-					await store.event(input.uri, 'label', moderator, { val: input.val, neg, note, seq })
+					await store.event(input.uri, 'label', moderator, { val: input.val, neg, note, seq: emitted.seq })
 					return json({ labels: await store.labelsOn(input.uri === did ? [did] : [input.uri, did]) })
 				},
 				{ token: false },

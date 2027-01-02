@@ -30,7 +30,13 @@ async function start(store: LabelStore = createMemoryLabelStore()) {
 			headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
 			body: JSON.stringify(body),
 		})
-	return { labeler, keypair, base, admin }
+	const holds = (body: unknown, token = TOKEN) =>
+		fetch(`${base}/admin/holds`, {
+			method: 'POST',
+			headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+			body: JSON.stringify(body),
+		})
+	return { labeler, keypair, base, admin, holds }
 }
 
 /** Open subscribeLabels and collect decoded frames until `count` have arrived or the socket closes. */
@@ -91,6 +97,49 @@ describe('admin API', () => {
 		if (!stored) throw new Error('nothing stored')
 		const { seq: _seq, ...label } = stored
 		expect(await verifyLabel(label, keypair.did())).toBe(true)
+	})
+})
+
+describe('holds', () => {
+	test('need the admin token and an account or a site', async () => {
+		const { base, holds } = await start()
+		expect((await holds({ subject: SITE }, 'wrong')).status).toBe(401)
+		expect((await fetch(`${base}/admin/holds`)).status).toBe(401)
+		for (const subject of [undefined, 'x', `at://${ALICE}/app.bsky.feed.post/x`])
+			expect((await holds({ subject })).status).toBe(400)
+		expect((await holds({ subject: SITE, release: true })).status).toBe(400)
+	})
+
+	test('publish a plain takedown and nothing about the hold', async () => {
+		const store = createMemoryLabelStore()
+		const { base, holds } = await start(store)
+		const sub = subscribe(base, '?cursor=0')
+		await sub.opened
+		const placed = await holds({ subject: SITE, note: 'the reason' })
+		expect(await placed.json()).toEqual({ subject: SITE, held: true, purges: 0 })
+		const frames = await sub.until(1)
+		sub.ws.close()
+		const queried = await (await fetch(`${base}/xrpc/com.atproto.label.queryLabels?uriPatterns=*`)).json()
+		expect(Object.keys(queried.labels[0]).sort()).toEqual(['cts', 'sig', 'src', 'uri', 'val', 'ver'])
+		expect(Object.keys(frames[0]?.body.labels[0]).sort()).toEqual(['cts', 'sig', 'src', 'uri', 'val', 'ver'])
+		expect(queried.labels[0]).toMatchObject({ uri: SITE, val: '!takedown' })
+		expect([...store.notes.values()]).toEqual([''])
+		const listed = await fetch(`${base}/admin/holds`, { headers: { authorization: `Bearer ${TOKEN}` } })
+		expect((await listed.json()).holds).toEqual([{ subject: SITE, note: 'the reason', createdAt: expect.any(String) }])
+	})
+
+	test('keep the takedown until they are released', async () => {
+		const { admin, holds } = await start()
+		await holds({ subject: SITE })
+		const lift = () => admin({ uri: SITE, val: '!takedown', neg: true })
+		const refused = await lift()
+		expect(refused.status).toBe(400)
+		expect(await refused.text()).not.toContain('hold')
+		expect((await admin({ uri: SITE, val: '!takedown', exp: '2999-01-01T00:00:00.000Z' })).status).toBe(400)
+		expect((await admin({ uri: SITE, val: '!takedown' })).status).toBe(200)
+		expect((await admin({ uri: ALICE, val: '!takedown', neg: true })).status).toBe(200)
+		expect(await (await holds({ subject: SITE, release: true })).json()).toEqual({ subject: SITE, held: false })
+		expect((await lift()).status).toBe(200)
 	})
 })
 

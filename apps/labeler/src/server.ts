@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Keypair } from '@atproto/crypto'
 import { encode } from '@atproto/lex-cbor'
 import type { Server, ServerWebSocket } from 'bun'
-import { formatLabel, isCid, isLabelSubject, type LabelInput, signLabel } from './labels'
+import { formatLabel, isCid, isHoldSubject, isLabelSubject, type LabelInput, signLabel } from './labels'
 import type { LabelStore, StoredLabel } from './store'
 
 export type LabelerDeps = {
@@ -17,8 +17,12 @@ export type LabelerDeps = {
 
 export type EmitRequest = LabelInput & { note?: string }
 
+/** `release` ends the hold instead of placing it. */
+type HoldRequest = { subject?: unknown; note?: unknown; release?: unknown }
+
 export class LabelRequestError extends Error {}
 
+const TAKEDOWN = '!takedown'
 const BACKFILL_PAGE = 500
 /** Live labels held for a subscriber while its backfill is still being read. */
 const MAX_PENDING = 10_000
@@ -85,7 +89,8 @@ function parseCursor(value: string | null): number | undefined | null {
 /**
  * An atproto labeler: signs labels into an append-only log, streams them over
  * `com.atproto.label.subscribeLabels` and answers `com.atproto.label.queryLabels`.
- * New labels come only through the bearer-authenticated `POST /admin/labels`.
+ * New labels come only through the bearer-authenticated `POST /admin/labels`, and holds, which
+ * are never published, through `/admin/holds`.
  */
 export function createLabeler(deps: LabelerDeps) {
 	const now = deps.now ?? (() => new Date())
@@ -133,18 +138,49 @@ export function createLabeler(deps: LabelerDeps) {
 		}
 	}
 
+	const noteOf = (note: unknown) => (typeof note === 'string' ? note.slice(0, 2000) : '')
+
+	const sign = (input: LabelInput) => signLabel(formatLabel(deps.did, input, now().toISOString()), deps.keypair)
+
+	function inTurn<T>(work: () => Promise<T>): Promise<T> {
+		const run = appendChain.then(work)
+		appendChain = run.catch(() => undefined)
+		return run
+	}
+
 	/** Sign, store and stream one label. */
 	async function emit(request: EmitRequest): Promise<StoredLabel> {
 		const input = validate(request)
-		const note = typeof request.note === 'string' ? request.note.slice(0, 2000) : ''
-		const run = appendChain.then(async () => {
-			const label = await signLabel(formatLabel(deps.did, input, now().toISOString()), deps.keypair)
-			const stored = await deps.store.append(label, note)
+		return inTurn(async () => {
+			// What is on hold stays dark: its takedown can neither be lifted nor replaced by one that runs out.
+			if (input.val === TAKEDOWN && (input.neg || input.exp) && (await deps.store.isHeld(input.uri)))
+				throw new LabelRequestError('the takedown of this subject cannot be changed')
+			const stored = await deps.store.append(await sign(input), noteOf(request.note))
 			broadcast(stored)
 			return stored
 		})
-		appendChain = run.catch(() => undefined)
-		return run
+	}
+
+	/**
+	 * Keep everything we have of an account or a site, taken down and untouched, until it is
+	 * released. The hold and the takedown are one transaction, so nothing can purge in between.
+	 */
+	async function hold(request: HoldRequest) {
+		const input = validate({ uri: request.subject as string, val: TAKEDOWN })
+		if (!isHoldSubject(input.uri)) throw new LabelRequestError('subject must be a DID or a place.wisp.fs record URI')
+		return inTurn(async () => {
+			const { label, purges } = await deps.store.hold(await sign(input), noteOf(request.note))
+			if (label) broadcast(label)
+			return { subject: input.uri, held: true, purges }
+		})
+	}
+
+	/** The takedown outlives its hold: lifting it is a label like any other. */
+	async function release(request: HoldRequest) {
+		const { subject } = request
+		if (typeof subject !== 'string') throw new LabelRequestError('subject must be a string')
+		if (!(await inTurn(() => deps.store.release(subject)))) throw new LabelRequestError('subject is not on hold')
+		return { subject, held: false }
 	}
 
 	async function startSubscription(sub: Subscriber, cursor: number | undefined) {
@@ -188,7 +224,8 @@ export function createLabeler(deps: LabelerDeps) {
 		})
 	}
 
-	async function adminEmit(req: Request): Promise<Response> {
+	/** A write behind the admin token. */
+	async function admin<T>(req: Request, write: (body: T) => Promise<unknown>): Promise<Response> {
 		if (!tokenMatches(req.headers.get('authorization'), deps.adminToken))
 			return xrpcError(401, 'AuthenticationRequired', 'Bearer token required')
 		let body: unknown
@@ -198,11 +235,17 @@ export function createLabeler(deps: LabelerDeps) {
 			return xrpcError(400, 'InvalidRequest', 'Body must be JSON')
 		}
 		try {
-			return Response.json(labelToJson(await emit((body ?? {}) as EmitRequest)))
+			return Response.json(await write((body ?? {}) as T))
 		} catch (error) {
 			if (error instanceof LabelRequestError) return xrpcError(400, 'InvalidRequest', error.message)
 			throw error
 		}
+	}
+
+	async function listHolds(req: Request): Promise<Response> {
+		if (!tokenMatches(req.headers.get('authorization'), deps.adminToken))
+			return xrpcError(401, 'AuthenticationRequired', 'Bearer token required')
+		return Response.json({ holds: await deps.store.holds() }, { headers: { 'cache-control': 'no-store' } })
 	}
 
 	async function fetch(req: Request, server: Server<SocketData>): Promise<Response | undefined> {
@@ -225,7 +268,14 @@ export function createLabeler(deps: LabelerDeps) {
 			case '/xrpc/com.atproto.label.queryLabels':
 				return req.method === 'GET' ? queryLabels(url) : xrpcError(405, 'InvalidRequest', 'Use GET')
 			case '/admin/labels':
-				return req.method === 'POST' ? adminEmit(req) : xrpcError(405, 'InvalidRequest', 'Use POST')
+				return req.method === 'POST'
+					? admin<EmitRequest>(req, async (body) => labelToJson(await emit(body)))
+					: xrpcError(405, 'InvalidRequest', 'Use POST')
+			case '/admin/holds':
+				if (req.method === 'GET') return listHolds(req)
+				return req.method === 'POST'
+					? admin<HoldRequest>(req, (body) => (body.release === true ? release(body) : hold(body)))
+					: xrpcError(405, 'InvalidRequest', 'Use GET or POST')
 			case '/xrpc/_health':
 				return Response.json({ version: 'wisp-labeler' })
 			case '/':
