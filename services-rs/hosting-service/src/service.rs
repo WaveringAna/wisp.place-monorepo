@@ -3,6 +3,7 @@ use crate::directory::Directory;
 use crate::edge::{Edge, EventLogs, Known};
 use crate::env::{bounded_integer, value};
 use crate::hosts::HostConfig;
+use crate::purges::Purges;
 use crate::router::Router;
 use crate::server;
 use crate::subscribe::{Limits, SubscribeRepos};
@@ -162,6 +163,10 @@ fn start_background(
         };
         let db = separate.as_ref().unwrap_or(&rt.db).clone();
         let replica = separate.is_some().then(|| rt.db.clone());
+        let (purges, store) = (Purges::from_env(&rt.env), router.backend().store.clone());
+        let (purges_db, stopped) = (db.clone(), stop.clone());
+        tasks.spawn(async move { purges.keep_dropping(&purges_db, &store, &stopped).await });
+
         let (takedowns, stop) = (known.takedowns.clone(), stop.clone());
         tasks.spawn(async move {
             takedowns

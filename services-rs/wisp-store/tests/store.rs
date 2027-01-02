@@ -429,6 +429,11 @@ async fn invalidation_reports_and_removes_both_tiers() {
         store.get(key).await.unwrap();
     }
     store.settle().await;
+    assert!(store.is_hot("d/s/a.css") && store.warm_has("d/s/a.css").await.unwrap());
+    store.evict("d/s/a.css").await.unwrap();
+    assert!(!store.is_hot("d/s/a.css") && !store.warm_has("d/s/a.css").await.unwrap());
+    let evicted = store.get("d/s/a.css").await.unwrap().unwrap();
+    assert_eq!(evicted.source, Source::Cold, "the bucket still has it");
     store.evict("d/s/a.css").await.unwrap();
     let result = store.invalidate_prefix("d/s/").await;
     assert_eq!(

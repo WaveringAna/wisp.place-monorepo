@@ -31,6 +31,7 @@ use wisp_runtime::Runtime;
 use wisp_store::{ReadHealth, Store};
 
 pub use backfill::request_client;
+pub use cursor::state_path;
 pub use invalidation::{InvalidationHealth, ReplayState, UpdateListener};
 pub use lookup::{Keep, LookupCache, SharedError, Stats};
 pub use manifest::Manifest;

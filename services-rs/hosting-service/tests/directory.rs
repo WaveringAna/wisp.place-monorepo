@@ -1,5 +1,6 @@
 //! The lookups against a real database. Runs when TEST_DATABASE_URL names a disposable one.
 use hosting_service::directory::{Directory, Mapping};
+use hosting_service::purges::Purges;
 use hosting_service::takedowns::Takedowns;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -185,4 +186,59 @@ async fn obeys_only_the_newest_label_of_the_labeler() {
         Some(true),
         "a dead database restores nobody"
     );
+}
+
+#[tokio::test]
+async fn an_edge_drops_each_purged_body_once_and_catches_up_after_a_restart() {
+    let Some(db) = database("edge_purges").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("takedown-purges.lastid");
+    let evicted = std::sync::Mutex::new(Vec::new());
+    let drop_page = async |purges: &Purges| {
+        let evict = async |key: String| {
+            anyhow::ensure!(key != "cas/stuck", "disk error");
+            evicted.lock().unwrap().push(key);
+            Ok(())
+        };
+        purges.drop_page(&db, evict).await
+    };
+    let taken = || std::mem::take(&mut *evicted.lock().unwrap());
+    let purges = Purges::at(&path);
+    assert!(drop_page(&purges).await.is_err(), "no list yet");
+
+    let list = async |keys: &str| {
+        let insert = format!("INSERT INTO cas_purged (key) SELECT UNNEST('{{{keys}}}'::text[])");
+        sqlx::raw_sql(&insert).execute(&db).await.unwrap();
+    };
+    sqlx::raw_sql("CREATE TABLE cas_purged (id BIGSERIAL PRIMARY KEY, key TEXT NOT NULL)")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(drop_page(&purges).await.unwrap(), 0);
+    list("cas/a,cas/b").await;
+    assert_eq!(drop_page(&purges).await.unwrap(), 2);
+    assert_eq!(taken(), ["cas/a", "cas/b"]);
+    assert_eq!(drop_page(&purges).await.unwrap(), 0);
+
+    // Listed while the edge was away.
+    list("cas/c").await;
+    let restarted = Purges::at(&path);
+    assert_eq!(drop_page(&restarted).await.unwrap(), 1);
+    assert_eq!(taken(), ["cas/c"]);
+
+    // A failure is tried again from the same place.
+    list("cas/d,cas/stuck,cas/e").await;
+    assert!(drop_page(&restarted).await.is_err());
+    sqlx::raw_sql("UPDATE cas_purged SET key = 'cas/freed' WHERE key = 'cas/stuck'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(drop_page(&restarted).await.unwrap(), 3);
+    assert_eq!(taken(), ["cas/d", "cas/d", "cas/freed", "cas/e"]);
+
+    // A new disk starts over, and a new edge drops what it never had.
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(drop_page(&Purges::at(&path)).await.unwrap(), 6);
 }

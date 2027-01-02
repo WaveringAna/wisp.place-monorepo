@@ -12,9 +12,14 @@ use crate::message::StreamId;
 const DEFAULT_CACHE_DIR: &str = "./cache/sites";
 
 pub(crate) fn path_from_env(env: &Env) -> PathBuf {
-    if let Some(path) = non_empty(env, "WISP_CACHE_INVALIDATION_CURSOR_FILE") {
-        return path.into();
+    match non_empty(env, "WISP_CACHE_INVALIDATION_CURSOR_FILE") {
+        Some(path) => path.into(),
+        None => state_path(env, "cache-invalidation.lastid"),
     }
+}
+
+/// Where a file that describes the disk cache is kept: beside it, so they are lost together.
+pub fn state_path(env: &Env, name: &str) -> PathBuf {
     let cache_dir = Path::new(non_empty(env, "CACHE_DIR").unwrap_or(DEFAULT_CACHE_DIR));
     // Resolved by name, not by following links: next to the cache directory as it is configured.
     let mut path = PathBuf::new();
@@ -28,7 +33,7 @@ pub(crate) fn path_from_env(env: &Env) -> PathBuf {
         }
     }
     path.pop();
-    path.join("cache-invalidation.lastid")
+    path.join(name)
 }
 
 /// Writes are atomic and coalesced: only the newest cursor matters.

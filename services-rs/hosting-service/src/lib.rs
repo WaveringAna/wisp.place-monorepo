@@ -7,6 +7,7 @@ mod edge;
 mod env;
 mod event_log;
 pub mod hosts;
+pub mod purges;
 pub mod router;
 pub mod server;
 mod service;
