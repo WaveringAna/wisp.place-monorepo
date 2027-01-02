@@ -129,6 +129,14 @@ impl Queue {
         }
     }
 
+    /// The same producer over a job's own connection.
+    pub(crate) fn with_redis(redis: Redis, options: QueueOptions) -> Self {
+        Self {
+            redis: Some(redis),
+            options,
+        }
+    }
+
     /// Hand one site to the revalidation worker. Never fails: an uncertain outcome is `Unavailable`,
     /// and asking again is safe because the dedupe key names the entry that already exists.
     pub async fn enqueue_site_revalidation(

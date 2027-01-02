@@ -51,6 +51,11 @@ impl Config {
     }
 }
 
+/// How long an unfinished update may count on a body nothing references yet.
+pub(crate) fn grace_seconds(env: &Env) -> i64 {
+    Config::from_env(env).grace_seconds
+}
+
 /// The two periodic jobs. Each ends at the next pass boundary once `stop` is cancelled: a pass
 /// deletes under row locks and is never dropped.
 pub(crate) fn jobs(

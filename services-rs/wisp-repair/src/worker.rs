@@ -19,9 +19,9 @@ use crate::conn::{Redis, eval, stream_entries};
 use crate::policy::error_kind;
 use crate::process::{Message, Processor, retry_key};
 use crate::protocol::{CAPABILITY_TTL_SECONDS, PROTOCOL, capability_key};
-use crate::queue::QueueOptions;
+use crate::queue::{Queue, QueueOptions};
 use crate::work::SharedWork;
-use crate::{cas_gc, quarantine, sweeper};
+use crate::{cas_gc, quarantine, sweeper, takedowns};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Never let one stale-entry sweep run forever on a cyclic cursor.
@@ -171,6 +171,18 @@ impl Worker {
         for job in cas_gc::jobs(&context.env, context.work.clone(), next.stop.clone()) {
             next.tasks.spawn(job);
         }
+        let queue = context.client.clone().map(|client| {
+            let timeout = context.options.command_timeout;
+            let redis = Redis::new(client, timeout, next.stop.clone());
+            Queue::with_redis(redis, context.options.clone())
+        });
+        let takedowns = takedowns::Sweeper::new(
+            context.work.clone(),
+            queue,
+            cas_gc::grace_seconds(&context.env),
+            next.stop.clone(),
+        );
+        next.tasks.spawn(takedowns.run());
         next.tasks.close();
         *life = Some(next);
     }

@@ -1,6 +1,6 @@
 //! Revalidation of cached sites: the durable Redis queue, the leader's worker, and the jobs that
 //! look after what it could not repair (quarantine retries, repo absence, absent-site purges, CAS
-//! garbage collection, and the operator's verified repair).
+//! garbage collection, takedowns, and the operator's verified repair).
 
 mod absence;
 mod cas_gc;
@@ -14,6 +14,7 @@ mod queue;
 mod repair;
 mod reread;
 mod sweeper;
+mod takedowns;
 mod work;
 mod worker;
 

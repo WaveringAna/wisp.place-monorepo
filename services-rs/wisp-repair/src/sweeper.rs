@@ -49,7 +49,7 @@ pub(crate) async fn run(work: SharedWork, stop: CancellationToken) {
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Sweep {
+pub(crate) struct Sweep {
     checked: usize,
     restored: usize,
     counted: usize,
@@ -66,7 +66,11 @@ enum Outcome {
 }
 
 /// One pass over marked sites, oldest first. A failure on one site never stops the pass.
-async fn sweep(work: &SharedWork, stop: &CancellationToken, now_seconds: i64) -> Result<Sweep> {
+pub(crate) async fn sweep(
+    work: &SharedWork,
+    stop: &CancellationToken,
+    now_seconds: i64,
+) -> Result<Sweep> {
     let mut result = Sweep::default();
     for site in work.absent_sites(SWEEP_BATCH).await? {
         if stop.is_cancelled() {

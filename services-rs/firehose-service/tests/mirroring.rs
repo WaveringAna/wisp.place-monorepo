@@ -7,7 +7,10 @@ mod support;
 
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -55,6 +58,31 @@ const SCHEMA: &str = "
         unreferenced_at BIGINT DEFAULT EXTRACT(EPOCH FROM NOW())
     );";
 
+/// What a takedown needs: the labeler's tables and main-app's.
+const TAKEDOWN_SCHEMA: &str = "
+    CREATE TABLE labeler_labels (
+        seq BIGSERIAL PRIMARY KEY, src TEXT NOT NULL, uri TEXT NOT NULL, val TEXT NOT NULL,
+        neg BOOLEAN NOT NULL DEFAULT false, exp TEXT
+    );
+    CREATE TABLE moderation_holds (
+        id BIGSERIAL PRIMARY KEY, subject TEXT NOT NULL, released_at TIMESTAMPTZ
+    );
+    ALTER TABLE cas_objects ADD COLUMN purged_at BIGINT;
+    CREATE TABLE takedown_purges (
+        id BIGSERIAL PRIMARY KEY, did TEXT NOT NULL, rkey TEXT NOT NULL, record_cid TEXT,
+        purged_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE takedown_purged_files (purge_id BIGINT NOT NULL, path TEXT, cid TEXT, cas_key TEXT);
+    CREATE TABLE takedown_missed (
+        did TEXT NOT NULL, rkey TEXT NOT NULL, missed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (did, rkey)
+    );
+    CREATE TABLE cas_claims (
+        key TEXT NOT NULL, did TEXT NOT NULL, rkey TEXT NOT NULL,
+        claimed_at BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW()), PRIMARY KEY (key, did, rkey)
+    );
+    CREATE TABLE cas_purged (id BIGSERIAL PRIMARY KEY, key TEXT NOT NULL);";
+
 /// The PDS and PLC directory of one account.
 #[derive(Default)]
 struct Pds {
@@ -62,6 +90,8 @@ struct Pds {
     /// Value and CID by collection and record key.
     records: Mutex<BTreeMap<(String, String), (Value, String)>>,
     blobs: Mutex<HashMap<String, Vec<u8>>>,
+    /// XRPC requests, as opposed to lookups in the PLC directory.
+    requests: AtomicUsize,
 }
 
 type Params = Query<HashMap<String, String>>;
@@ -73,6 +103,11 @@ impl Pds {
             url: format!("http://{}", listener.local_addr().unwrap()),
             ..Self::default()
         });
+        let counter = pds.clone();
+        let count = axum::middleware::map_request(move |request: axum::extract::Request| {
+            counter.requests.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(request)
+        });
         let router = Router::new()
             .route("/xrpc/com.atproto.repo.getRecord", get(Self::get_record))
             .route(
@@ -80,6 +115,7 @@ impl Pds {
                 get(Self::list_records),
             )
             .route("/xrpc/com.atproto.sync.getBlob", get(Self::get_blob))
+            .layer(count)
             .route("/{did}", get(Self::did_document))
             .with_state(pds.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
@@ -254,6 +290,75 @@ async fn mirrors_existing_sites_then_follows_the_relay() {
     relay.commit(SETTINGS_COLLECTION, "live", "delete");
     reaches(&pool, SITE, "live", Some(DELETED_SITE_RECORD_CID)).await;
     reaches(&pool, SETTINGS, "live", None).await;
+
+    assert_eq!(service.terminate().await.code(), Some(0));
+    pool.close().await;
+    raw_sql(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&mut connection)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn neither_the_backfill_nor_the_relay_reads_a_taken_down_account() {
+    let Some(mut backends) = Backends::from_env() else {
+        return;
+    };
+    wisp_runtime::init();
+    let admin = backends.database_url.clone();
+    let schema = format!("fire_{}", Uuid::new_v4().simple());
+    let mut connection = sqlx::PgConnection::connect(&admin).await.unwrap();
+    raw_sql(&format!(
+        "CREATE SCHEMA {schema}; SET search_path TO {schema}; {SCHEMA} {TAKEDOWN_SCHEMA}
+         INSERT INTO site_cache (did, rkey, record_cid)
+             VALUES ('{DID}', 'known', 'old'), ('{DID}', 'quiet', 'old');
+         INSERT INTO labeler_labels (src, uri, val)
+             VALUES ('did:plc:labeler', '{DID}', '!takedown')"
+    ))
+    .execute(&mut connection)
+    .await
+    .unwrap();
+    backends.database_url = format!("{admin}?options[search_path]={schema}");
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&backends.database_url)
+        .await
+        .unwrap();
+
+    let pds = Pds::start().await;
+    pds.publish_site("known", "k1", "a{}");
+    pds.publish_site("new", "n1", "b{}");
+    let relay = FakeRelay::default();
+    let port = relay.clone().serve().await;
+    let vars = [
+        ("NODE_ENV", "development"),
+        ("LOCAL_DEV", "true"),
+        ("WISP_ALLOW_LOCALHOST_FETCH", "1"),
+        ("FIREHOSE_ALLOW_DISK_STORAGE", "true"),
+        ("WISP_PLC_DIRECTORY_URL", &pds.url),
+        ("WISP_REVALIDATE_BLOCK_MS", "1000"),
+        ("WISP_LABELER_DID", "did:plc:labeler"),
+        ("WISP_TAKEDOWN_PURGE", "on"),
+    ];
+    let mut service = Service::start(&backends, port, &["--backfill"], &vars);
+    service.health(|health| health["ready"] == true).await;
+
+    relay.commit(FS_COLLECTION, "known", "update");
+    relay.commit(FS_COLLECTION, "new", "create");
+    relay.commit(SETTINGS_COLLECTION, "other", "update");
+    relay.commit(FS_COLLECTION, "gone", "delete");
+    const MISSED: &str = "SELECT rkey FROM takedown_missed WHERE rkey = $1";
+    for rkey in ["known", "new", "other", "gone"] {
+        reaches(&pool, MISSED, rkey, Some(rkey)).await;
+    }
+    reaches(&pool, SITE, "known", Some(DELETED_SITE_RECORD_CID)).await;
+    reaches(&pool, SITE, "new", None).await;
+    // No event names this one; the leader's sweep finds it.
+    for _ in 0..2 {
+        sleep(Duration::from_secs(13)).await;
+    }
+    reaches(&pool, SITE, "quiet", Some(DELETED_SITE_RECORD_CID)).await;
+    assert_eq!(pds.requests.load(Ordering::SeqCst), 0);
 
     assert_eq!(service.terminate().await.code(), Some(0));
     pool.close().await;
