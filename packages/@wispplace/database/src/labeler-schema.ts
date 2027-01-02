@@ -1,6 +1,6 @@
 /**
- * The labeler's append-only label log. The labeler creates it; hosting reads its
- * active `!takedown` labels. Plain statements so both, and their tests, apply the
+ * The labeler's append-only label log, and its private holds. The labeler creates them; hosting
+ * and the firehose service read the active `!takedown` labels. Plain statements so both, and their tests, apply the
  * same DDL.
  */
 
@@ -23,6 +23,17 @@ export const LABELER_SCHEMA_STATEMENTS: readonly string[] = [
 	)`,
 	`CREATE INDEX IF NOT EXISTS labeler_labels_val_uri_seq ON labeler_labels (val, uri, seq DESC)`,
 	`CREATE INDEX IF NOT EXISTS labeler_labels_uri_seq ON labeler_labels (uri, seq DESC)`,
+	// Accounts and sites whose copies must be kept as they are. Labels are public and this is
+	// not: it must never reach a label, a note, a log line or a response without the admin token.
+	// The firehose service reads subject and released_at, and purges nothing without this table.
+	`CREATE TABLE IF NOT EXISTS moderation_holds (
+		id BIGSERIAL PRIMARY KEY,
+		subject TEXT NOT NULL,
+		note TEXT NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		released_at TIMESTAMPTZ
+	)`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS moderation_holds_active ON moderation_holds (subject) WHERE released_at IS NULL`,
 ]
 
 /**

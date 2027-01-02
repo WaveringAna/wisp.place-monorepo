@@ -1,4 +1,4 @@
-import { CAS_SCHEMA_STATEMENTS } from '@wispplace/database'
+import { CAS_SCHEMA_STATEMENTS, TAKEDOWN_SCHEMA_STATEMENTS } from '@wispplace/database'
 import type { SQL } from 'bun'
 import {
 	createRecordedMigrationRunner,
@@ -516,6 +516,10 @@ export const runDatabaseMigrations = async (primaryDb: SQL): Promise<void> => {
 		// NULL for legacy sites, which keep being read from {did}/{rkey}/{path}.
 		await runMigration('add content-addressed storage schema', async () => {
 			for (const statement of CAS_SCHEMA_STATEMENTS) await db.unsafe(statement)
+		})
+
+		await runMigration('add takedown purge schema', async () => {
+			for (const statement of TAKEDOWN_SCHEMA_STATEMENTS) await db.unsafe(statement)
 		})
 
 		// Remove the unique constraint on domains.did to allow multiple domains per user
