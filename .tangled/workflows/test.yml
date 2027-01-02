@@ -8,6 +8,7 @@ dependencies:
   - git
   - gcc
   - glibc
+  - openssl
   - github:NixOS/nixpkgs/nixpkgs-unstable#bun
 
 steps:
