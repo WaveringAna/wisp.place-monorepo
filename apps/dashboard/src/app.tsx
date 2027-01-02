@@ -403,6 +403,7 @@ const FOOTER_LINKS = [
 	{ label: 'status', href: 'https://status.wisp.place' },
 	{ label: 'acceptable use', href: '/acceptable-use' },
 	{ label: 'privacy', href: '/privacy' },
+	{ label: 'report a site', href: '/report' },
 	{ label: 'contact@wisp.place', href: 'mailto:contact@wisp.place' },
 	{ label: 'legal@wisp.place', href: 'mailto:legal@wisp.place' },
 ] as const
