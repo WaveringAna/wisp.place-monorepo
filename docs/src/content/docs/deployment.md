@@ -285,6 +285,12 @@ SUPERVISOR_COMMAND_TIMEOUT_MS=2000
 
 HEALTH_PORT=3002
 
+# Sites taken down by apps/labeler are never fetched. Their stored copies are
+# thrown away only with this set to on; place any hold that is needed first.
+# WISP_TAKEDOWN_PURGE=on
+# Same meaning as for hosting; set both alike.
+# WISP_LABELER_DID=off
+
 # Local disk fallback is development/test only. It is rejected in production.
 # NODE_ENV=development
 # FIREHOSE_ALLOW_DISK_STORAGE=true
@@ -391,6 +397,17 @@ TRACE_REQUESTS=false
 # sites and /health answer 503. Set this only if you do not run apps/labeler.
 # WISP_LABELER_DID=off
 ```
+
+If hosting's `DATABASE_URL` role is not the owner of the tables, let it read the takedown labels and the list
+of purged files. Do not grant either to the main-app read role above, which must see only its four tables:
+
+```sql
+GRANT SELECT (seq, uri, neg, exp, val, src) ON public.labeler_labels TO <hosting_role>;
+GRANT SELECT ON public.cas_purged TO <hosting_role>;
+```
+
+Without the second grant the edge logs a warning and keeps purged files on its disk until they are evicted. It
+catches up once it can read the list.
 
 Keep `HOT_CACHE_SIZE` consistent across regions. It is the byte cap for resident file data; `WARM_CACHE_SIZE` only caps the disk tier. The `HOT_CACHE_SIZE` and `MANIFEST_CACHE_SIZE` defaults are sized for a 1 GiB edge. The process also needs memory for metadata, request buffers, and shared caches, so the container RSS can exceed `HOT_CACHE_SIZE`. After measuring a fixed-image canary under representative traffic, configure a container memory limit above the observed peak plus operating headroom. Do not run production hosting containers without a memory limit indefinitely.
 

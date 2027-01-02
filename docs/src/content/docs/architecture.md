@@ -96,7 +96,8 @@ original HTML.
 Because a body's key contains its CID, bodies are immutable: a site update never has to invalidate one.
 A garbage collector deletes a body only when no site references it and it has been unreferenced for a grace
 period (24 hours by default, `CAS_GC_GRACE_SECONDS`, never below an hour), and a daily reconcile repairs
-reference counts against the stored mappings.
+reference counts against the stored mappings. Bodies of a taken-down site skip the grace period: they go as
+soon as no site references them and no unfinished update has claimed them, and then each edge drops its copies.
 
 ## Cache Invalidation
 

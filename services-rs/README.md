@@ -18,7 +18,7 @@ The images install `hosting`, or `firehose`, `firehose-supervisor` and `firehose
 The processes read exported variables, not `.env` files. Use the existing service environment with `NODE_ENV=production` for production. Hosting uses `PORT` and firehose uses `HEALTH_PORT`, both defaulting to 3001. Set different ports on a shared network. Hosting exposes `/live` and `/health`. Firehose exposes `/health`, including the standby state. A standby does not ingest.
 
 - Public lookups use `DATABASE_READ_URL` when set, otherwise `DATABASE_URL`. Private authorization and firehose writes use the primary. Replicas use the same Redis, bucket, prefix and leadership configuration. Each hosting process needs its own writable cache and invalidation cursor.
-- Before starting hosting, run the labeler so it creates `labeler_labels`. Hosting reads `seq`, `uri`, `neg`, `exp`, `val` and `src` from this table on `DATABASE_URL`. When both database URLs differ, hosting opens at most one extra connection to the primary. If only `DATABASE_READ_URL` is configured, that endpoint must supply the labels. For startup fallback with split endpoints, the hosting replica role also needs those six columns and permission to execute `public.wisp_replica_receiver_status()`. Do not expand the main app's restricted read role. Neither reader needs moderator notes. Set `WISP_LABELER_DID=off` only for installations intentionally running without moderation.
+- Before starting hosting, run the labeler so it creates `labeler_labels`. Hosting reads `seq`, `uri`, `neg`, `exp`, `val` and `src` from this table on `DATABASE_URL`, and main-app's `cas_purged` list on the same connection. A restricted hosting role needs `GRANT SELECT` on both there. When both database URLs differ, hosting opens at most one extra connection to the primary. If only `DATABASE_READ_URL` is configured, that endpoint must supply the labels. For startup fallback with split endpoints, the hosting replica role also needs those six columns and permission to execute `public.wisp_replica_receiver_status()`. Do not expand the main app's restricted read role. Neither reader needs moderator notes. Set `WISP_LABELER_DID=off` only for installations intentionally running without moderation.
 - Keep `CACHE_DIR` writable on a real filesystem. In addition to the warm tier, private reads can use up to 1 GiB for anonymous temporary files. This lets hosting check the complete upstream response before sending any private data. If it runs out of space, the read fails closed.
 - Use `stop_grace_period: 60s` for hosting and `150s` for firehose at the default 30 s drain. These are starting margins, not hard bounds on storage shutdown. Docker's default 10 s can kill hosting during its HTTP drain. Signal the worker, not its entire process group. Exporters flush concurrently with a one-second timeout and can drop the final batch. Check DNS and TLS in the target container: signing-key lookups have a three-second deadline per attempt.
 
@@ -52,6 +52,27 @@ HTML read-ahead considers at most eight distinct objects per site, starting with
 Overlapping public reads of hot-eligible HTML, CSS and JavaScript share a cold GET when the response fits the 64 KiB buffer. A larger or unknown-length response still streams independently to each reader. Followers can wait for the first request's headers before starting their own. Media and private reads do not wait. For a shared small S3 body, the first foreground reader reports `X-Cache-Tier: cold` and other readers report `X-Cache-Tier: coalesced`. Read-ahead cannot claim that first response. These labels also feed the hosting latency histogram. Site headers cannot override `X-Cache-Tier`. Coalesced reads save a GET but do not count as local hits. The store's memory hit rate still counts memory lookups only.
 
 See [measurements and reproduction steps](MEASUREMENTS.md) for hosting throughput, cache hits, time to first byte and signed publication.
+
+## Takedowns
+
+A site is taken down when the newest `!takedown` label on it or its account is neither negated nor expired. `wisp-runtime` holds that query for both services. A hold (`moderation_holds`, private to the labeler) has the same effect on fetching and the opposite one on deletion.
+
+`wisp-writer` is the only way to an owner's PDS in the firehose service. It asks for the standing of a site under the site lock before every update, delete and settings change, and before every record read, listing, probe and preflight outside the lock. While an update downloads it asks again every five seconds. A failed query is a retryable error. Without the `labeler_labels` table, or with `WISP_LABELER_DID=off`, nothing is taken down. Set `WISP_LABELER_DID` alike on hosting, firehose, main-app and webhook-service.
+
+| | taken down | on hold |
+| --- | --- | --- |
+| update, delete and settings events | no request; copies purged | no request; copies untouched |
+| verified repair, preflight | refused | refused |
+| another site's SubFS mount of the account | refused | refused |
+| collector, absent-site sweeper | as usual | nothing to collect or remove |
+
+**Purging needs `WISP_TAKEDOWN_PURGE=on` on the firehose service.** It is off by default: taken-down sites are not fetched, and the log says how many still have copies. Place every hold that is needed first, because a purge cannot be undone. Nothing is purged either while `moderation_holds` or main-app's tables are missing, as they can be for some minutes of a release.
+
+The leader purges up to 20 sites every 30 seconds, each under its lock, and checks the standing again there. A purge removes the per-site files, then in one transaction writes `takedown_purges` and `takedown_purged_files` (path, CID, CAS key, record CID and time, never contents), leaves a tombstone, drops the settings and marks the bodies. Marked bodies go in the same sweep, up to 500, once no site references them. They have no grace period. An update names the bodies it counts on in `cas_claims` before it looks at any, and the collector takes the body's row lock before it reads the claims; see `wisp-projection/src/cas.rs`. An update that failed keeps its claims for `CAS_GC_GRACE_SECONDS`, so a body it shares with a purged site can stay that long.
+
+Each deleted body is listed in `cas_purged`. Every edge reads on from its own position, in `takedown-purges.lastid` beside `CACHE_DIR`, and drops the body from memory and disk. An edge that was away catches up, and a new one starts at the beginning.
+
+Sites whose events were skipped are in `takedown_missed`. When nothing forbids them any more, by negation, expiry or release, the leader queues one revalidation of the site and one of its settings.
 
 ## Firehose recovery
 
