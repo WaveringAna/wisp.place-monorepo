@@ -1,6 +1,7 @@
 import { memo, useState } from 'react'
 import type { ActiveLabel, ModerationEvent, SiteSummary, Verdict, VerdictRecord } from '../moderation/types'
-import { VERDICTS } from '../moderation/types'
+import { MODERATION_ACTIONS, type ModerationAction, VERDICTS } from '../moderation/types'
+import { CSAM, type Reason } from '../reasons'
 import { actorName, ago, describeEvent, eventSubject, isDid, labelName, parseSiteUri } from './format'
 import { formatRoute } from './route'
 
@@ -8,7 +9,8 @@ export type CardActions = {
 	focus: (uri: string) => void
 	verdict: (subject: string, verdict: Verdict, note: string) => void
 	label: (subject: string, val: '!takedown' | '!hide', neg: boolean, note: string) => void
-	takedown: (subject: string, what: string) => void
+	/** Asks why first; `reason` is what it probably is. */
+	takedown: (subject: string, what: string, reason?: Reason) => void
 	togglePreview: (uri: string) => void
 }
 
@@ -61,23 +63,35 @@ export function VerdictLine(props: { verdict: VerdictRecord | null; inherited?: 
 	)
 }
 
+/** The labels in force and, for a moderator, the reasons nobody else can see. Lifting a takedown lifts its reasons. */
 export function LabelChips(props: {
 	labels: ActiveLabel[]
 	accountDid: string
-	onRestore: (label: ActiveLabel) => void
+	onRestore?: (label: ActiveLabel) => void
 }) {
+	const { onRestore } = props
 	if (props.labels.length === 0) return null
 	return (
 		<ul className="labels">
 			{props.labels.map((label) => (
-				<li key={`${label.uri} ${label.val}`} className="label-chip">
+				<li
+					key={`${label.uri} ${label.val}`}
+					className={`label-chip${label.private ? ' is-private' : ''}`}
+					title={label.private ? 'only moderators can see this' : undefined}
+				>
 					<span>
 						{labelName(label.val)}
-						<span className="label-scope"> · {label.uri === props.accountDid ? 'account' : 'site'}</span>
+						<span className="label-scope">
+							{' '}
+							· {label.uri === props.accountDid ? 'account' : 'site'}
+							{label.private && ' · private'}
+						</span>
 					</span>
-					<button type="button" className="restore" onClick={() => props.onRestore(label)}>
-						restore
-					</button>
+					{onRestore && MODERATION_ACTIONS.includes(label.val as ModerationAction) && (
+						<button type="button" className="restore" onClick={() => onRestore(label)}>
+							restore
+						</button>
+					)}
 				</li>
 			))}
 		</ul>
@@ -134,9 +148,13 @@ export const SiteCard = memo(function SiteCard({
 				<h2 className="card-title">{site.title || site.rkey}</h2>
 				{pending && <span className="pending" role="status" aria-label="saving" />}
 			</header>
-			<a className="card-url" href={site.url} target="_blank" rel="noopener noreferrer">
-				{hostAndPath(site.url)}
-			</a>
+			{site.sealed ? (
+				<p className="sealed">Said to sexualise a child. Don’t open it. Its address is not shown here.</p>
+			) : (
+				<a className="card-url" href={site.url} target="_blank" rel="noopener noreferrer">
+					{hostAndPath(site.url)}
+				</a>
+			)}
 			<p className="meta">
 				{showAccountLink ? (
 					<a href={formatRoute({ kind: 'account', did: site.did })}>@{site.handle}</a>
@@ -191,9 +209,16 @@ export const SiteCard = memo(function SiteCard({
 				<button type="button" className="ghost" aria-expanded={noteOpen} onClick={() => setNoteOpen((open) => !open)}>
 					note
 				</button>
-				<button type="button" className="ghost" aria-pressed={preview} onClick={() => actions.togglePreview(site.uri)}>
-					{preview ? 'close preview' : 'preview'}
-				</button>
+				{!site.sealed && (
+					<button
+						type="button"
+						className="ghost"
+						aria-pressed={preview}
+						onClick={() => actions.togglePreview(site.uri)}
+					>
+						{preview ? 'close preview' : 'preview'}
+					</button>
+				)}
 				{showAccountLink && (
 					<a className="button ghost" href={formatRoute({ kind: 'account', did: site.did })}>
 						account
@@ -234,7 +259,7 @@ export const SiteCard = memo(function SiteCard({
 							<button
 								type="button"
 								className="danger"
-								onClick={() => actions.takedown(site.uri, site.title || site.rkey)}
+								onClick={() => actions.takedown(site.uri, site.title || site.rkey, site.sealed && CSAM)}
 							>
 								take down site
 							</button>
@@ -254,7 +279,7 @@ export const SiteCard = memo(function SiteCard({
 					</div>
 				</div>
 			)}
-			{preview && (
+			{preview && !site.sealed && (
 				<iframe
 					className="preview"
 					src={site.url}

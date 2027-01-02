@@ -1,10 +1,12 @@
 import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Me, ModerationAction, QueueView, Verdict, VerdictRecord } from '../moderation/types'
+import { CSAM, isPrivateReason, isPublicReason, OTHER, type Reason } from '../reasons'
 import { ApiFailure, createApi } from './api'
 import { type CardActions, EventRow, LabelChips, SiteCard, VerdictButtons, VerdictLine } from './cards'
 import { isDid, labelName, shortDid } from './format'
 import { commandForKey, SHORTCUTS } from './keys'
+import { ReportsPage } from './reports'
 import { formatRoute, parseRoute, type Route } from './route'
 import {
 	type Base,
@@ -12,11 +14,13 @@ import {
 	initialState,
 	inView,
 	isPending,
+	labelsOn,
 	nextFocus,
 	ownVerdict,
 	project,
 	reducer,
 } from './state'
+import { type Takedown, TakedownDialog } from './takedown'
 
 const PAGE = 20
 const UNDO_MS = 5000
@@ -25,7 +29,8 @@ const SEARCH_DEBOUNCE_MS = 250
 const VIEWS: QueueView[] = ['flagged', 'pending', 'recent', 'reviewed']
 
 type Toast = { id: number; text: string; error?: boolean; undo?: () => void }
-type Takedown = { subject: string; what: string }
+/** Where somebody was headed when they had to sign in first, such as a report from its mail. */
+const HEADED_FOR = 'headed-for'
 
 function message(error: unknown): string {
 	return error instanceof ApiFailure || error instanceof Error ? error.message : String(error)
@@ -83,47 +88,6 @@ function LoadMore(props: { onLoad: () => void; loading: boolean; error: string |
 	)
 }
 
-function TakedownDialog(props: { request: Takedown; onConfirm: (note: string) => void; onCancel: () => void }) {
-	const ref = useRef<HTMLDialogElement>(null)
-	const [note, setNote] = useState('')
-	useEffect(() => {
-		ref.current?.showModal()
-	}, [])
-	const account = isDid(props.request.subject)
-	return (
-		<dialog ref={ref} className="dialog" onClose={props.onCancel}>
-			<form
-				method="dialog"
-				onSubmit={(event) => {
-					event.preventDefault()
-					props.onConfirm(note.trim())
-				}}
-			>
-				<h2>Take down {account ? 'account' : 'site'}?</h2>
-				<p>
-					<strong>{props.request.what}</strong>{' '}
-					{account
-						? 'and every site of the account stop being served within about 10 seconds.'
-						: 'stops being served within about 10 seconds.'}{' '}
-					It can be restored later.
-				</p>
-				<label className="field">
-					<span>reason</span>
-					<textarea required value={note} onChange={(event) => setNote(event.target.value)} rows={3} />
-				</label>
-				<div className="dialog-actions">
-					<button type="button" onClick={() => ref.current?.close()}>
-						cancel
-					</button>
-					<button type="submit" className="danger solid" disabled={note.trim() === ''}>
-						take down
-					</button>
-				</div>
-			</form>
-		</dialog>
-	)
-}
-
 function App() {
 	const [state, dispatch] = useReducer(reducer, undefined, initialState)
 	const view = useMemo(() => project(state.base, state.ops), [state.base, state.ops])
@@ -134,10 +98,18 @@ function App() {
 	const [toasts, setToasts] = useState<Toast[]>([])
 	const [takedown, setTakedown] = useState<Takedown | null>(null)
 	const [help, setHelp] = useState(false)
+	const [openReports, setOpenReports] = useState<number | null>(null)
 	const [query, setQuery] = useState(route.kind === 'search' ? route.q : '')
 	const searchRef = useRef<HTMLInputElement>(null)
 
-	const api = useMemo(() => createApi(fetch.bind(globalThis), () => location.assign('/login')), [])
+	const api = useMemo(
+		() =>
+			createApi(fetch.bind(globalThis), () => {
+				sessionStorage.setItem(HEADED_FOR, location.hash)
+				location.assign('/login')
+			}),
+		[],
+	)
 
 	// Callbacks below read the latest values through refs so they can stay stable and
 	// cards (memoised) re-render only when their own site changes.
@@ -199,12 +171,17 @@ function App() {
 	)
 
 	const sendLabel = useCallback(
-		(subject: string, val: ModerationAction, neg: boolean, note: string, undoText: string | null) => {
+		(subject: string, val: ModerationAction, neg: boolean, note: string, undoText: string | null, reason?: Reason) => {
 			const base = latest.current.view
+			// Lifting a takedown forgets why it was there, so putting it back has to know.
+			const before = labelsOn(base, subject).find(({ val }) => isPublicReason(val) || isPrivateReason(val))
+			const why = reason ?? ((before?.val as Reason | undefined) || OTHER)
 			const id = ++opId.current
 			dispatch({ type: 'op/start', op: { id, kind: 'label', subject, val, neg, cts: new Date().toISOString() } })
-			const toast = undoText ? pushToast({ text: undoText, undo: () => sendLabel(subject, val, !neg, '', null) }) : null
-			enqueue(subject, () => api.label({ uri: subject, val, neg, ...(note ? { note } : {}) })).then(
+			const undo = () => sendLabel(subject, val, !neg, '', null, why)
+			const toast = undoText ? pushToast({ text: undoText, undo }) : null
+			const request = { uri: subject, val, neg, reason: why, ...(note ? { note } : {}) }
+			enqueue(subject, () => api.label(request)).then(
 				(result) => dispatch({ type: 'op/done', id, labels: result.labels }),
 				(error) => {
 					dispatch({ type: 'op/fail', id, error: `not saved: ${message(error)}` })
@@ -251,7 +228,7 @@ function App() {
 				const text = neg ? `restored: ${what}` : `${labelName(val)}: ${what}`
 				sendLabel(subject, val, neg, note, text)
 			},
-			takedown: (subject, what) => setTakedown({ subject, what }),
+			takedown: (subject, what, reason) => setTakedown({ subject, what, reason }),
 			togglePreview: (uri) =>
 				setPreviews((current) => {
 					const next = new Set(current)
@@ -300,7 +277,19 @@ function App() {
 
 	const [accountError, setAccountError] = useState<string | null>(null)
 	useEffect(() => {
-		api.me().then(setMe, () => {})
+		api.me().then(
+			(moderator) => {
+				setMe(moderator)
+				const hash = sessionStorage.getItem(HEADED_FOR)
+				sessionStorage.removeItem(HEADED_FOR)
+				if (hash && !location.hash) location.hash = hash
+			},
+			() => {},
+		)
+		api.reports('open', null).then(
+			(result) => setOpenReports(result.open),
+			() => {},
+		)
 		// The flagged count is wanted on every view, so it loads first whatever the route.
 		if (parseRoute(location.hash).kind !== 'queue') loadList('flagged', false)
 	}, [api, loadList])
@@ -393,10 +382,10 @@ function App() {
 					break
 				}
 				case 'open':
-					if (site) window.open(site.url, '_blank', 'noopener,noreferrer')
+					if (site && !site.sealed) window.open(site.url, '_blank', 'noopener,noreferrer')
 					break
 				case 'preview':
-					if (site) actions.togglePreview(site.uri)
+					if (site && !site.sealed) actions.togglePreview(site.uri)
 					break
 				case 'verdict':
 					if (site) pickVerdict(site.uri, command.verdict, '')
@@ -484,6 +473,12 @@ function App() {
 				/>
 			</header>
 			<nav className="tabs" aria-label="views">
+				<a href="#/reports" aria-current={route.kind === 'reports' || route.kind === 'report' ? 'page' : undefined}>
+					reports
+					{openReports !== null && (
+						<span className={`count${openReports > 0 ? ' count-open' : ''}`}>{openReports}</span>
+					)}
+				</a>
 				{VIEWS.map((name) => (
 					<a
 						key={name}
@@ -527,6 +522,20 @@ function App() {
 					>
 						{account && cards(account.sites, false)}
 					</AccountPage>
+				)}
+				{(route.kind === 'reports' || route.kind === 'report') && (
+					<ReportsPage
+						key={formatRoute(route)}
+						route={route}
+						api={api}
+						sites={view.sites}
+						accounts={view.accounts}
+						me={me}
+						onSites={(sites) => dispatch({ type: 'sites/loaded', sites })}
+						onOpenCount={setOpenReports}
+						onTakedown={setTakedown}
+						notify={(text) => pushToast({ text })}
+					/>
 				)}
 				{route.kind === 'activity' && (
 					<section>
@@ -588,10 +597,11 @@ function App() {
 				<TakedownDialog
 					request={takedown}
 					onCancel={() => setTakedown(null)}
-					onConfirm={(note) => {
+					onConfirm={(reason, note) => {
 						const { subject, what } = takedown
 						setTakedown(null)
-						sendLabel(subject, '!takedown', false, note, `taken down: ${what}`)
+						// What goes on hold cannot be brought back with a tap.
+						sendLabel(subject, '!takedown', false, note, reason === CSAM ? null : `taken down: ${what}`, reason)
 					}}
 				/>
 			)}

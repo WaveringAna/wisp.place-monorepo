@@ -201,6 +201,8 @@ export type Action =
 	| { type: 'list/loading'; key: string }
 	| { type: 'list/loaded'; key: string; items: SiteSummary[]; cursor: string | null; counts?: Counts; append: boolean }
 	| { type: 'list/error'; key: string; error: string }
+	/** Sites that came with something else than a list, such as a report. */
+	| { type: 'sites/loaded'; sites: SiteSummary[] }
 	| { type: 'account/loaded'; account: AccountView }
 	| { type: 'events/loading' }
 	| { type: 'events/loaded'; items: ModerationEvent[]; cursor: string | null; append: boolean }
@@ -239,6 +241,8 @@ export function reducer(state: State, action: Action): State {
 			const failed = { ...list, loading: false, error: action.error }
 			return { ...state, lists: { ...state.lists, [action.key]: failed } }
 		}
+		case 'sites/loaded':
+			return { ...state, base: putSites(state.base, action.sites) }
 		case 'account/loaded': {
 			const { sites, ...rest } = action.account
 			const base = putSites(state.base, sites)

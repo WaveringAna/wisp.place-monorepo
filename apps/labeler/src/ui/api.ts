@@ -1,11 +1,18 @@
 import type {
 	AccountView,
 	ActiveLabel,
+	CloseReportRequest,
+	CopiesResponse,
+	CybertipRequest,
+	HoldReportRequest,
 	LabelRequest,
 	Me,
 	ModerationEvent,
 	QueueResponse,
 	QueueView,
+	Report,
+	ReportState,
+	ReportsResponse,
 	SiteSummary,
 	VerdictRequest,
 } from '../moderation/types'
@@ -75,5 +82,12 @@ export function createApi(fetchFn: typeof fetch, onUnauthorized: () => void) {
 			call<{ items: ModerationEvent[]; cursor: string | null }>(`/api/events${query({ cursor })}`),
 		verdict: (request: VerdictRequest) => post<{ site: SiteSummary | null }>('/api/verdict', request),
 		label: (request: LabelRequest) => post<{ labels: ActiveLabel[] }>('/api/label', request),
+		reports: (state: ReportState, cursor: string | null) =>
+			call<ReportsResponse>(`/api/reports${query({ state, cursor })}`),
+		report: (number: string) => call<{ report: Report }>(`/api/reports/${encodeURIComponent(number)}`),
+		copies: (number: string) => call<CopiesResponse>(`/api/reports/${encodeURIComponent(number)}/copies`),
+		closeReport: (request: CloseReportRequest) => post<{ report: Report }>('/api/report/close', request),
+		holdReported: (request: HoldReportRequest) => post<{ report: Report; purges: number }>('/api/report/hold', request),
+		saveCybertip: (request: CybertipRequest) => post<{ report: Report }>('/api/report/cybertip', request),
 	}
 }

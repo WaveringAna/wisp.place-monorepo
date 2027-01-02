@@ -1,4 +1,5 @@
 import type { ModerationEvent } from '../moderation/types'
+import { CSAM, NCII, OTHER } from '../reasons'
 
 const UNITS: [number, string][] = [
 	[365 * 24 * 3600, 'y'],
@@ -47,7 +48,31 @@ export function eventSubject(event: ModerationEvent): string {
 	return who ? `${who} · ${what}` : what
 }
 
-const LABEL_NAMES: Record<string, string> = { '!takedown': 'taken down', '!hide': 'hidden' }
+/** "31h left", "2h over": how far `iso` is from `now` (ms), for a deadline. */
+export function timeLeft(iso: string, now: number): string {
+	const minutes = Math.round((Date.parse(iso) - now) / 60_000)
+	const size = Math.abs(minutes)
+	const amount = size < 60 ? `${size}m` : `${Math.floor(size / 60)}h`
+	return minutes < 0 ? `${amount} over` : `${amount} left`
+}
+
+/** The link to open for what a reporter typed, or null when a browser should not be sent there. */
+export function openable(link: string): string | null {
+	try {
+		const url = new URL(/^https?:\/\//i.test(link) ? link : `https://${link}`)
+		return url.hostname.includes('.') ? url.href : null
+	} catch {
+		return null
+	}
+}
+
+const LABEL_NAMES: Record<string, string> = {
+	'!takedown': 'taken down',
+	'!hide': 'hidden',
+	[NCII]: 'intimate picture',
+	[CSAM]: 'sexualises a child',
+	[OTHER]: 'another reason',
+}
 
 export function labelName(val: string): string {
 	return LABEL_NAMES[val] ?? val
@@ -88,7 +113,8 @@ export function describeEvent(event: ModerationEvent): string {
 		case 'label': {
 			const val = text(data.val) ?? 'label'
 			const note = text(data.note)
-			const head = data.neg === true ? `restored ${val}` : `applied ${val}`
+			const reason = text(data.reason)
+			const head = data.neg === true ? `restored ${val}` : `applied ${val}${reason ? ` for ${labelName(reason)}` : ''}`
 			return note ? `${head} (${note})` : head
 		}
 		default:

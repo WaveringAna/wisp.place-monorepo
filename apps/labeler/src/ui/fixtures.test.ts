@@ -15,8 +15,9 @@ test('fixtures page the queue and apply verdicts and labels', () => {
 	expect(after.items.some((site) => site.uri === target.uri)).toBe(false)
 	expect(after.counts.flagged).toBe(flagged.counts.flagged - 1)
 
-	const labels = store.label({ uri: target.did, val: '!takedown', neg: false }, 'did:plc:mod')
-	expect(labels?.labels.map((label) => label.val)).toEqual(['!takedown'])
-	expect(store.account(target.did)?.labels).toHaveLength(1)
+	const labels = store.label({ uri: target.did, val: '!takedown', neg: false, reason: 'phishing' }, 'did:plc:mod')
+	expect(labels?.labels.map((label) => label.val)).toEqual(['!takedown', 'phishing'])
+	expect(store.account(target.did)?.labels).toHaveLength(2)
+	expect(store.label({ uri: target.did, val: '!takedown', neg: true }, 'did:plc:mod')?.labels).toEqual([])
 	expect(store.search(FAILING_HANDLE).items.every((site) => store.failing(site.uri))).toBe(true)
 })

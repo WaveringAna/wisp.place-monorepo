@@ -1,6 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 import type { ModerationEvent } from '../moderation/types'
-import { actorName, ago, describeEvent, eventSubject, parseSiteUri, shortDid } from './format'
+import { NCII } from '../reasons'
+import {
+	actorName,
+	ago,
+	describeEvent,
+	eventSubject,
+	labelName,
+	openable,
+	parseSiteUri,
+	shortDid,
+	timeLeft,
+} from './format'
 import { commandForKey } from './keys'
 import { formatRoute, parseRoute } from './route'
 
@@ -41,8 +52,30 @@ test('describeEvent reads the keys it knows', () => {
 	expect(describeEvent(event('verdict', { verdict: 'spam', note: 'ring' }))).toBe('verdict spam (ring)')
 	expect(describeEvent(event('verdict', { verdict: null }))).toBe('verdict cleared')
 	expect(describeEvent(event('label', { val: '!takedown', neg: true }))).toBe('restored !takedown')
+	expect(describeEvent(event('label', { val: '!takedown', reason: 'phishing' }))).toBe('applied !takedown for phishing')
+	expect(labelName(NCII)).toBe('intimate picture')
 	expect(actorName('model:bonsai', null)).toBe('bonsai')
 	expect(actorName('did:plc:me', { did: 'did:plc:me', handle: 'okami.mom' })).toBe('@okami.mom')
+})
+
+test('a deadline says what is left of it, or how far it is over', () => {
+	expect(timeLeft('2026-10-17T11:30:00Z', NOW)).toBe('47h left')
+	expect(timeLeft('2026-10-15T12:20:00Z', NOW)).toBe('20m left')
+	expect(timeLeft('2026-10-15T09:00:00Z', NOW)).toBe('3h over')
+})
+
+test('only a web address a reporter typed can be opened', () => {
+	expect(openable('https://bad.wisp.place/a')).toBe('https://bad.wisp.place/a')
+	expect(openable('bad.wisp.place')).toBe('https://bad.wisp.place/')
+	for (const link of [
+		'javascript:alert(1)//a.b',
+		'data:text/html,x',
+		'at://did:plc:x/place.wisp.fs/a',
+		'localhost',
+		'two words',
+	])
+		expect(openable(link) ?? 'https:').toStartWith('https:')
+	expect(openable('at://did:plc:x/place.wisp.fs/a')).toBeNull()
 })
 
 describe('routes', () => {
@@ -52,6 +85,9 @@ describe('routes', () => {
 			{ kind: 'search', q: 'a b&c' },
 			{ kind: 'activity' },
 			{ kind: 'account', did: 'did:plc:abc' },
+			{ kind: 'reports', state: 'open' },
+			{ kind: 'reports', state: 'closed' },
+			{ kind: 'report', number: 'R-7K3M-9QWT' },
 		] as const) {
 			expect(parseRoute(formatRoute(route))).toEqual(route)
 		}

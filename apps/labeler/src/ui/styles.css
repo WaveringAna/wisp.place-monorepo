@@ -208,6 +208,7 @@ textarea {
 	font-size: 14px;
 	color: var(--muted);
 	min-width: 0;
+	overflow-wrap: anywhere;
 }
 
 .who a {
@@ -573,6 +574,171 @@ main {
 	align-items: center;
 	gap: 4px;
 	padding: 8px 0 24px;
+}
+
+/* Reports */
+
+.report-views {
+	margin: 0 2px;
+	font-size: 14px;
+}
+
+.count-open {
+	background: var(--danger);
+	color: var(--surface);
+}
+
+.report.is-child {
+	border-color: var(--danger);
+}
+
+.deadline {
+	flex: none;
+	font-size: 14px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	padding: 2px 8px;
+	border-radius: 6px;
+	background: var(--warn-soft);
+	color: var(--warn-text);
+}
+
+.deadline.is-soon {
+	background: var(--danger);
+	color: var(--surface);
+}
+
+.sealed {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+	padding: 8px 10px;
+	border-radius: 8px;
+	border: 1px solid var(--danger-border);
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
+.links,
+.same {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+	overflow-wrap: anywhere;
+}
+
+.same {
+	font-size: 13px;
+}
+
+.words {
+	margin: 4px 0;
+	display: grid;
+	gap: 6px;
+	font-size: 15px;
+}
+
+.words dt {
+	font-size: 13px;
+	color: var(--muted);
+}
+
+.words dd {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.subject {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: var(--surface-2);
+}
+
+.subject-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px 12px;
+	min-height: var(--tap);
+	overflow-wrap: anywhere;
+}
+
+.copies {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.copies h3 {
+	margin: 6px 0 0;
+	font-size: 15px;
+}
+
+.report p.muted {
+	margin: 0;
+	font-size: 14px;
+}
+
+.cybertip {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	align-items: end;
+	gap: 6px;
+}
+
+.cybertip p {
+	grid-column: 1 / -1;
+	margin: 4px 0 0;
+	font-size: 15px;
+}
+
+.reasons {
+	margin: 0 0 12px;
+	padding: 0;
+	border: 0;
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+
+.reasons legend {
+	font-size: 14px;
+	color: var(--muted);
+}
+
+.reasons label {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 40px;
+	cursor: pointer;
+}
+
+.reasons input {
+	width: 18px;
+	min-height: 18px;
+	height: 18px;
+	margin: 0;
+	accent-color: var(--accent);
+}
+
+.dialog .consequence {
+	font-size: 14px;
+	color: var(--muted);
+}
+
+.label-chip.is-private,
+.label-chip:not(:has(.restore)) {
+	padding: 7px 10px;
+}
+
+.label-chip.is-private {
+	border-style: dashed;
 }
 
 /* Events */

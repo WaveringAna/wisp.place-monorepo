@@ -5,7 +5,16 @@
  * write. Writes on @broken.test always fail. /logout signs out (the API then
  * answers 401) and the login form signs back in.
  */
-import type { LabelRequest, QueueView, VerdictRequest } from '../moderation/types'
+import type {
+	CloseReportRequest,
+	CybertipRequest,
+	HoldReportRequest,
+	LabelRequest,
+	QueueView,
+	Report,
+	ReportState,
+	VerdictRequest,
+} from '../moderation/types'
 import { createFixtureStore, DEV_MODERATOR } from './fixtures'
 import index from './index.html'
 import login from './login.html'
@@ -32,6 +41,15 @@ async function readWrite<T extends { uri: string }>(req: Request): Promise<T | R
 	if (failAll || store.failing(body.uri)) return json({ error: `fixture failure for ${body.uri}` }, 500)
 	return body
 }
+
+/** A write on one report, answered with the report. */
+const reportWrite = <T extends { number: string }>(change: (input: T, report: Report) => void) =>
+	api(async (req) => {
+		const input = (await req.json()) as T
+		if (failAll) return json({ error: 'fixture failure' }, 500)
+		const result = store.report(input.number, (report) => change(input, report))
+		return result ? json({ ...result, purges: 0 }) : json({ error: 'no such report' }, 404)
+	})
 
 const server = Bun.serve({
 	port: Number(process.env.PORT ?? 3000),
@@ -75,6 +93,28 @@ const server = Bun.serve({
 				if (body instanceof Response) return body
 				const result = store.label(body, DEV_MODERATOR.did)
 				return result ? json(result) : json({ error: 'bad label request' }, 400)
+			}),
+		},
+		'/api/reports': api((req) =>
+			json(store.reports((new URL(req.url).searchParams.get('state') ?? 'open') as ReportState)),
+		),
+		'/api/reports/:number': api((req) => {
+			const result = store.report(decodeURIComponent(new URL(req.url).pathname.slice('/api/reports/'.length)))
+			return result ? json(result) : json({ error: 'no such report' }, 404)
+		}),
+		'/api/reports/:number/copies': api(() => json(store.copies())),
+		'/api/report/close': {
+			POST: reportWrite<CloseReportRequest>(({ outcome, note = '' }, report) => {
+				const at = new Date().toISOString()
+				report.closed = outcome && { outcome, note, by: DEV_MODERATOR.did, at }
+			}),
+		},
+		'/api/report/hold': {
+			POST: reportWrite<HoldReportRequest>(({ subject }, report) => store.hold(report, subject)),
+		},
+		'/api/report/cybertip': {
+			POST: reportWrite<CybertipRequest>(({ id }, report) => {
+				report.cybertipId = id.trim()
 			}),
 		},
 	},

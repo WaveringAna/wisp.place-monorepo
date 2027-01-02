@@ -6,16 +6,21 @@
 import type {
 	AccountView,
 	ActiveLabel,
+	CopiesResponse,
 	LabelRequest,
 	ModerationEvent,
 	QueueResponse,
 	QueueView,
+	Report,
+	ReportState,
+	ReportsResponse,
 	SiteSummary,
 	Triage,
 	VerdictRecord,
 	VerdictRequest,
 } from '../moderation/types'
 import { VERDICTS } from '../moderation/types'
+import { CSAM, isPrivateReason, isPublicReason } from '../reasons'
 import { isDid } from './format'
 import { inView } from './state'
 
@@ -298,6 +303,33 @@ export function createFixtureStore(now = Date.now()) {
 		log(subject, 'verdict', record.by, { verdict: record.value, note: record.note }, record.at)
 	}
 
+	const report = (number: string, kind: Report['kind'], handle: string, rkey: string, hoursAgo: number): Report => ({
+		number,
+		kind,
+		links: [`https://${handle.split('.')[0]}.wisp.place/`],
+		note: kind === 'intimate' ? '' : 'found it in a message',
+		contact: 'ada@example.com',
+		picture: kind === 'intimate' ? 'the third photo down' : '',
+		standing: kind === 'intimate' ? 'me' : '',
+		evidence: '',
+		signature: kind === 'intimate' ? 'Ada L.' : '',
+		createdAt: iso(hoursAgo * 60),
+		deadlineAt: kind === 'intimate' ? iso((hoursAgo - 48) * 60) : null,
+		subjects: [`at://${didFor(handle)}/place.wisp.fs/${rkey}`],
+		sites: [],
+		held: [],
+		mail: { state: 'sent', attempts: 1, at: iso(hoursAgo * 60) },
+		cybertipId: '',
+		closed: null,
+	})
+	const reports = [
+		report('R-2345-6789', 'child', 'lofi-club.bsky.social', 'radio', 1),
+		report('R-7K3M-9QWT', 'intimate', 'seo-links-4u.bsky.social', 'casino-1', 40),
+		report('R-BCDF-GHJK', 'scam', 'free-nitro-gifts.bsky.social', 'claim', 3),
+	]
+	const sealed = (uri: string) =>
+		reports.some((r) => r.kind === 'child' && r.subjects.includes(uri) && r.closed?.outcome !== 'left-up')
+
 	function summary(raw: RawSite): SiteSummary {
 		const verdict = verdicts.get(raw.uri) ?? verdicts.get(raw.did) ?? null
 		const state = verdict ? 'reviewed' : raw.state
@@ -306,8 +338,13 @@ export function createFixtureStore(now = Date.now()) {
 			state,
 			verdict,
 			labels: labels.filter((label) => label.uri === raw.uri || label.uri === raw.did),
+			...(sealed(raw.uri)
+				? { sealed: true, url: '', domains: [], title: '', excerpt: '', outbound: [], triage: null }
+				: {}),
 		}
 	}
+
+	const shown = (r: Report): Report => ({ ...r, sites: all().filter((site) => r.subjects.includes(site.uri)) })
 
 	function all(): SiteSummary[] {
 		return [...sites.values()].map(summary).sort((a, b) => b.updated.localeCompare(a.updated))
@@ -400,8 +437,14 @@ export function createFixtureStore(now = Date.now()) {
 
 		label(request: LabelRequest, actor: string): { labels: ActiveLabel[] } | null {
 			if (didOf(request.uri) === null) return null
-			labels = labels.filter((label) => !(label.uri === request.uri && label.val === request.val))
-			if (!request.neg) labels.push({ uri: request.uri, val: request.val, cts: new Date().toISOString() })
+			const { uri, val, reason } = request
+			const goes = (label: ActiveLabel) =>
+				label.val === val || (val === '!takedown' && (isPublicReason(label.val) || isPrivateReason(label.val)))
+			labels = labels.filter((label) => label.uri !== uri || !goes(label))
+			const cts = new Date().toISOString()
+			if (!request.neg) labels.push({ uri, val, cts })
+			if (!request.neg && val === '!takedown' && reason)
+				labels.push({ uri, val: reason, cts, ...(isPrivateReason(reason) ? { private: true } : {}) })
 			log(
 				request.uri,
 				'label',
@@ -410,6 +453,35 @@ export function createFixtureStore(now = Date.now()) {
 				new Date().toISOString(),
 			)
 			return { labels: labels.filter((label) => label.uri === request.uri) }
+		},
+
+		reports(state: ReportState): ReportsResponse {
+			const open = reports.filter((r) => !r.closed)
+			const items = state === 'open' ? open : reports.filter((r) => r.closed)
+			return { items: items.map(shown), cursor: null, open: open.length }
+		},
+
+		/** Changes a report in place and answers with it, or null for an unknown number. */
+		report(number: string, change?: (report: Report) => void): { report: Report } | null {
+			const found = reports.find((r) => r.number === number)
+			if (!found) return null
+			change?.(found)
+			return { report: shown(found) }
+		},
+
+		hold(report: Report, subject: string) {
+			report.held.push(subject)
+			const cts = new Date().toISOString()
+			labels.push({ uri: subject, val: '!takedown', cts }, { uri: subject, val: CSAM, cts, private: true })
+		},
+
+		copies(): CopiesResponse {
+			const copies = all().filter((site) => site.rkey === 'casino-2')
+			return {
+				compared: 3,
+				copies: copies.map((site) => ({ uri: site.uri, site, files: [{ path: 'img/3.jpg', same: '3.jpg' }] })),
+				truncated: false,
+			}
 		},
 	}
 }

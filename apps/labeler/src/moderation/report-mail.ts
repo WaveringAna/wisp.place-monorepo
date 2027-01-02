@@ -14,7 +14,7 @@ const LAST_RETRY_SECONDS = 30 * 60
 
 const WHAT: Record<ReportKind, string> = {
 	intimate: 'an intimate picture, without consent',
-	child: 'a child, sexualised',
+	child: 'a site that sexualises a child',
 	scam: 'phishing, a scam or malware',
 	harm: 'hate, threats or private information',
 	other: 'something else',
