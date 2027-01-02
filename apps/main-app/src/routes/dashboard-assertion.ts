@@ -1,4 +1,5 @@
 import { Elysia } from 'elysia'
+import { readBoundedBody } from '../lib/bounded-body'
 import { type DashboardAssertions, MAX_ASSERTION_BODY_BYTES } from '../lib/dashboard-assertion'
 import { DASHBOARD_ASSERTION_PATH } from '../lib/dashboard-config'
 
@@ -23,27 +24,6 @@ const cookieValue = (header: string | null, name: string): string | null => {
 	return null
 }
 
-/** The body, or null when it is longer than any request this endpoint expects. */
-const readBoundedBody = async (request: Request): Promise<string | null> => {
-	const declared = Number(request.headers.get('content-length') ?? '0')
-	if (declared > MAX_ASSERTION_BODY_BYTES) return null
-	const reader = request.body?.getReader()
-	if (!reader) return ''
-	const chunks: Uint8Array[] = []
-	let total = 0
-	for (;;) {
-		const { done, value } = await reader.read()
-		if (done) break
-		total += value.byteLength
-		if (total > MAX_ASSERTION_BODY_BYTES) {
-			await reader.cancel()
-			return null
-		}
-		chunks.push(value)
-	}
-	return Buffer.concat(chunks).toString('utf8')
-}
-
 /**
  * POST /oauth/dashboard-client-assertion: a thin adapter from HTTP to lib/dashboard-assertion.ts.
  * Same-origin only, so it sends no CORS headers; every answer is `no-store`.
@@ -60,7 +40,7 @@ export const createDashboardAssertionRoutes = ({
 		DASHBOARD_ASSERTION_PATH,
 		async ({ request }) => {
 			const headers = new Headers({ 'Cache-Control': 'no-store', 'Content-Type': 'application/json' })
-			const body = await readBoundedBody(request)
+			const body = await readBoundedBody(request, MAX_ASSERTION_BODY_BYTES)
 			if (body === null) {
 				return new Response(JSON.stringify({ error: 'invalid_request', message: 'The request body is too large.' }), {
 					status: 400,
