@@ -30,6 +30,8 @@ const LEAKED_VARS = [
 	'S3_REGION',
 	'S3_ENDPOINT',
 	'S3_FORCE_PATH_STYLE',
+	// Whose takedowns are obeyed.
+	'WISP_LABELER_DID',
 	// Origins.
 	'MAIN_APP_URL',
 	'BASE_DOMAIN',

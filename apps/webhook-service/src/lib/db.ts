@@ -3,6 +3,8 @@ import {
 	decryptWebhookSecret,
 	isValidWebhookSecretId,
 	parseWebhookSecretEncryptionKeyring,
+	resolveLabelerDid,
+	takenDownAccounts,
 } from '@wispplace/atproto-utils'
 import type { Main as WhRecord } from '@wispplace/lexicons/types/place/wisp/v2/wh'
 import { createLogger } from '@wispplace/observability'
@@ -1217,6 +1219,13 @@ export async function getWebhookReconciliationHealth(): Promise<{ scanning: numb
 	return { scanning, failed }
 }
 
+/**
+ * Taken-down accounts, comma-separated. Owners are only ever listed to read their PDS, which is
+ * not asked for anything of theirs; once lifted, the next pass lists them again.
+ */
+const unreadableOwners = async (): Promise<string> =>
+	(await takenDownAccounts(db, resolveLabelerDid(process.env))).join(',')
+
 /** Internal retry input; health APIs expose counts only, never owner identifiers. */
 const STALE_RECONCILIATION_GRACE_MS = 15 * 60_000
 
@@ -1227,10 +1236,12 @@ const STALE_RECONCILIATION_GRACE_MS = 15 * 60_000
  */
 export async function listFailedWebhookReconciliationOwners(limit = 16): Promise<string[]> {
 	if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid reconciliation retry limit')
+	const unreadable = await unreadableOwners()
 	const rows = await db<Array<{ owner_did: string }>>`
     SELECT owner_did FROM webhook_owner_reconciliations
-    WHERE status = 'failed'
-       OR (status = 'scanning' AND updated_at < NOW() - (${STALE_RECONCILIATION_GRACE_MS} * INTERVAL '1 millisecond'))
+    WHERE (status = 'failed'
+       OR (status = 'scanning' AND updated_at < NOW() - (${STALE_RECONCILIATION_GRACE_MS} * INTERVAL '1 millisecond')))
+      AND owner_did <> ALL(string_to_array(${unreadable}, ','))
     ORDER BY
       CASE WHEN status = 'failed' THEN 0 ELSE 1 END,
       last_failed_at ASC NULLS FIRST,
@@ -2381,10 +2392,12 @@ export async function listKnownWebhookOwnerDidsPage(after?: string, limit = 100)
 		throw new Error('Invalid known owner page cursor')
 	}
 	const cursor = after ?? ''
+	const unreadable = await unreadableOwners()
 	const [sites, webhooks, sessions] = await Promise.all([
 		db<Array<{ did: string }>>`
       SELECT did FROM site_cache
       WHERE did IS NOT NULL AND did <> '' AND did > ${cursor}
+        AND did <> ALL(string_to_array(${unreadable}, ','))
       GROUP BY did
       ORDER BY did ASC
       LIMIT ${limit}
@@ -2392,6 +2405,7 @@ export async function listKnownWebhookOwnerDidsPage(after?: string, limit = 100)
 		db<Array<{ did: string }>>`
       SELECT did FROM webhooks
       WHERE did IS NOT NULL AND did <> '' AND did > ${cursor}
+        AND did <> ALL(string_to_array(${unreadable}, ','))
       GROUP BY did
       ORDER BY did ASC
       LIMIT ${limit}
@@ -2401,6 +2415,7 @@ export async function listKnownWebhookOwnerDidsPage(after?: string, limit = 100)
 				return await db<Array<{ did: string }>>`
           SELECT sub AS did FROM oauth_sessions
           WHERE sub IS NOT NULL AND sub <> '' AND sub > ${cursor}
+            AND sub <> ALL(string_to_array(${unreadable}, ','))
           GROUP BY sub
           ORDER BY sub ASC
           LIMIT ${limit}

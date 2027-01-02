@@ -73,6 +73,8 @@ export {
 	subfsMountPath,
 	walkOwnedSubfs,
 } from './subfs'
+// Accounts whose PDS may not be asked for anything
+export { resolveLabelerDid, takenDownAccounts } from './takedowns'
 export type {
 	ParsedWebhookScope,
 	WebhookEventKind,

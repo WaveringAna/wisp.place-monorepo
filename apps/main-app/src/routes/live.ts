@@ -4,7 +4,11 @@
  * opening a database.
  */
 
-import { createPinnedIdentityFetcher, isIdentityLoopbackDevelopmentAllowed } from '@wispplace/atproto-utils'
+import {
+	createPinnedIdentityFetcher,
+	isIdentityLoopbackDevelopmentAllowed,
+	resolveLabelerDid,
+} from '@wispplace/atproto-utils'
 import { BASE_HOST, DEFAULT_CACHE_INVALIDATION_STREAM } from '@wispplace/constants'
 import { publishAddressesCacheInvalidation } from '../lib/cache-invalidation'
 import { createDashboardAssertions } from '../lib/dashboard-assertion'
@@ -37,7 +41,11 @@ import { createWebhookRoutes } from './webhook'
 import { createXrpcRoutes } from './xrpc'
 import { createXrpcServiceJwtVerifier } from './xrpc-auth'
 
-const backfillSites = createPdsBackfill({ db: database.db, connectRedis: getConnectedRedisClient })
+const backfillSites = createPdsBackfill({
+	db: database.db,
+	connectRedis: getConnectedRedisClient,
+	labelerDid: resolveLabelerDid(process.env),
+})
 const backfillSitesFromPds = backfillThroughSession(backfillSites)
 // The XRPC router holds no session for the caller: it lists their public repo,
 // reaching the DID document and the PDS through SSRF-safe fetchers.

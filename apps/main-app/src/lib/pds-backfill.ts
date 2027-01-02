@@ -1,5 +1,6 @@
 import { Agent } from '@atproto/api'
 import type { OAuthSession } from '@atproto/oauth-client-node'
+import { takenDownAccounts } from '@wispplace/atproto-utils'
 import {
 	DEFAULT_REVALIDATE_STREAM,
 	DELETED_SITE_RECORD_CID,
@@ -97,9 +98,11 @@ export interface BackfillResult {
 export interface PdsBackfillDeps {
 	db: SQL
 	connectRedis: () => Promise<Pick<RedisClient, 'send'> | null>
+	/** Whose takedowns to obey; null when they are off. */
+	labelerDid: string | null
 }
 
-export const createPdsBackfill = ({ db, connectRedis }: PdsBackfillDeps) => {
+export const createPdsBackfill = ({ db, connectRedis, labelerDid }: PdsBackfillDeps) => {
 	const cachedSites = async (did: string): Promise<Map<string, CachedSite>> => {
 		const rows: { rkey: string; record_cid: string; cold_synced: boolean }[] =
 			await db`SELECT rkey, record_cid, cold_synced FROM site_cache WHERE did = ${did}`
@@ -124,9 +127,10 @@ export const createPdsBackfill = ({ db, connectRedis }: PdsBackfillDeps) => {
 	 * Makes sure every site on the user's PDS is listed and cached. Missing sites
 	 * get a placeholder site_cache row right away so the dashboard shows them; the
 	 * firehose service's revalidation worker then downloads the files and fills in
-	 * the row, as it does for every other site.
+	 * the row, as it does for every other site. A taken-down account's PDS is not asked.
 	 */
 	const backfillSites = async (did: string, fetchPage: SiteRecordPageFetcher): Promise<BackfillResult> => {
+		if ((await takenDownAccounts(db, labelerDid)).includes(did)) return { found: 0, queued: 0 }
 		const [records, cached] = await Promise.all([listSiteRecords(did, fetchPage), cachedSites(did)])
 		const pending = sitesToBackfill(records, cached)
 		if (pending.length === 0) return { found: records.length, queued: 0 }
