@@ -1,6 +1,7 @@
 import { LABELER_SCHEMA_STATEMENTS } from '@wispplace/database'
 import type postgres from 'postgres'
 import type { SignedLabel } from './labels'
+import type { PrivateReason } from './reasons'
 
 /** A label with its place in the labeler's log. Sequence numbers only grow; gaps are allowed. */
 export type StoredLabel = SignedLabel & { seq: number }
@@ -12,6 +13,13 @@ export interface LabelStore {
 	after(cursor: number, limit: number): Promise<StoredLabel[]>
 	latestSeq(): Promise<number>
 	/**
+	 * Append the labels of one takedown, in order and in one transaction. With `because`, the labels
+	 * tell nothing and carry no note.
+	 */
+	takeDown(labels: readonly SignedLabel[], note: string, because: Because | null): Promise<StoredLabel[]>
+	/** Append the negations that end a subject's takedown, and end its private reasons with it. */
+	restore(labels: readonly SignedLabel[], subject: string, note: string): Promise<Restored>
+	/**
 	 * The newest label per (uri, cid, val) whose uri matches a pattern, negations included,
 	 * with seq after `cursor`, oldest first. A pattern ending in `*` matches by prefix.
 	 */
@@ -20,7 +28,7 @@ export interface LabelStore {
 	 * Put the label's subject on hold, in one transaction with appending the label. The label is
 	 * left out when the subject already has a takedown that does not run out.
 	 */
-	hold(takedown: SignedLabel, note: string): Promise<PlacedHold>
+	hold(takedown: SignedLabel, note: string, because?: Because | null): Promise<PlacedHold>
 	/** End a hold; false when there was none. */
 	release(subject: string): Promise<boolean>
 	isHeld(subject: string): Promise<boolean>
@@ -28,7 +36,13 @@ export interface LabelStore {
 	holds(): Promise<Hold[]>
 }
 
-/** Private: nothing that is published, logged or shown to a moderator may say that a subject is on hold. */
+/** A reason only moderators may know, and who gave it. */
+export type Because = { reason: PrivateReason; note: string; moderator: string }
+
+/** `private`: a private reason ended too, so the note went there and not to the labels. */
+export type Restored = { labels: StoredLabel[]; private: boolean }
+
+/** Private: only a signed-in moderator or the admin token may learn that a subject is on hold. */
 export type Hold = { subject: string; note: string; createdAt: string }
 
 export type PlacedHold = {
@@ -101,6 +115,20 @@ async function countPurges(sql: postgres.ISql, subject: string): Promise<number>
 	return row?.purges ?? 0
 }
 
+async function insertReason(sql: postgres.ISql, subject: string, because: Because): Promise<void> {
+	await sql`
+		INSERT INTO moderation_reasons (subject, reason, note, moderator)
+		VALUES (${subject}, ${because.reason}, ${because.note}, ${because.moderator})
+		ON CONFLICT (subject, reason) WHERE lifted_at IS NULL DO NOTHING
+	`
+}
+
+async function insertLabels(sql: postgres.ISql, labels: readonly SignedLabel[], note: string): Promise<StoredLabel[]> {
+	const stored: StoredLabel[] = []
+	for (const label of labels) stored.push(await insertLabel(sql, label, note))
+	return stored
+}
+
 export function createPostgresLabelStore(sql: postgres.Sql, src: string): LabelStore {
 	return {
 		append: (label, note) => insertLabel(sql, label, note),
@@ -132,8 +160,28 @@ export function createPostgresLabelStore(sql: postgres.Sql, src: string): LabelS
 			return rows.map(fromRow)
 		},
 
-		hold(takedown, note) {
+		takeDown(labels, note, because) {
 			return sql.begin(async (tx) => {
+				const subject = labels[0]?.uri
+				if (because && subject) await insertReason(tx, subject, because)
+				return await insertLabels(tx, labels, because ? '' : note)
+			})
+		},
+
+		restore(labels, subject, note) {
+			return sql.begin(async (tx) => {
+				const ended = await tx`
+					UPDATE moderation_reasons SET lifted_at = now(), lifted_note = ${note}
+					WHERE subject = ${subject} AND lifted_at IS NULL RETURNING id
+				`
+				const wasPrivate = ended.length > 0
+				return { labels: await insertLabels(tx, labels, wasPrivate ? '' : note), private: wasPrivate }
+			})
+		},
+
+		hold(takedown, note, because = null) {
+			return sql.begin(async (tx) => {
+				if (because) await insertReason(tx, takedown.uri, because)
 				await tx`
 					INSERT INTO moderation_holds (subject, note) VALUES (${takedown.uri}, ${note})
 					ON CONFLICT (subject) WHERE released_at IS NULL DO NOTHING
@@ -174,9 +222,10 @@ export function createPostgresLabelStore(sql: postgres.Sql, src: string): LabelS
 }
 
 /** The same contract in memory, for tests and local runs without postgres. */
-export function createMemoryLabelStore(): LabelStore & { notes: Map<number, string> } {
+export function createMemoryLabelStore(): LabelStore & { notes: Map<number, string>; reasons: Map<string, Because> } {
 	const log: StoredLabel[] = []
 	const notes = new Map<number, string>()
+	const reasons = new Map<string, Because>()
 	const held = new Map<string, Hold>()
 	const matches = (uri: string, patterns: readonly string[]) =>
 		patterns.some((p) => (p.endsWith('*') ? uri.startsWith(p.slice(0, -1)) : uri === p))
@@ -188,7 +237,16 @@ export function createMemoryLabelStore(): LabelStore & { notes: Map<number, stri
 	}
 	return {
 		notes,
+		reasons,
 		append: async (label, note) => append(label, note),
+		async takeDown(labels, note, because) {
+			if (because && labels[0]) reasons.set(labels[0].uri, because)
+			return labels.map((label) => append(label, because ? '' : note))
+		},
+		async restore(labels, subject, note) {
+			const wasPrivate = reasons.delete(subject)
+			return { labels: labels.map((label) => append(label, wasPrivate ? '' : note)), private: wasPrivate }
+		},
 		async after(cursor, limit) {
 			return log.filter((l) => l.seq > cursor).slice(0, limit)
 		},
@@ -205,8 +263,9 @@ export function createMemoryLabelStore(): LabelStore & { notes: Map<number, stri
 				.sort((a, b) => a.seq - b.seq)
 				.slice(0, limit)
 		},
-		async hold(takedown, note) {
+		async hold(takedown, note, because = null) {
 			const subject = takedown.uri
+			if (because) reasons.set(subject, because)
 			if (!held.has(subject)) held.set(subject, { subject, note, createdAt: new Date().toISOString() })
 			const [newest] = log.filter((l) => l.uri === subject && l.val === takedown.val).reverse()
 			const stands = newest !== undefined && !newest.neg && !newest.exp

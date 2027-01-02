@@ -1,5 +1,5 @@
 /**
- * The labeler's append-only label log, and its private holds. The labeler creates them; hosting
+ * The labeler's append-only label log, its private holds and private reasons. The labeler creates them; hosting
  * and the firehose service read the active `!takedown` labels. Plain statements so both, and their tests, apply the
  * same DDL.
  */
@@ -34,6 +34,19 @@ export const LABELER_SCHEMA_STATEMENTS: readonly string[] = [
 		released_at TIMESTAMPTZ
 	)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS moderation_holds_active ON moderation_holds (subject) WHERE released_at IS NULL`,
+	// Why a subject is taken down, where its labels must not tell. As private as a hold, except
+	// that a signed-in moderator may see it.
+	`CREATE TABLE IF NOT EXISTS moderation_reasons (
+		id BIGSERIAL PRIMARY KEY,
+		subject TEXT NOT NULL,
+		reason TEXT NOT NULL,
+		note TEXT NOT NULL DEFAULT '',
+		moderator TEXT NOT NULL,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		lifted_at TIMESTAMPTZ,
+		lifted_note TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS moderation_reasons_active ON moderation_reasons (subject, reason) WHERE lifted_at IS NULL`,
 ]
 
 /**

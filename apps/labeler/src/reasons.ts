@@ -8,13 +8,13 @@
 export const PUBLIC_REASONS = ['phishing', 'malware', 'spam', 'mass-created'] as const
 export type PublicReason = (typeof PUBLIC_REASONS)[number]
 
-export const NCII = 'tools.ozone.report.defs#reasonSexualNCII'
-export const CSAM = 'tools.ozone.report.defs#reasonChildSafetyCSAM'
+export const NCII = 'tools.ozone.report.defs#reasonSexualNCII' as const
+export const CSAM = 'tools.ozone.report.defs#reasonChildSafetyCSAM' as const
 /**
  * Everything without a label of its own. Without it, a `!takedown` that says nothing would only
  * ever mean one of the two above.
  */
-export const OTHER = 'tools.ozone.report.defs#reasonOther'
+export const OTHER = 'tools.ozone.report.defs#reasonOther' as const
 /** Named as Bluesky's Ozone names them. */
 export const PRIVATE_REASONS = [NCII, CSAM, OTHER] as const
 export type PrivateReason = (typeof PRIVATE_REASONS)[number]

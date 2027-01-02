@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { TAKEDOWN_SCHEMA_STATEMENTS } from '@wispplace/database'
 import postgres from 'postgres'
 import type { SignedLabel } from './labels'
+import { NCII } from './reasons'
 import { createMemoryLabelStore, createPostgresLabelStore, type LabelStore, migrateLabelStore } from './store'
 
 const SRC = 'did:plc:25fzqofm2xkx27bcaicxbyxk'
@@ -71,6 +72,19 @@ function contract(name: string, open: () => Promise<LabelStore>) {
 			expect((await store.hold(takedown, '')).label).not.toBeNull()
 			expect(await store.holds()).toHaveLength(1)
 		})
+
+		test('a private reason takes the note away from the labels, and ends with the takedown', async () => {
+			const store = await open()
+			const uri = 'did:plc:ffffffffffffffffffffffff'
+			const because = { reason: NCII, note: 'hers', moderator: 'did:plc:mod' }
+			const labels = [label(uri, '!takedown'), label(uri, 'phishing')]
+			expect((await store.takeDown(labels, 'kit', null)).map((l) => l.val)).toEqual(['!takedown', 'phishing'])
+			const lift = [label(uri, '!takedown', { neg: true })]
+			expect(await store.restore(lift, uri, '')).toMatchObject({ labels: [{ val: '!takedown' }], private: false })
+			await store.takeDown([label(uri, '!takedown')], 'hers', because)
+			expect(await store.restore(lift, uri, '')).toMatchObject({ private: true })
+			expect(await store.restore(lift, uri, '')).toMatchObject({ private: false })
+		})
 	})
 }
 
@@ -84,7 +98,7 @@ afterAll(async () => {
 
 if (sql) {
 	contract('postgres label store', async () => {
-		await sql`DROP TABLE IF EXISTS labeler_labels, moderation_holds, takedown_purges`
+		await sql`DROP TABLE IF EXISTS labeler_labels, moderation_holds, moderation_reasons, takedown_purges`
 		await migrateLabelStore(sql)
 		await migrateLabelStore(sql)
 		return createPostgresLabelStore(sql, SRC)

@@ -3,7 +3,8 @@ import type { Keypair } from '@atproto/crypto'
 import { encode } from '@atproto/lex-cbor'
 import type { Server, ServerWebSocket } from 'bun'
 import { formatLabel, isCid, isHoldSubject, isLabelSubject, type LabelInput, signLabel } from './labels'
-import type { LabelStore, StoredLabel } from './store'
+import { CSAM, isPrivateReason, isPublicReason, type Reason } from './reasons'
+import type { Because, LabelStore, StoredLabel } from './store'
 
 export type LabelerDeps = {
 	did: string
@@ -16,6 +17,9 @@ export type LabelerDeps = {
 }
 
 export type EmitRequest = LabelInput & { note?: string }
+
+/** What a moderator takes down, why, and what they wrote about it. */
+export type TakedownRequest = { uri: string; reason: Reason; note: string; moderator: string }
 
 /** `release` ends the hold instead of placing it. */
 type HoldRequest = { subject?: unknown; note?: unknown; release?: unknown }
@@ -148,13 +152,16 @@ export function createLabeler(deps: LabelerDeps) {
 		return run
 	}
 
+	// What is on hold stays dark: its takedown can neither be lifted nor replaced by one that runs out.
+	async function refuseIfHeld(subject: string) {
+		if (await deps.store.isHeld(subject)) throw new LabelRequestError('the takedown of this subject cannot be changed')
+	}
+
 	/** Sign, store and stream one label. */
 	async function emit(request: EmitRequest): Promise<StoredLabel> {
 		const input = validate(request)
 		return inTurn(async () => {
-			// What is on hold stays dark: its takedown can neither be lifted nor replaced by one that runs out.
-			if (input.val === TAKEDOWN && (input.neg || input.exp) && (await deps.store.isHeld(input.uri)))
-				throw new LabelRequestError('the takedown of this subject cannot be changed')
+			if (input.val === TAKEDOWN && (input.neg || input.exp)) await refuseIfHeld(input.uri)
 			const stored = await deps.store.append(await sign(input), noteOf(request.note))
 			broadcast(stored)
 			return stored
@@ -165,13 +172,48 @@ export function createLabeler(deps: LabelerDeps) {
 	 * Keep everything we have of an account or a site, taken down and untouched, until it is
 	 * released. The hold and the takedown are one transaction, so nothing can purge in between.
 	 */
-	async function hold(request: HoldRequest) {
+	async function hold(request: HoldRequest, because: Because | null = null) {
 		const input = validate({ uri: request.subject as string, val: TAKEDOWN })
 		if (!isHoldSubject(input.uri)) throw new LabelRequestError('subject must be a DID or a place.wisp.fs record URI')
 		return inTurn(async () => {
-			const { label, purges } = await deps.store.hold(await sign(input), noteOf(request.note))
+			const { label, purges } = await deps.store.hold(await sign(input), noteOf(request.note), because)
 			if (label) broadcast(label)
 			return { subject: input.uri, held: true, purges }
+		})
+	}
+
+	/**
+	 * Take a subject down and record why: with a label beside the `!takedown` for a public reason,
+	 * and in private for any other. Answers with the `!takedown`, or null when its reason is private.
+	 */
+	async function takeDown({ uri, reason, note, moderator }: TakedownRequest): Promise<StoredLabel | null> {
+		if (!isPublicReason(reason) && !isPrivateReason(reason)) throw new LabelRequestError('say what kind it was')
+		const because = isPrivateReason(reason) ? { reason, note: noteOf(note), moderator } : null
+		// Material that has to be preserved: a plain takedown would let the firehose service purge it.
+		if (reason === CSAM) {
+			await hold({ subject: uri, note: `taken down by ${moderator}` }, because)
+			return null
+		}
+		const inputs = [TAKEDOWN, ...(isPublicReason(reason) ? [reason] : [])].map((val) => validate({ uri, val }))
+		return inTurn(async () => {
+			const stored = await deps.store.takeDown(await Promise.all(inputs.map(sign)), noteOf(note), because)
+			stored.forEach(broadcast)
+			return because ? null : (stored[0] ?? null)
+		})
+	}
+
+	/** Lift a takedown, and every reason given for it with it. */
+	async function restore({ uri, note }: { uri: string; note: string }) {
+		const takedown = validate({ uri, val: TAKEDOWN, neg: true })
+		return inTurn(async () => {
+			await refuseIfHeld(uri)
+			const reasons = (await deps.store.current([uri], 0, QUERY_LIMIT_MAX))
+				.filter((label) => isPublicReason(label.val) && !label.neg && (!label.exp || new Date(label.exp) > now()))
+				.map(({ val, cid }): LabelInput => ({ uri, val, neg: true, ...(cid ? { cid } : {}) }))
+			const signed = await Promise.all([takedown, ...reasons].map(sign))
+			const restored = await deps.store.restore(signed, uri, noteOf(note))
+			restored.labels.forEach(broadcast)
+			return restored
 		})
 	}
 
@@ -307,5 +349,5 @@ export function createLabeler(deps: LabelerDeps) {
 		},
 	}
 
-	return { fetch, websocket, emit, subscriberCount: () => subscribers.size }
+	return { fetch, websocket, emit, takeDown, restore, hold, subscriberCount: () => subscribers.size }
 }

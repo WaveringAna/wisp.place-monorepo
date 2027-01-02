@@ -3,7 +3,8 @@ import { Secp256k1Keypair } from '@atproto/crypto'
 import { decodeAll } from '@atproto/lex-cbor'
 import { DEFAULT_LABEL_VALUES } from './config'
 import { verifyLabel } from './labels'
-import { createLabeler } from './server'
+import { CSAM, NCII, OTHER } from './reasons'
+import { createLabeler, LabelRequestError } from './server'
 import { createMemoryLabelStore, type LabelStore } from './store'
 
 const DID = 'did:plc:25fzqofm2xkx27bcaicxbyxk'
@@ -140,6 +141,55 @@ describe('holds', () => {
 		expect((await admin({ uri: ALICE, val: '!takedown', neg: true })).status).toBe(200)
 		expect(await (await holds({ subject: SITE, release: true })).json()).toEqual({ subject: SITE, held: false })
 		expect((await lift()).status).toBe(200)
+	})
+})
+
+describe('takedowns with a reason', () => {
+	const by = { uri: SITE, note: 'the note', moderator: 'did:plc:mod' }
+
+	test('stream a public reason after its takedown, and lift both, whoever gave the reason', async () => {
+		const { labeler, admin, base } = await start()
+		await admin({ uri: SITE, val: 'spam' })
+		await admin({ uri: ALICE, val: 'spam' })
+		await labeler.takeDown({ ...by, reason: 'phishing' })
+		await labeler.restore({ uri: SITE, note: '' })
+		const sub = subscribe(base, '?cursor=2')
+		await sub.opened
+		const frames = await sub.until(5)
+		sub.ws.close()
+		expect(frames.map((f) => [f.body.labels[0].uri, f.body.labels[0].val, f.body.labels[0].neg ?? false])).toEqual([
+			[SITE, '!takedown', false],
+			[SITE, 'phishing', false],
+			[SITE, '!takedown', true],
+			[SITE, 'spam', true],
+			[SITE, 'phishing', true],
+		])
+	})
+
+	test('look the same in public for every private reason', async () => {
+		const store = createMemoryLabelStore()
+		const { labeler, base } = await start(store)
+		const shapes = new Set<string>()
+		for (const reason of [NCII, OTHER, CSAM]) {
+			const uri = `${SITE}-${reason.length}`
+			expect(await labeler.takeDown({ ...by, uri, reason })).toBeNull()
+			const { labels } = await (await fetch(`${base}/xrpc/com.atproto.label.queryLabels?uriPatterns=${uri}`)).json()
+			expect(labels).toHaveLength(1)
+			const { uri: _uri, cts: _cts, sig: _sig, ...shape } = labels[0]
+			shapes.add(JSON.stringify(shape))
+		}
+		expect([...shapes]).toEqual([JSON.stringify({ ver: 1, src: DID, val: '!takedown' })])
+		expect([...store.notes.values()]).toEqual(['', '', ''])
+	})
+
+	test('keep what sexualises a child from being purged, and its takedown from being lifted', async () => {
+		const store = createMemoryLabelStore()
+		const { labeler } = await start(store)
+		await labeler.takeDown({ ...by, reason: CSAM })
+		expect(await store.isHeld(SITE)).toBe(true)
+		await expect(labeler.restore({ uri: SITE, note: '' })).rejects.toBeInstanceOf(LabelRequestError)
+		await labeler.takeDown({ ...by, uri: ALICE, reason: NCII })
+		expect(await store.isHeld(ALICE)).toBe(false)
 	})
 })
 
