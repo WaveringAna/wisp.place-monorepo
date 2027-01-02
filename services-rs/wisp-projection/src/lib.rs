@@ -8,6 +8,7 @@ mod cas;
 mod db;
 mod lock;
 mod publisher;
+mod takedowns;
 #[cfg(test)]
 mod testing;
 
@@ -15,6 +16,7 @@ pub use cas::{CasGcResult, CasReconcileResult, ExpectedSite, MigrationCommit, Mi
 pub use db::{AbsentSiteMark, Db, SiteCache, SiteSettings};
 pub use lock::{LockError, site_lock_id};
 pub use publisher::{Action, CHANNEL, Deployment, PublishOptions, Publisher};
+pub use takedowns::{MissedSite, Standing, TakenDownSites};
 pub use wispplace_core::{cas::FileMap, constants::DELETED_SITE_RECORD_CID};
 
 /// Names a database failure for logs without repeating driver text, which can quote row values.

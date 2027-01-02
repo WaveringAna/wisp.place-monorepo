@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sqlx::types::Json;
 
 use super::*;
-use crate::testing::{DID, TestDb, key, map, objects};
+use crate::testing::{DID, HOLD_TABLE, LABEL_TABLE, PURGE_TABLES, TestDb, key, map, objects};
 
 const GRACE: i64 = 86_400;
 
@@ -360,8 +360,8 @@ async fn an_object_reused_after_selection_is_kept() {
     for letter in ['a', 'b', 'c', 'd'] {
         test.put(letter, 0, old()).await;
     }
-    let cutoff = epoch_seconds() - GRACE;
-    let selected = db.collectable(cutoff, 10).await.unwrap();
+    let due = Due::Before(epoch_seconds() - GRACE);
+    let selected = db.collectable(due, 10).await.unwrap();
     assert_eq!(selected.len(), 4);
 
     test.write("one", Some(&objects("a"))).await;
@@ -374,14 +374,42 @@ async fn an_object_reused_after_selection_is_kept() {
         .execute(&mut *holder)
         .await
         .unwrap();
-    let result = db
-        .collect(selected, cutoff, |key| storage.delete(key))
-        .await;
+    let result = db.collect(selected, due, |key| storage.delete(key)).await;
     holder.rollback().await.unwrap();
 
     assert_eq!(result, swept(0, 4, 0));
     assert!(storage.deleted.lock().unwrap().is_empty());
     assert_eq!(test.refs('a').await, Some(1));
+    test.finish().await;
+}
+
+#[tokio::test]
+async fn a_purged_body_claimed_or_held_after_selection_is_kept() {
+    let Some(test) = TestDb::new().await else {
+        return;
+    };
+    let (db, storage) = (&test.db, Storage::default());
+    for tables in [PURGE_TABLES, LABEL_TABLE, HOLD_TABLE] {
+        test.sql(tables).await;
+    }
+    test.write("one", Some(&objects("a"))).await;
+    test.write("two", Some(&objects("b"))).await;
+    test.write("three", Some(&objects("c"))).await;
+    for site in ["one", "two", "three"] {
+        db.purge_site_cache(DID, site).await.unwrap();
+    }
+    let due = Due::PurgedUnlessClaimedSince(epoch_seconds() - GRACE);
+    let selected = db.collectable(due, 10).await.unwrap();
+    assert_eq!(selected.len(), 3);
+    db.claim_cas_objects("did:plc:other", "site", &[key('a')])
+        .await
+        .unwrap();
+    let hold =
+        format!("INSERT INTO moderation_holds (subject) VALUES ('at://{DID}/place.wisp.fs/two')");
+    test.sql(&hold).await;
+    let result = db.collect(selected, due, |key| storage.delete(key)).await;
+    assert_eq!(result, swept(1, 2, 0));
+    assert_eq!(*storage.deleted.lock().unwrap(), [key('c')]);
     test.finish().await;
 }
 

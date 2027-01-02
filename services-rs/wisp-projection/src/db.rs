@@ -1,8 +1,8 @@
-use std::{collections::BTreeSet, future::Future, time::Duration};
+use std::{collections::BTreeSet, future::Future, sync::Arc, time::Duration};
 
 use anyhow::Result;
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgPool, types::Json};
+use sqlx::{FromRow, PgConnection, PgPool, types::Json};
 use tokio_util::sync::CancellationToken;
 use wisp_runtime::Runtime;
 use wispplace_core::{
@@ -13,6 +13,7 @@ use wispplace_core::{
 use crate::{
     cas, error_kind,
     lock::{LockPool, LockTiming},
+    takedowns::Takedowns,
 };
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -31,6 +32,7 @@ const DID_TABLES: [&str; 5] = [
 pub struct Db {
     pub(crate) pool: PgPool,
     pub(crate) locks: LockPool,
+    pub(crate) takedowns: Arc<Takedowns>,
 }
 
 /// One `site_cache` row, with both maps normalized from whatever shape an older writer stored.
@@ -80,12 +82,16 @@ struct SiteCacheRow {
 
 impl Db {
     pub fn new(runtime: &Runtime) -> Self {
-        Self::from_pool(runtime.db.clone())
+        Self::from_pool(runtime.db.clone(), Takedowns::from_env(&runtime.env))
     }
 
-    pub(crate) fn from_pool(pool: PgPool) -> Self {
+    pub(crate) fn from_pool(pool: PgPool, takedowns: Arc<Takedowns>) -> Self {
         let locks = LockPool::new(pool.clone(), LockTiming::default());
-        Self { pool, locks }
+        Self {
+            pool,
+            locks,
+            takedowns,
+        }
     }
 
     /// Run `body` while holding the site's write lock, which every cache writer shares across
@@ -143,29 +149,26 @@ impl Db {
         file_objects: Option<&FileMap>,
     ) -> Result<()> {
         let write = async {
+            let keeps_claims = self.keeps_claims().await?;
             let mut tx = self.pool.begin().await?;
-            // The upsert locks the row, so the mapping it returns is the one being replaced.
-            let (previous,): (Option<Json<Value>>,) = sqlx::query_as(
-                "INSERT INTO site_cache
-                     (did, rkey, record_cid, file_cids, cached_at, updated_at, cold_synced)
-                 VALUES ($1, $2, $3, $4, EXTRACT(EPOCH FROM NOW()), EXTRACT(EPOCH FROM NOW()), $5)
-                 ON CONFLICT (did, rkey) DO UPDATE SET
-                     record_cid = EXCLUDED.record_cid,
-                     file_cids = EXCLUDED.file_cids,
-                     updated_at = EXTRACT(EPOCH FROM NOW()),
-                     cold_synced = EXCLUDED.cold_synced,
-                     absent_since = NULL,
-                     absent_checks = 0
-                 RETURNING file_objects",
+            write_site_cache(
+                &mut tx,
+                did,
+                rkey,
+                record_cid,
+                file_cids,
+                cold_synced,
+                file_objects,
             )
-            .bind(did)
-            .bind(rkey)
-            .bind(record_cid)
-            .bind(Json(file_cids))
-            .bind(cold_synced)
-            .fetch_one(&mut *tx)
             .await?;
-            cas::replace_mapping(&mut tx, did, rkey, previous.as_deref(), file_objects).await?;
+            if keeps_claims {
+                // The references just taken protect the bodies from here on.
+                sqlx::query("DELETE FROM cas_claims WHERE did = $1 AND rkey = $2")
+                    .bind(did)
+                    .bind(rkey)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             tx.commit().await?;
             Ok(())
         };
@@ -346,6 +349,40 @@ impl Db {
         }
         tracing::info!("[DB] Database connections closed");
     }
+}
+
+/// Replace the site's row and move its CAS references, in the caller's transaction.
+pub(crate) async fn write_site_cache(
+    tx: &mut PgConnection,
+    did: &str,
+    rkey: &str,
+    record_cid: &str,
+    file_cids: &FileMap,
+    cold_synced: bool,
+    file_objects: Option<&FileMap>,
+) -> Result<()> {
+    // The upsert locks the row, so the mapping it returns is the one being replaced.
+    let (previous,): (Option<Json<Value>>,) = sqlx::query_as(
+        "INSERT INTO site_cache
+             (did, rkey, record_cid, file_cids, cached_at, updated_at, cold_synced)
+         VALUES ($1, $2, $3, $4, EXTRACT(EPOCH FROM NOW()), EXTRACT(EPOCH FROM NOW()), $5)
+         ON CONFLICT (did, rkey) DO UPDATE SET
+             record_cid = EXCLUDED.record_cid,
+             file_cids = EXCLUDED.file_cids,
+             updated_at = EXTRACT(EPOCH FROM NOW()),
+             cold_synced = EXCLUDED.cold_synced,
+             absent_since = NULL,
+             absent_checks = 0
+         RETURNING file_objects",
+    )
+    .bind(did)
+    .bind(rkey)
+    .bind(record_cid)
+    .bind(Json(file_cids))
+    .bind(cold_synced)
+    .fetch_one(&mut *tx)
+    .await?;
+    cas::replace_mapping(tx, did, rkey, previous.as_deref(), file_objects).await
 }
 
 pub(crate) fn kind_of(error: &anyhow::Error) -> String {

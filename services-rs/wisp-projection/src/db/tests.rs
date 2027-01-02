@@ -294,7 +294,10 @@ async fn settings_take_lexicon_defaults_and_keep_headers_as_written() {
 async fn every_operation_can_be_spawned() {
     fn spawnable<T>(_: impl Future<Output = T> + Send) {}
     let pool = sqlx::PgPool::connect_lazy("postgres://localhost/unused").unwrap();
-    let (db, cids) = (crate::Db::from_pool(pool), map(&[]));
+    let (db, cids) = (
+        crate::Db::from_pool(pool, crate::takedowns::Takedowns::for_tests(None, false)),
+        map(&[]),
+    );
     spawnable(db.with_site_lock(DID, "site", None, |_| async { Ok(()) }));
     spawnable(db.get_site_cache(DID, "site"));
     spawnable(db.upsert_site_cache(DID, "site", "c", &cids, true, Some(&cids)));

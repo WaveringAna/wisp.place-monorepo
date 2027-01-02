@@ -10,9 +10,10 @@ use sqlx::{
 };
 use wispplace_core::cas::{FileMap, cas_key};
 
-use crate::Db;
+use crate::{Db, takedowns::Takedowns};
 
 pub const DID: &str = "did:plc:test";
+pub const LABELER: &str = "did:plc:labeler";
 
 /// The tables as main-app's migrations leave them.
 const TABLES: &str = "
@@ -45,6 +46,41 @@ const TABLES: &str = "
     );
     CREATE INDEX idx_cas_objects_unreferenced ON cas_objects(unreferenced_at) WHERE refs = 0;";
 
+/// What main-app's next migration adds.
+pub const PURGE_TABLES: &str = "
+    CREATE TABLE takedown_purges (
+        id BIGSERIAL PRIMARY KEY, did TEXT NOT NULL, rkey TEXT NOT NULL, record_cid TEXT,
+        purged_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE takedown_purged_files (
+        purge_id BIGINT NOT NULL REFERENCES takedown_purges(id), path TEXT, cid TEXT, cas_key TEXT
+    );
+    CREATE TABLE takedown_missed (
+        did TEXT NOT NULL, rkey TEXT NOT NULL, missed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (did, rkey)
+    );
+    CREATE TABLE cas_claims (
+        key TEXT NOT NULL, did TEXT NOT NULL, rkey TEXT NOT NULL,
+        claimed_at BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW()),
+        PRIMARY KEY (key, did, rkey)
+    );
+    ALTER TABLE cas_objects ADD COLUMN purged_at BIGINT;
+    CREATE TABLE cas_purged (
+        id BIGSERIAL PRIMARY KEY, key TEXT NOT NULL, deleted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );";
+
+/// What the labeler creates.
+pub const LABEL_TABLE: &str = "
+    CREATE TABLE labeler_labels (
+        seq BIGSERIAL PRIMARY KEY, src TEXT NOT NULL, uri TEXT NOT NULL, val TEXT NOT NULL,
+        neg BOOLEAN NOT NULL DEFAULT false, exp TEXT
+    );";
+pub const HOLD_TABLE: &str = "
+    CREATE TABLE moderation_holds (
+        id BIGSERIAL PRIMARY KEY, subject TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(), released_at TIMESTAMPTZ
+    );";
+
 pub struct TestDb {
     pub db: Db,
     pub pool: PgPool,
@@ -70,11 +106,16 @@ impl TestDb {
             .await
             .unwrap();
         Some(Self {
-            db: Db::from_pool(pool.clone()),
+            db: Db::from_pool(pool.clone(), Takedowns::for_tests(Some(LABELER), true)),
             pool,
             options,
             schema,
         })
+    }
+
+    /// The same database through a service configured otherwise.
+    pub fn with_takedowns(&self, labeler: Option<&str>, may_purge: bool) -> Db {
+        Db::from_pool(self.pool.clone(), Takedowns::for_tests(labeler, may_purge))
     }
 
     pub async fn sql(&self, sql: &str) {
