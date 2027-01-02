@@ -41,6 +41,8 @@ export type MailableReport = {
 }
 
 const PAGE_MAX = 50
+/** How long after a report is closed its reporter's name and contact are kept. Said on privacy.html too. */
+const REPORTER_KEPT = '1 year'
 const MAX_COPIES = 1000
 /** Parts of a page that are the same on many sites that have nothing to do with each other. */
 const PAGE_PARTS = /\.(?:html?|css|m?js|json|map|txt|md|xml|svg|ico|woff2?|ttf|otf|eot|wasm|webmanifest)$/i
@@ -206,6 +208,13 @@ export function createReportStore(sql: postgres.Sql, moderation: ModerationStore
 		},
 		async saveCybertip(number: string, id: string): Promise<void> {
 			await sql`UPDATE moderation_reports SET cybertip_id = ${id} WHERE number = ${number}`
+		},
+
+		/** Forgets who sent a report that was closed long enough ago. The report itself stays. */
+		async forgetReporters(): Promise<void> {
+			await sql`
+				UPDATE moderation_reports SET contact = '', signature = ''
+				WHERE closed_at < now() - ${REPORTER_KEPT}::interval AND (contact <> '' OR signature <> '')`
 		},
 
 		/** Open reports whose mail is due, most urgent first, as far as `perHour` has room. */

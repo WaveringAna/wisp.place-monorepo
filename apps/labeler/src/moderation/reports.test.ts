@@ -136,6 +136,24 @@ suite('reports (postgres)', () => {
 		])
 	})
 
+	test('a year after a report is closed it no longer says who sent it', async () => {
+		for (const number of ['R-old', 'R-new', 'R-open']) await receive(number, 'intimate', 'a.example', 48)
+		await reports.close('R-old', 'removed', 'gone', MOD)
+		await reports.close('R-new', 'removed', 'gone', MOD)
+		await sql`UPDATE moderation_reports SET created_at = now() - interval '3 years'`
+		await sql`UPDATE moderation_reports SET closed_at = now() - interval '366 days' WHERE number = 'R-old'`
+		await sql`UPDATE moderation_reports SET closed_at = now() - interval '364 days' WHERE number = 'R-new'`
+		await reports.forgetReporters()
+		expect(await report('R-old')).toMatchObject({
+			contact: '',
+			signature: '',
+			links: ['a.example'],
+			closed: { note: 'gone' },
+		})
+		for (const number of ['R-new', 'R-open'])
+			expect(await report(number)).toMatchObject({ contact: 'ada@example.com', signature: 'Ada' })
+	})
+
 	test('mail is due once, most urgent first, within the hourly share, and not for what is closed', async () => {
 		await receive('R-other', 'other', 'a.example')
 		await receive('R-soon', 'intimate', 'a.example', 2)

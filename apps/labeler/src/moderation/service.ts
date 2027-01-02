@@ -92,7 +92,11 @@ export async function startModeration({
 	})
 	const syncTimer = setInterval(tick, config.syncIntervalMs)
 	const reportTimer = setInterval(reportTick, REPORT_INTERVAL_MS)
-	const deletedTimer = setInterval(() => void store.markMissingDeleted().catch(() => {}), 10 * 60_000)
+	const tidyTick = oneAtATime('Tidy pass', async () => {
+		await store.markMissingDeleted()
+		await reports.forgetReporters()
+	})
+	const tidyTimer = setInterval(tidyTick, 10 * 60_000)
 	void tick()
 	void reportTick()
 
@@ -102,7 +106,7 @@ export async function startModeration({
 		stop() {
 			clearInterval(syncTimer)
 			clearInterval(reportTimer)
-			clearInterval(deletedTimer)
+			clearInterval(tidyTimer)
 		},
 		routes: {
 			'/': interfacePage,

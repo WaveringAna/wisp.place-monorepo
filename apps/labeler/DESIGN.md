@@ -97,7 +97,8 @@ number is saved.
   a signed-in moderator sees both, and nobody else either. Lifting the takedown of a held subject is refused
   without saying why.
 - `moderation_reports`: one row per report, with the reporter's words and contact. Created by main-app or by
-  this service, whichever starts first. Private like the two above. Nothing deletes a row yet.
+  this service, whichever starts first. Private like the two above. The reporter's name and contact are
+  emptied a year after the report is closed, as `privacy.html` says. Nothing deletes a row.
 - `moderation_cursor`: the `site_cache.updated_at` high-water mark.
 - `moderation_oauth_states`, `moderation_oauth_sessions`, `moderation_logins`:
   sign-in state.

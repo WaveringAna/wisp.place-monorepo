@@ -250,7 +250,7 @@
             <div class="meta">
                 <div><strong>Effective:</strong> February 28, 2026</div>
                 <div class="meta-divider"></div>
-                <div><strong>Last Updated:</strong> December 29, 2026</div>
+                <div><strong>Last Updated:</strong> January 2, 2027</div>
             </div>
         </div>
     </div>
@@ -337,6 +337,10 @@
                 </p>
                 <p>
                     Request counts are aggregated into periodic hit totals per site. These aggregate statistics contain no personally identifying information (no IP addresses, no geographic data, no visitor identifiers of any kind) and are made available to site owners who support the project.
+                </p>
+                <h3 id="reports">Reporting a site</h3>
+                <p>
+                    When you send the form at <a href="/report">wisp.place/report</a>, we store what you wrote in it. A report about an intimate picture needs your name and a way to reach you, because US law asks for both. In any other report an email address is optional and we don't ask for a name. Only our moderators can read a report. We don't pass your name or contact on to whoever made the site, and we don't store your IP address with it.
                 </p>
                 <h3>Cookies</h3>
                 <p>
@@ -473,6 +477,7 @@
                 <ul class="facts">
                     <li><strong>Sessions</strong><span>Dashboard session records expire automatically after 30 days.</span></li>
                     <li><strong>Sites and domains</strong><span>Kept until you delete your site. When you delete your <code>place.wisp.fs</code> record from your PDS, the hosting service receives that event via the AT Protocol firehose and automatically removes the corresponding cache and database entries. For complete removal of your data from our systems, contact <a href="mailto:privacy@wisp.place">privacy@wisp.place</a> in addition to deleting your PDS records.</span></li>
+                    <li><strong>Reports</strong><span>The name and contact fields of a report are emptied a year after we close it. The rest of the report is kept. Database backups made before then can still contain them.</span></li>
                     <li><strong>Logs and metrics</strong><span>VictoriaLogs has a rolling 30-day retention period for logs. VictoriaMetrics has a rolling 90-day retention period for metrics. Web servers also keep local log files that rotate by size.</span></li>
                     <li><strong>pds.wisp.place account</strong><span>Kept, with its email address, until you delete it from the account settings on pds.wisp.place or ask at <a href="mailto:privacy@wisp.place">privacy@wisp.place</a>. Deleting it removes your email address, credentials, linked GitHub identity, sign-in devices, and repository from the server.</span></li>
                     <li><strong>Sign-in devices</strong><span>Device records (IP address, User-Agent, last activity) are deleted with your account, and automatically after 90 days without use. A device still trusted to skip two-factor codes is kept until that trust expires, and a device another pds.wisp.place account also signs in on stays for that account.</span></li>
