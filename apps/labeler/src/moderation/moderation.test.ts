@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { DELETED_SITE_RECORD_CID } from '@wispplace/constants'
 import { LABELER_SCHEMA_STATEMENTS, MODERATION_SCHEMA_STATEMENTS } from '@wispplace/database'
 import postgres from 'postgres'
+import { LabelRequestError } from '../server'
 import { createModerationApi, subjectDid } from './api'
 import { readFile } from './site-files'
 import { createModerationStore, decodeCursor, encodeCursor, siteUri } from './store'
@@ -137,6 +139,20 @@ suite('moderation (postgres)', () => {
 		expect(seen.map((e) => e.subject).sort()).toEqual(
 			[siteUri(ALICE, 'shop'), siteUri(ALICE, 'shop'), siteUri(BOB, 'home')].sort(),
 		)
+	})
+
+	test('the empty row a purge leaves keeps what was known of a taken-down site', async () => {
+		await publish(ALICE, 'shop', 'cid1', 1000)
+		await sync().syncAll()
+		await worker(true, page('<title>Casino</title><p>casino</p>')).drain()
+		await label(siteUri(ALICE, 'shop'), '!takedown')
+		await publish(ALICE, 'shop', DELETED_SITE_RECORD_CID, 2000)
+		await sync().syncAll()
+		expect(await store.site(siteUri(ALICE, 'shop'))).toMatchObject({ title: 'Casino', state: 'flagged' })
+		await label(siteUri(ALICE, 'shop'), '!takedown', true)
+		await publish(ALICE, 'shop', 'cid1', 3000)
+		await sync().syncAll()
+		expect((await store.site(siteUri(ALICE, 'shop')))?.state).toBe('flagged')
 	})
 
 	test('a batch boundary inside one second neither skips nor repeats sites', async () => {
@@ -306,6 +322,21 @@ suite('moderation (postgres)', () => {
 				body: 'uri=x',
 			})
 			expect(form.status).toBe(415)
+		})
+
+		test('a label the labeler refuses is answered with its reason and not logged', async () => {
+			const refusing = createModerationApi({
+				store,
+				auth: { moderator: async () => MOD, handle: async () => 'mod.test' },
+				emitLabel: async () => {
+					throw new LabelRequestError('the takedown of this subject cannot be changed')
+				},
+			})
+			const lift = jsonPost({ uri: ALICE, val: '!takedown', neg: true }, asMod)
+			const res = await call(refusing['/api/label'].POST, '/api/label', lift)
+			expect(res.status).toBe(409)
+			expect(await res.json()).toEqual({ error: 'the takedown of this subject cannot be changed' })
+			expect((await store.events(null, 10)).items).toEqual([])
 		})
 
 		test('a verdict returns the updated site; a label is signed, logged and returned', async () => {

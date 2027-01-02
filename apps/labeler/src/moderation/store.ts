@@ -1,3 +1,4 @@
+import { DELETED_SITE_RECORD_CID } from '@wispplace/constants'
 import type postgres from 'postgres'
 import type {
 	AccountView,
@@ -193,9 +194,17 @@ export function createModerationStore(sql: postgres.Sql, labelerDid: string) {
 		await sql`INSERT INTO moderation_events (subject, kind, actor, data) VALUES (${subject}, ${kind}, ${actor}, ${sql.json(data as postgres.JSONValue)})`
 	}
 
+	/** Active labels on these subjects (site URIs or DIDs). */
+	async function labelsOn(subjects: readonly string[]): Promise<ActiveLabel[]> {
+		return sql<ActiveLabel[]>`
+			WITH ${activeLabels}
+			SELECT uri, val, cts FROM active_labels WHERE uri = ANY(${subjects as string[]}) ORDER BY cts`
+	}
+
 	return {
 		site,
 		event,
+		labelsOn,
 
 		async queue(view: QueueView, cursor: string | null, limit: number) {
 			const after = decodeCursor(cursor)
@@ -277,21 +286,19 @@ export function createModerationStore(sql: postgres.Sql, labelerDid: string) {
 			await event(subject, 'verdict', moderator, { verdict, note })
 		},
 
-		/** Active labels on these subjects (site URIs or DIDs). */
-		async labelsOn(subjects: readonly string[]): Promise<ActiveLabel[]> {
-			return sql<ActiveLabel[]>`
-				WITH ${activeLabels}
-				SELECT uri, val, cts FROM active_labels WHERE uri = ANY(${subjects as string[]}) ORDER BY cts`
-		},
-
 		/**
 		 * Upsert published sites. A new record version (a different record CID) goes
-		 * back to `pending` for the model and is logged as seen.
+		 * back to `pending` for the model and is logged as seen. The empty row a taken-down
+		 * site's purge leaves is no version: what was known of the site stays.
 		 */
 		async upsertSites(sites: readonly (PublishedSite & { handle: string; url: string })[]) {
 			let seen = 0
 			for (const p of sites) {
 				const uri = siteUri(p.did, p.rkey)
+				const purged =
+					p.recordCid === DELETED_SITE_RECORD_CID &&
+					(await labelsOn([uri, p.did])).some((label) => label.val === '!takedown')
+				if (purged) continue
 				// prev is read from the snapshot before the upsert, so it holds the old record CID
 				const [row] = await sql<{ prev_cid: string | null }[]>`
 					WITH prev AS (SELECT record_cid FROM moderation_sites WHERE uri = ${uri})
