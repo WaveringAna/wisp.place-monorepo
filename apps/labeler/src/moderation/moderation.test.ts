@@ -144,6 +144,19 @@ suite('moderation (postgres)', () => {
 		expect((await store.site(siteUri(ALICE, 'shop')))?.state).toBe('flagged')
 	})
 
+	test('a site that lands in a second the sync has already read is still seen', async () => {
+		const now = Math.floor(Date.now() / 1000)
+		await publish(BOB, 'home', 'cid1', now)
+		await sync().syncAll()
+		await publish(ALICE, 'shop', 'cid2', now) // same second, sorts before BOB
+		await sync().syncAll()
+		expect((await store.queue('recent', null, 10)).items).toEqual([])
+		await sql`UPDATE site_cache SET updated_at = updated_at - 60`
+		await sync().syncAll()
+		const uris = (await store.queue('recent', null, 10)).items.map((s) => s.uri)
+		expect(uris.sort()).toEqual([siteUri(ALICE, 'shop'), siteUri(BOB, 'home')])
+	})
+
 	test('a batch boundary inside one second neither skips nor repeats sites', async () => {
 		for (const r of ['a', 'b', 'c', 'd', 'e']) await publish(ALICE, r, `cid-${r}`, 5000)
 		const first = await readPublished(sql, { updatedAt: 0, did: '', rkey: '' }, 2)
@@ -175,7 +188,9 @@ suite('moderation (postgres)', () => {
 		expect(reviewed?.verdict).toMatchObject({ value: 'fine', scope: 'account', by: MOD })
 		expect(reviewed?.state).toBe('reviewed')
 
-		await publish(ALICE, 'shop', 'cid2', Math.floor(Date.now() / 1000) + 60) // published after the verdict
+		// published after the verdict
+		await sql`UPDATE moderation_verdicts SET at = at - interval '5 minutes'`
+		await publish(ALICE, 'shop', 'cid2', Math.floor(Date.now() / 1000) - 60)
 		await sync().syncAll()
 		await worker(true, page('<p>now with more casino</p>')).drain()
 		flagged = await store.queue('flagged', null, 10)

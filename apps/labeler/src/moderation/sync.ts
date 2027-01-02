@@ -6,6 +6,8 @@ import type { ModerationStore, PublishedSite } from './store'
 const logger = createLogger('moderation-sync')
 const BATCH = 500
 const HANDLE_TTL_MS = 24 * 3600_000
+/** A second can still gain rows while it lasts, and a row's transaction can commit after its updated_at. */
+const SETTLED_SECONDS = 30
 
 /** A position in site_cache order: (updated_at, did, rkey). */
 export type SyncPosition = { updatedAt: number; did: string; rkey: string }
@@ -19,6 +21,7 @@ export function decodePosition(value: string | null): SyncPosition {
 /**
  * Sites whose site_cache row changed after `after`, with their domains. The order
  * is total, so a batch boundary inside one second neither skips nor repeats rows.
+ * The newest seconds wait, or a row that lands behind the cursor would be missed.
  */
 export async function readPublished(sql: postgres.Sql, after: SyncPosition, limit = BATCH): Promise<PublishedSite[]> {
 	const rows = await sql<
@@ -40,6 +43,7 @@ export async function readPublished(sql: postgres.Sql, after: SyncPosition, limi
 				WHERE c.did = sc.did AND c.rkey = sc.rkey AND c.verified) AS custom
 		FROM site_cache sc
 		WHERE (sc.updated_at, sc.did, sc.rkey) > (${after.updatedAt}, ${after.did}, ${after.rkey})
+			AND sc.updated_at <= EXTRACT(epoch FROM now()) - ${SETTLED_SECONDS}
 		ORDER BY sc.updated_at, sc.did, sc.rkey
 		LIMIT ${limit}`
 	return rows.map((r) => ({
