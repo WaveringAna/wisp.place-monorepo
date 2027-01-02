@@ -9,6 +9,7 @@
 
 export { CAS_SCHEMA_STATEMENTS } from './cas-schema'
 export { LABELER_SCHEMA_STATEMENTS, MODERATION_SCHEMA_STATEMENTS } from './labeler-schema'
+export { REPORT_KINDS, REPORT_SCHEMA_STATEMENTS, type ReportKind } from './report-schema'
 export { TAKEDOWN_SCHEMA_STATEMENTS } from './takedown-schema'
 // Re-export types
 export type {
