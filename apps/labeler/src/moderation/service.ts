@@ -1,19 +1,24 @@
-import { MODERATION_SCHEMA_STATEMENTS } from '@wispplace/database'
+import { MODERATION_SCHEMA_STATEMENTS, REPORT_SCHEMA_STATEMENTS } from '@wispplace/database'
 import { createLogger } from '@wispplace/observability'
 import type postgres from 'postgres'
 import type { ModerationConfig } from '../config'
 import interfacePage from '../ui/index.html'
 import loginPage from '../ui/login.html'
-import { createModerationApi } from './api'
+import { createModerationApi, type LabelerActions } from './api'
 import { createModeratorAuth } from './auth'
+import { createReportMailer } from './report-mail'
+import { createReportStore } from './reports'
+import { sendMail } from './smtp'
 import { createModerationStore } from './store'
 import { createSiteSync, resolveHandleFromDidDoc } from './sync'
 import { createModelClassifier, createTriageWorker } from './triage'
 
 const logger = createLogger('moderation')
+/** How soon a new report shows its sites and is mailed. */
+const REPORT_INTERVAL_MS = 10_000
 
 export async function migrateModeration(sql: postgres.Sql) {
-	for (const statement of MODERATION_SCHEMA_STATEMENTS) await sql.unsafe(statement)
+	for (const statement of [...MODERATION_SCHEMA_STATEMENTS, ...REPORT_SCHEMA_STATEMENTS]) await sql.unsafe(statement)
 }
 
 /**
@@ -24,15 +29,16 @@ export async function startModeration({
 	sql,
 	config,
 	labelerDid,
-	emitLabel,
+	labeler,
 }: {
 	sql: postgres.Sql
 	config: ModerationConfig
 	labelerDid: string
-	emitLabel: (label: { uri: string; val: string; neg: boolean; note: string }) => Promise<{ seq: number }>
+	labeler: LabelerActions
 }) {
 	await migrateModeration(sql)
 	const store = createModerationStore(sql, labelerDid)
+	const reports = createReportStore(sql, store)
 	const sync = createSiteSync({ sql, store })
 	const triage = config.triageUrl
 		? createTriageWorker({
@@ -47,30 +53,55 @@ export async function startModeration({
 		moderators: new Set(config.moderators),
 		resolveHandle: resolveHandleFromDidDoc,
 	})
-	const api = createModerationApi({ store, auth, emitLabel, apiToken: config.apiToken })
+	const api = createModerationApi({ store, reports, auth, labeler, apiToken: config.apiToken })
 
-	let ticking = false
-	async function tick() {
-		if (ticking) return
-		ticking = true
-		try {
-			await sync.syncAll()
-			if (triage) await triage.drain()
-		} catch (error) {
-			logger.warn('Moderation pass failed', { error: (error as Error).message })
-		} finally {
-			ticking = false
+	const { reportMail } = config
+	const mailer = reportMail
+		? createReportMailer({
+				reports,
+				send: (mail, commit) => sendMail(reportMail, mail, commit),
+				publicUrl: config.publicUrl,
+				addresses: { from: reportMail.from, to: reportMail.to },
+			})
+		: null
+	if (!mailer) logger.info('New reports are not mailed: REPORT_MAIL_USER is not set')
+
+	/** Runs `pass`, unless the one before is still at it. */
+	function oneAtATime(name: string, pass: () => Promise<void>) {
+		let running = false
+		return async () => {
+			if (running) return
+			running = true
+			try {
+				await pass()
+			} catch (error) {
+				logger.warn(`${name} failed`, { error: (error as Error).message })
+			} finally {
+				running = false
+			}
 		}
 	}
+	const tick = oneAtATime('Moderation pass', async () => {
+		await sync.syncAll()
+		if (triage) await triage.drain()
+	})
+	// Apart from the pass above, which can spend many minutes with the model.
+	const reportTick = oneAtATime('Report pass', async () => {
+		await reports.nameSubjects()
+		await mailer?.run()
+	})
 	const syncTimer = setInterval(tick, config.syncIntervalMs)
+	const reportTimer = setInterval(reportTick, REPORT_INTERVAL_MS)
 	const deletedTimer = setInterval(() => void store.markMissingDeleted().catch(() => {}), 10 * 60_000)
 	void tick()
+	void reportTick()
 
 	const text = (body: string, status: number) => new Response(`${body}\n`, { status })
 	return {
 		store,
 		stop() {
 			clearInterval(syncTimer)
+			clearInterval(reportTimer)
 			clearInterval(deletedTimer)
 		},
 		routes: {

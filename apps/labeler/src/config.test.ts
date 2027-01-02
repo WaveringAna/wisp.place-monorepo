@@ -35,6 +35,7 @@ describe('moderation config', () => {
 			triageUrl: 'http://10.88.0.10:8899',
 			triageModel: 'bonsai-2-27b',
 			syncIntervalMs: 30_000,
+			reportMail: null,
 		})
 		expect(() =>
 			resolveLabelerConfig({
@@ -44,5 +45,20 @@ describe('moderation config', () => {
 				MODERATION_API_TOKEN: 'short',
 			}),
 		).toThrow('MODERATION_API_TOKEN')
+	})
+
+	test('mails reports only with both a user and a password', () => {
+		const on = { ...BASE, MODERATION_PUBLIC_URL: 'https://m.test', MODERATOR_DIDS: 'did:plc:a' }
+		const mail = (env: Record<string, string>) => resolveLabelerConfig({ ...on, ...env }).moderation?.reportMail
+		expect(mail({ REPORT_MAIL_USER: '', REPORT_MAIL_PASSWORD: '' })).toBeNull()
+		expect(mail({ REPORT_MAIL_USER: 'reports@wisp.place', REPORT_MAIL_PASSWORD: 'p w' })).toEqual({
+			host: 'smtp.purelymail.com',
+			port: 465,
+			user: 'reports@wisp.place',
+			password: 'p w',
+			from: 'reports@wisp.place',
+			to: 'contact@wisp.place',
+		})
+		expect(() => mail({ REPORT_MAIL_USER: 'reports@wisp.place' })).toThrow('go together')
 	})
 })

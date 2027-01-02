@@ -1,12 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { Secp256k1Keypair } from '@atproto/crypto'
 import { DELETED_SITE_RECORD_CID } from '@wispplace/constants'
-import { LABELER_SCHEMA_STATEMENTS, MODERATION_SCHEMA_STATEMENTS } from '@wispplace/database'
-import postgres from 'postgres'
-import { LabelRequestError } from '../server'
+import type postgres from 'postgres'
+import { DEFAULT_LABEL_VALUES } from '../config'
+import { NCII } from '../reasons'
+import { createLabeler } from '../server'
+import { createPostgresLabelStore } from '../store'
 import { createModerationApi, subjectDid } from './api'
+import { createReportStore } from './reports'
 import { readFile } from './site-files'
 import { createModerationStore, decodeCursor, encodeCursor, siteUri } from './store'
 import { createSiteSync, readPublished, siteUrl } from './sync'
+import { openTestSchema } from './testing'
 import { createTriageWorker } from './triage'
 
 const LABELER = 'did:plc:labelerlabelerlabelerlab'
@@ -62,33 +67,17 @@ const url = process.env.WISP_TEST_DATABASE_URL
 const suite = url ? describe : describe.skip
 
 suite('moderation (postgres)', () => {
-	const schema = `moderation_${Math.random().toString(36).slice(2, 10)}`
-	let admin: postgres.Sql
+	let database: Awaited<ReturnType<typeof openTestSchema>>
 	let sql: postgres.Sql
 	let store: ReturnType<typeof createModerationStore>
 
 	beforeAll(async () => {
-		admin = postgres(url as string, { max: 1, onnotice: () => {} })
-		await admin.unsafe(`CREATE SCHEMA ${schema}`)
-		sql = postgres(`${url}${url?.includes('?') ? '&' : '?'}search_path=${schema}`, { max: 2, onnotice: () => {} })
-		await sql.unsafe(`CREATE TABLE site_cache (did TEXT, rkey TEXT, record_cid TEXT, file_cids JSONB NOT NULL DEFAULT '{}',
-			updated_at BIGINT, absent_since BIGINT, PRIMARY KEY (did, rkey))`)
-		await sql.unsafe('CREATE TABLE domains (domain TEXT PRIMARY KEY, did TEXT, rkey TEXT)')
-		await sql.unsafe('CREATE TABLE custom_domains (id TEXT, domain TEXT, did TEXT, rkey TEXT, verified BOOLEAN)')
-		for (const s of [...LABELER_SCHEMA_STATEMENTS, ...MODERATION_SCHEMA_STATEMENTS]) await sql.unsafe(s)
+		database = await openTestSchema(url as string)
+		sql = database.sql
 		store = createModerationStore(sql, LABELER)
 	})
-
-	afterAll(async () => {
-		await sql.end()
-		await admin.unsafe(`DROP SCHEMA ${schema} CASCADE`)
-		await admin.end()
-	})
-
-	beforeEach(async () => {
-		await sql.unsafe(`TRUNCATE site_cache, domains, custom_domains, labeler_labels, moderation_sites, moderation_verdicts,
-			moderation_events, moderation_cursor, moderation_logins`)
-	})
+	afterAll(() => database.close())
+	beforeEach(() => database.empty())
 
 	const publish = (
 		did: string,
@@ -273,19 +262,21 @@ suite('moderation (postgres)', () => {
 	})
 
 	describe('api', () => {
-		const emitted: unknown[] = []
-		const api = () =>
+		const api = async () =>
 			createModerationApi({
 				store,
+				reports: createReportStore(sql, store),
 				auth: {
 					moderator: async (req) => (req.headers.get('cookie') === 'mod' ? MOD : null),
 					handle: async () => 'mod.test',
 				},
-				emitLabel: async (l) => {
-					emitted.push(l)
-					await label(l.uri, l.val, l.neg)
-					return { seq: emitted.length }
-				},
+				labeler: createLabeler({
+					did: LABELER,
+					keypair: await Secp256k1Keypair.create(),
+					store: createPostgresLabelStore(sql, LABELER),
+					values: DEFAULT_LABEL_VALUES,
+					adminToken: 'x'.repeat(32),
+				}),
 				apiToken: TOKEN,
 			})
 		const call = (handler: (req: Request) => Promise<Response>, path: string, init: RequestInit = {}) =>
@@ -298,7 +289,7 @@ suite('moderation (postgres)', () => {
 		})
 
 		test('only a moderator or the briefing token gets in, and the token cannot label', async () => {
-			const a = api()
+			const a = await api()
 			expect((await call(a['/api/queue'].GET, '/api/queue')).status).toBe(401)
 			expect(
 				(await call(a['/api/queue'].GET, '/api/queue', { headers: { authorization: `Bearer ${TOKEN}` } })).status,
@@ -324,25 +315,87 @@ suite('moderation (postgres)', () => {
 			expect(form.status).toBe(415)
 		})
 
+		const site = siteUri(ALICE, 'shop')
+		const sendLabel = (a: Awaited<ReturnType<typeof api>>, body: Record<string, unknown>) =>
+			call(a['/api/label'].POST, '/api/label', jsonPost(body, asMod))
+		const publicLabels = async () =>
+			(await sql`SELECT uri, val, neg, note FROM labeler_labels ORDER BY seq`).map((row) => ({ ...row }))
+
 		test('a label the labeler refuses is answered with its reason and not logged', async () => {
-			const refusing = createModerationApi({
-				store,
-				auth: { moderator: async () => MOD, handle: async () => 'mod.test' },
-				emitLabel: async () => {
-					throw new LabelRequestError('the takedown of this subject cannot be changed')
-				},
-			})
-			const lift = jsonPost({ uri: ALICE, val: '!takedown', neg: true }, asMod)
-			const res = await call(refusing['/api/label'].POST, '/api/label', lift)
+			const a = await api()
+			await sql`INSERT INTO moderation_holds (subject) VALUES (${ALICE})`
+			const res = await sendLabel(a, { uri: ALICE, val: '!takedown', neg: true })
 			expect(res.status).toBe(409)
 			expect(await res.json()).toEqual({ error: 'the takedown of this subject cannot be changed' })
 			expect((await store.events(null, 10)).items).toEqual([])
 		})
 
+		test('a takedown has to say why, and a public reason is a label that is lifted with it', async () => {
+			const a = await api()
+			expect((await sendLabel(a, { uri: site, val: '!takedown', neg: false })).status).toBe(400)
+			expect((await sendLabel(a, { uri: site, val: '!takedown', neg: false, reason: 'porn' })).status).toBe(400)
+			expect(await publicLabels()).toEqual([])
+
+			const down = await sendLabel(a, {
+				uri: site,
+				val: '!takedown',
+				neg: false,
+				reason: 'phishing',
+				note: 'fake bank',
+			})
+			expect((await down.json()).labels.map((l: { val: string }) => l.val).sort()).toEqual(['!takedown', 'phishing'])
+			expect(await publicLabels()).toEqual([
+				{ uri: site, val: '!takedown', neg: false, note: 'fake bank' },
+				{ uri: site, val: 'phishing', neg: false, note: 'fake bank' },
+			])
+			const up = await sendLabel(a, { uri: site, val: '!takedown', neg: true })
+			expect(await up.json()).toEqual({ labels: [] })
+			expect((await publicLabels()).slice(2).map((row) => [row.val, row.neg])).toEqual([
+				['!takedown', true],
+				['phishing', true],
+			])
+		})
+
+		test('a private reason reaches a moderator and nobody else, neither as a label nor as a note', async () => {
+			await publish(ALICE, 'shop', 'cid1', 1000)
+			await sync().syncAll()
+			const a = await api()
+			const down = await sendLabel(a, { uri: site, val: '!takedown', neg: false, reason: NCII, note: 'her ex made it' })
+			expect((await down.json()).labels).toEqual([
+				{ uri: site, val: '!takedown', cts: expect.any(String) },
+				{ uri: site, val: NCII, cts: expect.any(String), private: true },
+			])
+			expect(await publicLabels()).toEqual([{ uri: site, val: '!takedown', neg: false, note: '' }])
+
+			const asToken = { authorization: `Bearer ${TOKEN}` }
+			const read = async (headers: Record<string, string>) => {
+				const account = Object.assign(new Request(`https://moderation.test/`, { headers }), { params: { did: ALICE } })
+				return JSON.stringify([
+					await (await call(a['/api/queue'].GET, '/api/queue?view=recent', { headers })).json(),
+					await (await call(a['/api/search'].GET, '/api/search?q=alice', { headers })).json(),
+					await (await call(a['/api/events'].GET, '/api/events', { headers })).json(),
+					await (await a['/api/account/:did'].GET(account)).json(),
+				])
+			}
+			expect(await read(asMod)).toContain(NCII)
+			const briefing = await read(asToken)
+			expect(briefing).toContain('!takedown')
+			for (const secret of ['ozone', 'NCII', 'her ex made it', 'private', 'sealed'])
+				expect(briefing).not.toContain(secret)
+
+			expect(await (await sendLabel(a, { uri: site, val: '!takedown', neg: true, note: 'she asked' })).json()).toEqual({
+				labels: [],
+			})
+			expect((await publicLabels()).map((row) => row.note)).toEqual(['', ''])
+			expect(await read(asToken)).not.toContain('she asked')
+			const [kept] = await sql`SELECT reason, note, moderator, lifted_note FROM moderation_reasons`
+			expect({ ...kept }).toEqual({ reason: NCII, note: 'her ex made it', moderator: MOD, lifted_note: 'she asked' })
+		})
+
 		test('a verdict returns the updated site; a label is signed, logged and returned', async () => {
 			await publish(ALICE, 'shop', 'cid1', 1000)
 			await sync().syncAll()
-			const a = api()
+			const a = await api()
 			const verdict = await call(
 				a['/api/verdict'].POST,
 				'/api/verdict',
@@ -362,20 +415,12 @@ suite('moderation (postgres)', () => {
 			const res = await call(
 				a['/api/label'].POST,
 				'/api/label',
-				jsonPost({ uri: siteUri(ALICE, 'shop'), val: '!takedown', neg: false, note: 'doorway' }, asMod),
+				jsonPost({ uri: site, val: '!takedown', neg: false, reason: 'spam', note: 'doorway' }, asMod),
 			)
-			expect((await res.json()).labels.map((l: { val: string }) => l.val)).toEqual(['!takedown'])
-			expect(emitted[emitted.length - 1]).toEqual({
-				uri: siteUri(ALICE, 'shop'),
-				val: '!takedown',
-				neg: false,
-				note: 'doorway',
-			})
-			const kinds = (await store.events(null, 10, ALICE)).items.map((e) => [e.kind, e.actor])
-			expect(kinds.slice(0, 2)).toEqual([
-				['label', MOD],
-				['verdict', MOD],
-			])
+			expect((await res.json()).labels.map((l: { val: string }) => l.val).sort()).toEqual(['!takedown', 'spam'])
+			const [logged, before] = (await store.events(null, 10, ALICE)).items
+			expect(logged).toMatchObject({ kind: 'label', actor: MOD, data: { reason: 'spam', note: 'doorway' } })
+			expect(before).toMatchObject({ kind: 'verdict', actor: MOD })
 		})
 	})
 })

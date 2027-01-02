@@ -1,5 +1,6 @@
 import { DELETED_SITE_RECORD_CID } from '@wispplace/constants'
 import type postgres from 'postgres'
+import { CSAM } from '../reasons'
 import type {
 	AccountView,
 	ActiveLabel,
@@ -99,6 +100,8 @@ export function decodeCursor(cursor: string | null | undefined): { updated: stri
 }
 
 const MAX_LIMIT = 100
+/** Sites looked up by name at once. */
+const MAX_SITES = 500
 /** Above the hosting limit (MAX_FILE_COUNT), so only a corrupt row is cut short. */
 const MAX_MANIFEST_PATHS = 5000
 
@@ -121,6 +124,8 @@ export function createModerationStore(sql: postgres.Sql, labelerDid: string) {
 	// A verdict covers a site version when it was given after that version was published;
 	// the site's own verdict wins over its account's.
 	const covered = sql`(COALESCE(sv.at, av.at) >= s.updated)`
+	// Until a moderator finds that there is nothing to it.
+	const childReport = sql`kind = 'child' AND (closed_at IS NULL OR outcome = 'removed')`
 	const takenDown = sql`EXISTS (SELECT 1 FROM active_labels t WHERE t.val = '!takedown' AND t.uri IN (s.uri, s.did))`
 
 	const summaries = (
@@ -201,10 +206,53 @@ export function createModerationStore(sql: postgres.Sql, labelerDid: string) {
 			SELECT uri, val, cts FROM active_labels WHERE uri = ANY(${subjects as string[]}) ORDER BY cts`
 	}
 
+	/**
+	 * Adds what only a signed-in moderator may see: the private reasons, and a seal on every site
+	 * said to sexualise a child. Nothing else reads either, so no other answer can hold them.
+	 */
+	async function confide(sites: readonly SiteSummary[]): Promise<SiteSummary[]> {
+		const subjects = [...new Set(sites.flatMap((site) => [site.uri, site.did]))]
+		const [reasons, sealed] = await Promise.all([privateReasonsOn(subjects), sealedAmong(subjects)])
+		return sites.map((site) => {
+			const own = reasons.filter((reason) => reason.uri === site.uri || reason.uri === site.did)
+			const told = { ...site, labels: [...site.labels, ...own] }
+			if (!sealed.has(site.uri) && !sealed.has(site.did)) return told
+			return { ...told, sealed: true, url: '', domains: [], title: '', excerpt: '', outbound: [], triage: null }
+		})
+	}
+
+	/** Private reasons on these subjects, in the shape of labels. */
+	async function privateReasonsOn(subjects: readonly string[]): Promise<ActiveLabel[]> {
+		const rows = await sql<{ subject: string; reason: string; created_at: Date }[]>`
+			SELECT subject, reason, created_at FROM moderation_reasons
+			WHERE subject = ANY(${subjects as string[]}) AND lifted_at IS NULL ORDER BY id`
+		return rows.map((row) => ({
+			uri: row.subject,
+			val: row.reason,
+			cts: row.created_at.toISOString(),
+			private: true,
+		}))
+	}
+
+	/** Those of `subjects` that were taken down as, or are in a report of, a sexualised child. */
+	async function sealedAmong(subjects: readonly string[]): Promise<ReadonlySet<string>> {
+		const rows = await sql<{ subject: string }[]>`
+			SELECT subject FROM moderation_reasons
+			WHERE subject = ANY(${subjects as string[]}) AND reason = ${CSAM} AND lifted_at IS NULL
+			UNION
+			SELECT unnest(subjects) FROM moderation_reports
+			WHERE ${childReport} AND subjects && ${subjects as string[]}`
+		return new Set(rows.map((row) => row.subject))
+	}
+
 	return {
 		site,
+		sites: async (uris: readonly string[]) =>
+			(await summaries(sql`s.uri = ANY(${uris as string[]})`, sql``, MAX_SITES)).map(toSummary),
 		event,
 		labelsOn,
+		confide,
+		privateReasonsOn,
 
 		async queue(view: QueueView, cursor: string | null, limit: number) {
 			const after = decodeCursor(cursor)
@@ -353,7 +401,8 @@ export function createModerationStore(sql: postgres.Sql, labelerDid: string) {
 
 		/**
 		 * The next site version for the model, newest first, skipping ones waiting out a
-		 * retry, with every path of its cached manifest (subfs already expanded).
+		 * retry, with every path of its cached manifest (subfs already expanded). A site said to
+		 * sexualise a child is not read at all.
 		 */
 		async nextPending(): Promise<{
 			uri: string
@@ -386,6 +435,8 @@ export function createModerationStore(sql: postgres.Sql, labelerDid: string) {
 					(SELECT array_agg(d.domain ORDER BY d.domain) FROM domains d WHERE d.did = s.did) AS claims
 				FROM moderation_sites s
 				WHERE s.state = 'pending' AND NOT s.deleted AND s.triage_after <= now()
+					AND NOT EXISTS (SELECT 1 FROM moderation_reports
+						WHERE ${childReport} AND subjects && ARRAY[s.uri, s.did])
 				ORDER BY s.updated DESC LIMIT 1`
 			return row ? { ...row, paths: row.paths ?? [], claims: row.claims ?? [], attempts: row.triage_attempts } : null
 		},

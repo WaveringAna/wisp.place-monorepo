@@ -21,7 +21,7 @@ const labeler = createLabeler({
 })
 
 const moderation = config.moderation
-	? await startModeration({ sql, config: config.moderation, labelerDid: config.did, emitLabel: labeler.emit })
+	? await startModeration({ sql, config: config.moderation, labelerDid: config.did, labeler })
 	: null
 
 const server = Bun.serve({

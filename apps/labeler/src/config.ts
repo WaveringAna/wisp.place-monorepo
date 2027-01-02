@@ -10,6 +10,17 @@ export type ModerationConfig = {
 	triageUrl: string | null
 	triageModel: string
 	syncIntervalMs: number
+	/** Where new reports are announced; null leaves them in the queue only. */
+	reportMail: ReportMailConfig | null
+}
+
+export type ReportMailConfig = {
+	host: string
+	port: number
+	user: string
+	password: string
+	from: string
+	to: string
 }
 
 export type LabelerConfig = {
@@ -79,5 +90,23 @@ function resolveModerationConfig(env: Env): ModerationConfig | null {
 		triageUrl: env.TRIAGE_URL?.trim().replace(/\/$/, '') || null,
 		triageModel: env.TRIAGE_MODEL?.trim() || 'bonsai-2-27b',
 		syncIntervalMs,
+		reportMail: resolveReportMailConfig(env),
+	}
+}
+
+function resolveReportMailConfig(env: Env): ReportMailConfig | null {
+	const user = env.REPORT_MAIL_USER?.trim()
+	const password = env.REPORT_MAIL_PASSWORD
+	if (!user && !password) return null
+	if (!user || !password) throw new Error('REPORT_MAIL_USER and REPORT_MAIL_PASSWORD go together')
+	const port = Number(env.REPORT_MAIL_PORT ?? 465)
+	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('REPORT_MAIL_PORT must be a port number')
+	return {
+		host: env.REPORT_MAIL_HOST?.trim() || 'smtp.purelymail.com',
+		port,
+		user,
+		password,
+		from: 'reports@wisp.place',
+		to: 'contact@wisp.place',
 	}
 }
